@@ -1,12 +1,15 @@
 export const RECRUITMENT_BASE = 'appVHjUwJBU3wGrOW';
 export const RECRUITMENT_TABLE = 'tblnud4TgpDXiuAQx';
 export const DECISIONS = ['NOT VIEWED', 'STUDENT', 'INTERVIEW', 'ACCEPTED', 'REJECTED', 'RECRUITED'];
-export const RF = { lastContact:'fldqgHFnwmjLwMDzi', contactHistory:'fldWAFyrFOLrRafh2', name:'fldeREj0cZbORnrlm', lastName:'fld7zmomLskfnP7Dp', firstName:'fldHC7iokvAWLTMKZ', birthDate:'fldVdjyJZFPW4zztJ', age:'fldsRr7FH96M8771n', phone:'fldIcd2XaIeqCn9t1', governorate:'fldV7AQnWCcXZQzlT', address:'fldY8rDaZkDaCX6N4', contracts:'fldqHDKFbJP6Vjusl', mode:'fldyTd8LEB6kTKvEb', availability:'fldQj6v0wp98K63dj', salary:'fldtA54nODavPRrCo', diploma:'fldC6evht9lnYjz7r', arabic:'fldUrI492SSfVFBNw', french:'fldLPu9NyTi9fvGNg', english:'fldU5dIAOMh09jRsp', italian:'fldhwTqU8eQlDhE1x', italyStudiesInterest:'fld2R4ENoHpCKVtDz', experience:'fldVpWjOlEsF99jB7', cv:'fldD6pebciD07t0BE', consent:'fldbUqtj3POhHCTuD', decision:'fld748Qqm9HxZP4wF', received:'fldf5vVBSXpNq7n0N', note:'fldoKcYmUOfMhEvzf' };
+export const DEFAULT_CONTACT_STATUS = 'Non contacté';
+export const CONTACT_STATUSES = [DEFAULT_CONTACT_STATUS, 'Injoignable', 'Intéressé', 'Non intéressé', 'À rappeler'];
+export const RF = { contactStatus:'fldJlfJRVPsCHIsgh', lastContact:'fldqgHFnwmjLwMDzi', contactHistory:'fldWAFyrFOLrRafh2', name:'fldeREj0cZbORnrlm', lastName:'fld7zmomLskfnP7Dp', firstName:'fldHC7iokvAWLTMKZ', birthDate:'fldVdjyJZFPW4zztJ', age:'fldsRr7FH96M8771n', phone:'fldIcd2XaIeqCn9t1', governorate:'fldV7AQnWCcXZQzlT', address:'fldY8rDaZkDaCX6N4', contracts:'fldqHDKFbJP6Vjusl', mode:'fldyTd8LEB6kTKvEb', availability:'fldQj6v0wp98K63dj', salary:'fldtA54nODavPRrCo', diploma:'fldC6evht9lnYjz7r', arabic:'fldUrI492SSfVFBNw', french:'fldLPu9NyTi9fvGNg', english:'fldU5dIAOMh09jRsp', italian:'fldhwTqU8eQlDhE1x', italyStudiesInterest:'fld2R4ENoHpCKVtDz', experience:'fldVpWjOlEsF99jB7', cv:'fldD6pebciD07t0BE', consent:'fldbUqtj3POhHCTuD', decision:'fld748Qqm9HxZP4wF', received:'fldf5vVBSXpNq7n0N', note:'fldoKcYmUOfMhEvzf' };
 export function normalizeCandidate(record) {
  const fields=record.fields || {}, result={id:record.id};
  for(const [key,id] of Object.entries(RF)) result[key]=fields[id] ?? (key==='contracts' || key==='cv' ? [] : '');
  result.name=result.name || [result.firstName,result.lastName].filter(Boolean).join(' ');
  result.decision=({ 'À examiner':'NOT VIEWED', 'En cours':'INTERVIEW', 'Retenue':'ACCEPTED', 'Non retenue':'REJECTED' })[result.decision] || result.decision || 'NOT VIEWED';
+ result.contactStatus=fields[RF.contactStatus] || DEFAULT_CONTACT_STATUS;
  result.cv=(Array.isArray(result.cv)?result.cv:[]).map(f=>({id:f.id,filename:f.filename,size:f.size,type:f.type}));
  return result;
 }

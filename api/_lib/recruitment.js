@@ -1,6 +1,6 @@
 import { requireAdmin, checkOrigin, authError, sendAuthError } from './auth.js';
 
-import { RECRUITMENT_BASE, RECRUITMENT_TABLE, RF, DECISIONS, normalizeCandidate, whatsappUrl, appendRecruitmentContact } from '../../src/lib/recruitment.js';
+import { RECRUITMENT_BASE, RECRUITMENT_TABLE, RF, DECISIONS, CONTACT_STATUSES, normalizeCandidate, whatsappUrl, appendRecruitmentContact } from '../../src/lib/recruitment.js';
 
 const validId=value=>/^rec[A-Za-z0-9]+$/.test(value || '');
 
@@ -84,13 +84,18 @@ export default async function handler(req,res,env=process.env) {
   }
 
 
-  if(Object.keys(body).some(k=>!['id','note','decision','expected','phone'].includes(k)) || !validId(body.id) || body.decision!==undefined && !DECISIONS.includes(body.decision) || body.phone===undefined && body.decision===undefined)throw authError(400,'Décision invalide.');
+  if(Object.keys(body).some(k=>!['id','note','decision','expected','phone','contactStatus'].includes(k)) || !validId(body.id) || body.decision!==undefined && !DECISIONS.includes(body.decision) || body.phone===undefined && body.decision===undefined && body.contactStatus===undefined)throw authError(400,'Décision invalide.');
   if(body.phone!==undefined && (typeof body.phone!=='string' || body.phone.length>50 || !whatsappUrl(body.phone)))throw authError(400,'Numéro WhatsApp invalide.');
+  if(body.contactStatus!==undefined && !CONTACT_STATUSES.includes(body.contactStatus))throw authError(400,'Statut de contact invalide.');
   const current=normalizeCandidate(await request(`/${body.id}?returnFieldsByFieldId=true`));
   if(!body.expected || body.decision!==undefined && current.decision!==body.expected.decision || body.phone!==undefined && current.phone!==body.expected.phone)throw authError(409,'Cette candidature a changé. Actualisez avant de modifier.');
-  const fields={...(body.decision!==undefined?{[RF.decision]:body.decision}:{}),...(body.phone!==undefined?{[RF.phone]:body.phone}:{})};
+  if(body.contactStatus!==undefined && (current.decision!=='STUDENT' || current.contactStatus!==body.expected.contactStatus))throw authError(409,'Le statut ou la décision a changé. Actualisez avant de modifier.');
+  const changes = Object.fromEntries(
+   ['decision', 'phone', 'contactStatus'].filter(key => body[key] !== undefined).map(key => [key, body[key]]),
+  );
+  const fields = Object.fromEntries(Object.entries(changes).map(([key, value]) => [RF[key], value]));
   await request(`/${body.id}?returnFieldsByFieldId=true`,'PATCH',fields);
-  return res.json({candidate:{...current,...(body.decision!==undefined?{decision:body.decision}:{}),...(body.phone!==undefined?{phone:body.phone}:{})}});
+  return res.json({candidate:{...current,...changes}});
 
  }catch(error){sendAuthError(res,error);}
 

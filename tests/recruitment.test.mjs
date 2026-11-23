@@ -134,3 +134,29 @@ test('new and unreviewed candidatures default to NOT VIEWED without changing exi
  assert.equal(normalizeCandidate({id:'recLegacy',fields:{[RF.decision]:'À examiner'}}).decision,'NOT VIEWED');
  assert.equal(normalizeCandidate({id:'recExisting',fields:{[RF.decision]:'STUDENT'}}).decision,'STUDENT');
 });
+
+test('student contact status defaults to Non contacté and persists only valid choices', async () => {
+ const calls = mock();
+ const list = res();
+ await handler(req(), list, env);
+ assert.equal(list.body.candidates[0].contactStatus, 'Non contacté');
+
+ const patch = { id: 'recCandidate', contactStatus: 'À rappeler', expected: { contactStatus: 'Non contacté' } };
+ for (const [body, code] of [
+  [{ ...patch, contactStatus: 'Invalid' }, 400],
+  [{ ...patch, expected: { contactStatus: 'Injoignable' } }, 409],
+ ]) {
+  const response = res();
+  await handler(req(body), response, env);
+  assert.equal(response.code, code);
+ }
+ assert.equal(calls.filter(call => call.method === 'PATCH').length, 0);
+
+ const response = res();
+ await handler(req(patch), response, env);
+ assert.equal(response.code, 200);
+ assert.equal(response.body.candidate.contactStatus, 'À rappeler');
+ assert.deepEqual(JSON.parse(calls.find(call => call.method === 'PATCH').body).fields, {
+  [RF.contactStatus]: 'À rappeler',
+ });
+});
