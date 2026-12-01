@@ -4,7 +4,7 @@ import ShiftsPage from './pages/ShiftsPage.jsx';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { AuthProvider } from './contexts/AuthContext.jsx';
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import './index.css';
 import AppShell from './components/layout/AppShell.jsx';
 import ComingSoonPage from './components/layout/ComingSoonPage.jsx';
@@ -12,7 +12,7 @@ import HomePage from './pages/HomePage.jsx';
 import ProspectsPage from './pages/ProspectsPage.jsx';
 import TicketingPage from './pages/TicketingPage.jsx';
 import StudentDocumentsPage from './pages/StudentDocumentsPage.jsx';
-import TasksPage from './pages/TasksPage.jsx';
+import TodoPage from './pages/TodoPage.jsx';
 import FinancePage from './pages/FinancePage.jsx';
 import FinanceDocumentPage from './pages/FinanceDocumentPage.jsx';
 import AccountsPage from './pages/AccountsPage.jsx';
@@ -58,7 +58,8 @@ ReactDOM.createRoot(document.getElementById('root')).render(
           <Route path="/students/:studentId/documents" element={<StudentDocumentsPage />} />
           <Route path="/bookings" element={<BookingsPage />} />
           <Route path="/ticketing" element={<TicketingPage />} />
-          <Route path="/tasks" element={<TasksPage />} />
+          <Route path="/todo" element={<TodoPage />} />
+          <Route path="/tasks" element={<Navigate to="/todo" replace />} />
           <Route path="/finance" element={<FinancePage />} />
           <Route path="/finance/paiements/:paiementId/document" element={<FinanceDocumentPage />} />
           <Route path="/accounts" element={<AccountsPage />} />
