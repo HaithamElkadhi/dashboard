@@ -4,7 +4,7 @@ import { BASE_ID, TABLES, PF } from '../../src/lib/config.js';
 import { ADMISSION_REQUIREMENTS_FIELD } from '../../src/lib/admissionRequirements.js';
 import { TEST_FIELDS } from '../../src/lib/preparationTest.js';
 import { DV_FIELDS } from '../../src/lib/preparationDv.js';
-import { DEPOSIT_FIELDS } from '../../src/lib/preparationDeposit.js';
+import { DEPOSIT_FIELDS, readPreparationDeposit } from '../../src/lib/preparationDeposit.js';
 import { accountQueries, LINKED_ACCOUNTS_FIELD } from '../../src/lib/preparationIdentity.js';
 import { INTAKE_FIELD, MOUSAD9A_FIELD, TRANSLATION_FIELD, NO_YEAR, schoolYears, isCandidate, matchesSchoolYear, preparationStats } from '../../src/lib/preparationCohort.js';
 
@@ -68,10 +68,19 @@ export default async function handler(req, res, env = process.env) {
     }
     return res.json({
       year,
-      students: filtered.map(({ id, fields }) => ({
-        id, fullName: fields[PF.fullName] || fields[PF.prospectId] || 'Candidat sans nom',
-        email: fields[PF.email] || '', phone: fields[PF.phone] || '', prospectId: fields[PF.prospectId] || '',
-      })).sort((a, b) => a.fullName.localeCompare(b.fullName)),
+      students: filtered.map(record => {
+        const { id, fields } = record;
+        const stages = preparationStats([record], accounts);
+        const total = stages.reduce((sum, stage) => sum + stage.total, 0);
+        const done = stages.reduce((sum, stage) => sum + stage.done, 0);
+        return {
+          id, fullName: fields[PF.fullName] || fields[PF.prospectId] || 'Candidat sans nom',
+          email: fields[PF.email] || '', phone: fields[PF.phone] || '', prospectId: fields[PF.prospectId] || '',
+          preparationPercent: stages.some(stage => stage.unknown) ? null : Math.round(done * 100 / total),
+          admissionFolder: readPreparationDeposit(fields).done ? 'Complete'
+            : fields[ADMISSION_REQUIREMENTS_FIELD] ? 'Missing documents' : 'No folder',
+        };
+      }).sort((a, b) => a.fullName.localeCompare(b.fullName)),
       stats: preparationStats(filtered, accounts),
     });
   } catch (error) { sendAuthError(res, error); }
