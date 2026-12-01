@@ -37,7 +37,8 @@ export default function Routines({ state, group, today, update, choose }) {
         <strong>{item.name || 'New routine'}</strong>
         <small>{item.mode === 'month' ? 'Monthly on ' + item.dom : item.days.slice().sort().map(index => ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][index]).join(', ')} · {state.lists.find(list => list.id === item.listId)?.name || 'No list'} · {nextRun(item, today)}</small>
       </button>
-      {editing === item.id && <>
+      {editing === item.id && item.shared && <p className="whitespace-pre-wrap">{item.description || 'No description'}</p>}
+      {editing === item.id && !item.shared && <>
         <label>Title<input value={item.name} onChange={e => patch(item.id, { name: e.target.value })} /></label>
         <label>Description<textarea value={routineDescription(item)} onChange={e => patch(item.id, { description: e.target.value })} /></label>
         <div className="todo-fields">
@@ -61,11 +62,11 @@ export default function Routines({ state, group, today, update, choose }) {
           if (e.target.checked) run(item.id, false);
         }} />Active</label>
       </>}
-      <div className="todo-inline">
+      {!item.shared && <div className="todo-inline">
         <Confirm onConfirm={() => update(previous => ({ ...previous, routines: previous.routines.filter(routine => routine.id !== item.id) }))}>Delete</Confirm>
         <button type="button" disabled={!item.name.trim() || item.last === today} onClick={() => run(item.id, true)}>{item.last === today ? 'Added today' : 'Add to today now'}</button>
         {editing === item.id && <button type="button" className="todo-primary" onClick={() => { run(item.id, false); setEditing(null); }}>Done</button>}
-      </div>
+      </div>}
     </article>)}
   </div>;
 }

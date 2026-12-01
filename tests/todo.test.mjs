@@ -115,6 +115,8 @@ test('shared assignments and lists respect the viewer and completion updates the
   const states = {
     recOwner: { ...emptyState(), updated: 1, notes: { '2026-12-01': 'Private note' },
       lists: [{ id: 'private', name: 'Private' }, { id: 'shared', name: 'Operations', sharedWith: ['recNada'] }],
+      rgroups: [{ id: 'weekly', name: 'Weekly', sharedWith: ['recNada'] }, { id: 'private', name: 'Private' }],
+      routines: [{ ...newRoutine('weekly'), name: 'Weekly review' }, { ...newRoutine('private'), name: 'Private routine' }],
       tasks: [assigned, teammate] },
   };
   globalThis.fetch = async (target, options) => {
@@ -145,19 +147,26 @@ test('shared assignments and lists respect the viewer and completion updates the
   }
   const incoming = (await call('GET')).value;
   assert.deepEqual(incoming.lists.map(list => list.id), ['recOwner/shared']);
+  assert.deepEqual(incoming.rgroups.map(group => group.id), ['recOwner/weekly']);
+  assert.deepEqual(incoming.routines.map(routine => routine.name), ['Weekly review']);
   assert.deepEqual(incoming.tasks.map(task => [task.id, task.listId]), [['recOwner/assigned', null]]);
   assert.equal((await call('POST', { owner: 'recOwner', id: 'teammate', done: true, expected: false })).code, 404);
   assert.equal((await call('POST', { owner: 'recOwner', id: 'assigned', done: true, expected: false })).code, 200);
   assert.equal(states.recOwner.tasks[0].done, true);
-  const ownState = { ...emptyState(), updated: 2, tasks: [newTask({ title: 'Contribution', listId: 'recOwner/shared' })] };
+  const ownState = { ...emptyState(), updated: 2, tasks: [newTask({ title: 'Contribution', listId: 'recOwner/shared' })],
+    routines: [{ ...newRoutine('recOwner/weekly'), name: 'Nada’s routine' }] };
   assert.equal((await call('POST', { state: ownState, expected: 0 }, '')).code, 200);
   viewer = 'recOwner';
-  const contribution = (await call('GET')).value.tasks[0];
+  const ownerView = (await call('GET')).value;
+  assert.equal(ownerView.routines[0].groupId, 'weekly');
+  const contribution = ownerView.tasks[0];
   assert.equal(contribution.listId, 'shared');
   assert.equal(contribution.title, 'Contribution');
   viewer = 'recNada';
   states.recOwner.lists[1].sharedWith = [];
+  states.recOwner.rgroups[0].sharedWith = [];
   assert.deepEqual((await call('GET')).value.lists, []);
+  assert.equal((await call('POST', { state: { ...ownState, updated: 3, routines: [newRoutine('recOwner/weekly')] }, expected: 2 }, '')).code, 403);
   const afterRevocation = { ...ownState, updated: 3, tasks: [...ownState.tasks, newTask({ listId: 'recOwner/shared' })] };
   assert.equal((await call('POST', { state: afterRevocation, expected: 2 }, '')).code, 403);
 });

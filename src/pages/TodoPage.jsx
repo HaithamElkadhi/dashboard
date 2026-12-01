@@ -64,7 +64,7 @@ function Sidebar({ state, today, view, choose, update }) {
             <input aria-label={singular + ' name'} value={entry.name} onChange={event => change(type, entry.id, { name: event.target.value })} />
             <button type="button" aria-label={'Change color for ' + entry.name} onClick={() => change(type, entry.id, { color: colors[(colors.indexOf(entry.color) + 1) % colors.length] })}>
               <i style={{ background: entry.color }} /></button>
-            {type === 'lists' && <fieldset className="todo-list-sharing">
+            {(type === 'lists' || type === 'rgroups') && <fieldset className="todo-list-sharing">
               <legend>Share with</legend>
               {state.usersError && <small>Could not load dashboard users.</small>}
               {state.users.map(user => <label key={user.id}>
@@ -190,6 +190,8 @@ function Planner({ profile, isAdmin }) {
   const matchesAssignee = task => !assigneeFilter ||
     (assigneeFilter === 'me' ? !task.assignee || task.assignee === profile : task.assignee === assigneeFilter);
   const state = { ...plannerState, lists: [...plannerState.lists, ...shared.lists],
+    rgroups: [...plannerState.rgroups, ...(shared.rgroups || [])],
+    routines: [...plannerState.routines, ...(shared.routines || [])],
     tasks: [...plannerState.tasks, ...shared.tasks].filter(matchesAssignee), users,
     assignmentUsers: isAdmin ? users : [], usersError, profile };
   const [expanded, setExpanded] = useState(null);

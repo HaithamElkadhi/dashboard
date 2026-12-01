@@ -25,10 +25,10 @@ async function plannerRecords(env) {
   return states;
 }
 
-function sharedAccess(states, viewer) {
+function sharedAccess(states, viewer, field = 'lists') {
   const lists = new Map();
   for (const [owner, state] of states) {
-    for (const list of state.lists) {
+    for (const list of state[field]) {
       if (owner === viewer || list.sharedWith?.includes(viewer)) lists.set(listKey(owner, list.id), { owner, list });
     }
   }
@@ -114,7 +114,24 @@ export default async function todo(req, res, env = process.env) {
         const access = sharedAccess(states, profile);
         const lists = [...access].filter(([, entry]) => entry.owner !== profile)
           .map(([id, { list }]) => ({ id, name: list.name, color: list.color, shared: true }));
-        return res.json({ lists, tasks: foreignTasks(states, profile, user.isAdmin, access) });
+        const groups = sharedAccess(states, profile, 'rgroups');
+        const rgroups = [...groups].filter(([, entry]) => entry.owner !== profile)
+          .map(([id, { list }]) => ({ id, name: list.name, color: list.color, shared: true }));
+        const routines = [];
+        for (const [owner, state] of states) {
+          if (owner === profile) continue;
+          for (const routine of state.routines) {
+            const key = typeof routine.groupId === 'string' && routine.groupId.includes('/')
+              ? routine.groupId : listKey(owner, routine.groupId);
+            const group = groups.get(key);
+            if (!group) continue;
+            if (group.owner !== owner && !group.list.sharedWith?.includes(owner)) continue;
+            routines.push({ id: listKey(owner, routine.id), groupId: group.owner === profile ? group.list.id : key,
+              name: routine.name, description: routine.description ?? (routine.items || []).map(item => item.t).join('\n'),
+              on: routine.on, mode: routine.mode, days: routine.days, dom: routine.dom, last: routine.last, shared: true });
+          }
+        }
+        return res.json({ lists, rgroups, routines, tasks: foreignTasks(states, profile, user.isAdmin, access) });
       }
       checkOrigin(req, env);
       const { owner, id, done, expected } = req.body || {};
@@ -164,15 +181,21 @@ export default async function todo(req, res, env = process.env) {
       const previous = await read();
       if ((previous?.updated ?? 0) !== expected) return { conflict: true, state: visibleState(previous) };
       let saved = state;
-      if (state.lists.some(list => typeof list?.id !== 'string' || list.id.includes('/') ||
+      if ([...state.lists, ...state.rgroups].some(list => typeof list?.id !== 'string' || list.id.includes('/') ||
         (list.sharedWith !== undefined && (!Array.isArray(list.sharedWith) || list.sharedWith.some(id => !profileId.test(id)))))) {
         throw authError(400, 'Invalid list sharing settings.');
       }
       const oldLinks = new Map((previous?.tasks || []).map(task => [task.id, task.listId]));
       const links = state.tasks.filter(task => typeof task?.listId === 'string' && task.listId.includes('/') && oldLinks.get(task.id) !== task.listId);
-      if (links.length) {
-        const access = sharedAccess(await plannerRecords(env), profile);
+      const oldGroups = new Map((previous?.routines || []).map(routine => [routine.id, routine.groupId]));
+      const groupLinks = state.routines.filter(routine => typeof routine?.groupId === 'string' &&
+        routine.groupId.includes('/') && oldGroups.get(routine.id) !== routine.groupId);
+      if (links.length || groupLinks.length) {
+        const states = await plannerRecords(env);
+        const access = sharedAccess(states, profile);
         if (links.some(task => !access.has(task.listId))) throw authError(403, 'This list is no longer shared with you.');
+        const groups = sharedAccess(states, profile, 'rgroups');
+        if (groupLinks.some(routine => !groups.has(routine.groupId))) throw authError(403, 'This routine list is no longer shared with you.');
       }
       if (!user.isAdmin) {
         saved = { ...state };
