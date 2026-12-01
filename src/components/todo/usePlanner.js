@@ -13,6 +13,7 @@ export function usePlanner(profile, isTodayView, isAdmin) {
   const [status, setStatus] = useState('Connecting…');
   const current = useRef(state);
   const revision = useRef(backup?.revision ?? 0);
+  const baseline = useRef(backup?.base ?? (state.updated === revision.current ? state : null));
   const online = useRef(false);
   const busy = useRef(false);
   const timer = useRef(null);
@@ -24,7 +25,34 @@ export function usePlanner(profile, isTodayView, isAdmin) {
   function display(next) {
     current.current = next;
     setState(next);
-    try { localStorage.setItem(key, JSON.stringify({ state: next, revision: revision.current })); } catch { /* Online save is still available. */ }
+    try { localStorage.setItem(key, JSON.stringify({ state: next, revision: revision.current, base: baseline.current })); } catch { /* Online save is still available. */ }
+  }
+
+  function rebase(remote) {
+    const base = baseline.current;
+    if (!remote || !base) return false;
+    const latest = current.current;
+    const oldTasks = new Map(base.tasks.map(task => [task.id, task]));
+    const remoteTasks = new Map(remote.tasks.map(task => [task.id, task]));
+    const tasks = latest.tasks.map(task => {
+      const before = oldTasks.get(task.id);
+      const after = remoteTasks.get(task.id);
+      if (!before || !after || task.done !== before.done || task.doneAt !== before.doneAt) return task;
+      return { ...task, done: after.done, doneAt: after.doneAt,
+        repeat: task.repeat === before.repeat ? after.repeat : task.repeat };
+    });
+    const localIds = new Set(tasks.map(task => task.id));
+    tasks.push(...remote.tasks.filter(task => !oldTasks.has(task.id) && !localIds.has(task.id)));
+    const log = { ...remote.log };
+    for (const date of new Set([...Object.keys(base.log), ...Object.keys(latest.log)])) {
+      const delta = (latest.log[date] || 0) - (base.log[date] || 0);
+      if (delta) log[date] = Math.max(0, (log[date] || 0) + delta);
+    }
+    revision.current = remote.updated;
+    baseline.current = remote;
+    display({ ...latest, tasks, log, updated: Math.max(Date.now(), latest.updated, remote.updated + 1) });
+    schedule();
+    return true;
   }
 
   function accept(remote, force = false) {
@@ -35,6 +63,7 @@ export function usePlanner(profile, isTodayView, isAdmin) {
     }
     deferred.current = null;
     revision.current = remote?.updated ?? 0;
+    baseline.current = remote;
     display(clean(removeLegacyPeople(remote ?? emptyState()), day()));
     setRemoteVersion(version => version + 1);
     setReady(true);
@@ -59,6 +88,7 @@ export function usePlanner(profile, isTodayView, isAdmin) {
       const result = await response.json();
       if (!mounted.current) return;
       if (response.status === 409) {
+        if (rebase(result.state)) return;
         if ((result.state?.updated ?? 0) >= current.current.updated) accept(result.state, true);
         else {
           revision.current = result.state?.updated ?? 0;
@@ -68,6 +98,7 @@ export function usePlanner(profile, isTodayView, isAdmin) {
       } else {
         if (!response.ok) throw new Error(result.error);
         revision.current = snapshot.updated;
+        baseline.current = snapshot;
         display(current.current);
         setStatus(dirty() ? 'Saving…' : 'All changes saved');
         if (dirty()) schedule();
@@ -103,9 +134,11 @@ export function usePlanner(profile, isTodayView, isAdmin) {
         if (signal.aborted || busy.current) return;
         online.current = true;
         const remoteTime = remote?.updated ?? 0;
+        if (dirty() && remoteTime > revision.current && rebase(remote)) return;
         if (remoteTime > current.current.updated) accept(remote);
         else {
           revision.current = remoteTime;
+          baseline.current = remote;
           if (dirty()) schedule();
           else setStatus('All changes saved');
         }

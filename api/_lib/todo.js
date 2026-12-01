@@ -1,10 +1,73 @@
 import { airtable, authError, checkOrigin, requireUser, sendAuthError } from './auth.js';
 import { BASE_ID, TABLES } from '../../src/lib/config.js';
+import { toggleTask } from '../../src/components/todo/model.js';
 
 const plannerTable = 'tblTWUFQe7Fwe4gql';
 const studentFields = ['Full Name Native', 'Prospect ID', 'Prospect Situation', 'Current Status', 'Phone', 'Email', 'whatsapp link', 'Country of residence', 'Sales Representative', "Niveau d'intérêt", 'Dernier contact'];
 const studentCache = new Map();
 const pending = new Map();
+const profileId = /^rec[A-Za-z0-9]+$/;
+const listKey = (owner, id) => owner + '/' + id;
+
+async function plannerRecords(env) {
+  const states = new Map();
+  let offset;
+  do {
+    const query = new URLSearchParams({ pageSize: '100', 'sort[0][field]': 'Updated', 'sort[0][direction]': 'desc' });
+    if (offset) query.set('offset', offset);
+    const page = await airtable(`${plannerTable}?${query}`, { env });
+    for (const { fields } of page.records) {
+      const owner = fields['Profile ID'];
+      if (profileId.test(owner) && !states.has(owner)) states.set(owner, JSON.parse(fields.State));
+    }
+    offset = page.offset;
+  } while (offset);
+  return states;
+}
+
+function sharedAccess(states, viewer) {
+  const lists = new Map();
+  for (const [owner, state] of states) {
+    for (const list of state.lists) {
+      if (owner === viewer || list.sharedWith?.includes(viewer)) lists.set(listKey(owner, list.id), { owner, list });
+    }
+  }
+  return lists;
+}
+
+function foreignTasks(states, viewer, isAdmin, lists) {
+  const tasks = [];
+  for (const [owner, state] of states) {
+    if (owner === viewer) continue;
+    for (const task of state.tasks) {
+      const key = typeof task.listId === 'string' && task.listId.includes('/') ? task.listId : listKey(owner, task.listId);
+      const shared = lists.get(key);
+      const inSharedList = shared && (shared.owner === owner || shared.list.sharedWith?.includes(owner));
+      const assignee = task.assignee || owner;
+      if (assignee !== viewer && !(inSharedList && isAdmin)) continue;
+      tasks.push({ ...task, id: listKey(owner, task.id), sourceId: task.id, owner, assignee,
+        listId: inSharedList ? (shared.owner === viewer ? shared.list.id : key) : null,
+        canComplete: assignee === viewer });
+    }
+  }
+  return tasks;
+}
+
+async function savePlanner(profile, state, env) {
+  const payload = JSON.stringify(state);
+  if (payload.length > 99000) throw authError(413, 'The planner has reached its online storage limit.');
+  await airtable(plannerTable, { env, method: 'PATCH', body: {
+    performUpsert: { fieldsToMergeOn: ['Profile ID'] },
+    records: [{ fields: { 'Profile ID': profile, State: payload, Updated: state.updated } }],
+  } });
+}
+
+async function serializeWrite(profile, operation) {
+  const write = (pending.get(profile) || Promise.resolve()).catch(() => {}).then(operation);
+  pending.set(profile, write);
+  try { return await write; }
+  finally { if (pending.get(profile) === write) pending.delete(profile); }
+}
 
 async function students(env, refresh) {
   const token = env.AIRTABLE_API_KEY;
@@ -45,6 +108,32 @@ export default async function todo(req, res, env = process.env) {
     if (req.method === 'GET' && params.has('students')) return res.json(await students(env, params.has('refresh')));
     if (!['GET', 'POST'].includes(req.method)) throw authError(405, 'Method not allowed.');
     const profile = user.id;
+    if (params.has('shared')) {
+      if (req.method === 'GET') {
+        const states = await plannerRecords(env);
+        const access = sharedAccess(states, profile);
+        const lists = [...access].filter(([, entry]) => entry.owner !== profile)
+          .map(([id, { list }]) => ({ id, name: list.name, color: list.color, shared: true }));
+        return res.json({ lists, tasks: foreignTasks(states, profile, user.isAdmin, access) });
+      }
+      checkOrigin(req, env);
+      const { owner, id, done, expected } = req.body || {};
+      if (!profileId.test(owner) || owner === profile || typeof id !== 'string' || typeof done !== 'boolean' || typeof expected !== 'boolean') {
+        throw authError(400, 'Invalid shared task update.');
+      }
+      return res.json(await serializeWrite(owner, async () => {
+        const states = await plannerRecords(env);
+        const source = states.get(owner);
+        const task = source?.tasks.find(item => item.id === id && item.assignee === profile);
+        if (!task) throw authError(404, 'Assigned task is no longer available.');
+        if (task.done === done) return { done, doneAt: task.doneAt };
+        if (task.done !== expected) throw authError(409, 'Task status changed. Refresh and retry.');
+        const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Tunis' }).format();
+        const next = toggleTask(source, task, today);
+        await savePlanner(owner, { ...next, updated: Math.max(Date.now(), source.updated + 1) }, env);
+        return { done, doneAt: done ? today : null };
+      }));
+    }
     const own = item => item && (!item.assignee || item.assignee === profile);
     const visibleState = state => {
       if (!state || user.isAdmin) return state;
@@ -71,10 +160,20 @@ export default async function todo(req, res, env = process.env) {
       throw authError(400, 'Invalid planner state.');
     }
     if (encoded.length > 99000) throw authError(413, 'The planner has reached its online storage limit.');
-    const write = (pending.get(profile) || Promise.resolve()).catch(() => {}).then(async () => {
+    const result = await serializeWrite(profile, async () => {
       const previous = await read();
       if ((previous?.updated ?? 0) !== expected) return { conflict: true, state: visibleState(previous) };
       let saved = state;
+      if (state.lists.some(list => typeof list?.id !== 'string' || list.id.includes('/') ||
+        (list.sharedWith !== undefined && (!Array.isArray(list.sharedWith) || list.sharedWith.some(id => !profileId.test(id)))))) {
+        throw authError(400, 'Invalid list sharing settings.');
+      }
+      const oldLinks = new Map((previous?.tasks || []).map(task => [task.id, task.listId]));
+      const links = state.tasks.filter(task => typeof task?.listId === 'string' && task.listId.includes('/') && oldLinks.get(task.id) !== task.listId);
+      if (links.length) {
+        const access = sharedAccess(await plannerRecords(env), profile);
+        if (links.some(task => !access.has(task.listId))) throw authError(403, 'This list is no longer shared with you.');
+      }
       if (!user.isAdmin) {
         saved = { ...state };
         for (const key of ['tasks', 'routines']) {
@@ -92,21 +191,10 @@ export default async function todo(req, res, env = process.env) {
           saved.log[date] = Math.max(0, (saved.log[date] ?? 0) + (state.log[date] ?? 0) - (oldLog[date] ?? 0));
         }
       }
-      const payload = JSON.stringify(saved);
-      if (payload.length > 99000) throw authError(413, 'The planner has reached its online storage limit.');
-      await airtable(plannerTable, { env, method: 'PATCH', body: {
-        performUpsert: { fieldsToMergeOn: ['Profile ID'] },
-        records: [{ fields: { 'Profile ID': profile, State: payload, Updated: state.updated } }],
-      } });
+      await savePlanner(profile, saved, env);
       return { state };
     });
-    pending.set(profile, write);
-    try {
-      const result = await write;
-      return result.conflict ? res.status(409).json(result) : res.json(result);
-    } finally {
-      if (pending.get(profile) === write) pending.delete(profile);
-    }
+    return result.conflict ? res.status(409).json(result) : res.json(result);
   } catch (error) {
     return sendAuthError(res, error);
   }

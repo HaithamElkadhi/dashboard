@@ -105,3 +105,59 @@ test('planner reads and upserts only the profile from the session, and rejects s
   assert.deepEqual(JSON.parse(saved.fields.State).tasks, [hiddenTask]);
   assert.deepEqual(JSON.parse(saved.fields.State).routines, [hiddenRoutine]);
 });
+
+test('shared assignments and lists respect the viewer and completion updates the owner', async t => {
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  let viewer = 'recNada';
+  const assigned = newTask({ id: 'assigned', assignee: 'recNada', due: '2026-12-01', listId: 'private' });
+  const teammate = newTask({ id: 'teammate', assignee: 'recOther', listId: 'shared' });
+  const states = {
+    recOwner: { ...emptyState(), updated: 1, notes: { '2026-12-01': 'Private note' },
+      lists: [{ id: 'private', name: 'Private' }, { id: 'shared', name: 'Operations', sharedWith: ['recNada'] }],
+      tasks: [assigned, teammate] },
+  };
+  globalThis.fetch = async (target, options) => {
+    const url = new URL(target);
+    if (url.pathname.endsWith('/tblJ85bJE0loqwNvU')) {
+      return Response.json({ records: [{ fields: { user: [viewer], expires_at: '2099-01-01' } }] });
+    }
+    if (url.pathname.endsWith('/' + viewer)) {
+      return Response.json({ id: viewer, fields: { username: 'test', is_active: true, role: viewer === 'recOwner' ? 'Admin' : 'View' } });
+    }
+    assert.ok(url.pathname.endsWith('/tblTWUFQe7Fwe4gql'));
+    if (options.method === 'PATCH') {
+      const row = JSON.parse(options.body).records[0].fields;
+      states[row['Profile ID']] = JSON.parse(row.State);
+    }
+    const filter = url.searchParams.get('filterByFormula');
+    return Response.json({ records: Object.entries(states).filter(([id]) => !filter || filter === "{Profile ID}='" + id + "'")
+      .map(([id, state]) => ({ fields: { 'Profile ID': id, State: JSON.stringify(state) } })) });
+  };
+  const env = { AIRTABLE_API_KEY: 'test', APP_ORIGIN: 'https://dashboard.example' };
+  async function call(method, body, query = '?shared') {
+    const req = { method, url: '/api/todo' + query, body, headers: {
+      host: 'dashboard.example', origin: env.APP_ORIGIN, cookie: 'jeexpert_session=' + 'aa'.repeat(32),
+    } };
+    const res = { code: 200, setHeader() {}, status(code) { this.code = code; return this; }, json(value) { this.value = value; } };
+    await todo(req, res, env);
+    return res;
+  }
+  const incoming = (await call('GET')).value;
+  assert.deepEqual(incoming.lists.map(list => list.id), ['recOwner/shared']);
+  assert.deepEqual(incoming.tasks.map(task => [task.id, task.listId]), [['recOwner/assigned', null]]);
+  assert.equal((await call('POST', { owner: 'recOwner', id: 'teammate', done: true, expected: false })).code, 404);
+  assert.equal((await call('POST', { owner: 'recOwner', id: 'assigned', done: true, expected: false })).code, 200);
+  assert.equal(states.recOwner.tasks[0].done, true);
+  const ownState = { ...emptyState(), updated: 2, tasks: [newTask({ title: 'Contribution', listId: 'recOwner/shared' })] };
+  assert.equal((await call('POST', { state: ownState, expected: 0 }, '')).code, 200);
+  viewer = 'recOwner';
+  const contribution = (await call('GET')).value.tasks[0];
+  assert.equal(contribution.listId, 'shared');
+  assert.equal(contribution.title, 'Contribution');
+  viewer = 'recNada';
+  states.recOwner.lists[1].sharedWith = [];
+  assert.deepEqual((await call('GET')).value.lists, []);
+  const afterRevocation = { ...ownState, updated: 3, tasks: [...ownState.tasks, newTask({ listId: 'recOwner/shared' })] };
+  assert.equal((await call('POST', { state: afterRevocation, expected: 2 }, '')).code, 403);
+});

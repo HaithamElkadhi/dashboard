@@ -75,6 +75,8 @@
 .todo-hero > div:first-child > p { font-size: 17px; color: var(--todo-muted); font-weight: 700; }
 .todo-progress { display: grid; gap: 7px; padding-bottom: 4px; }
 .todo-assignee-filter { max-width: min(100%, 190px); }
+.todo-list-sharing { grid-column: 1 / -1; display: grid; gap: 4px; min-width: 0; }
+.todo-list-sharing label { display: flex; align-items: center; gap: 6px; min-height: 32px; }
 .todo-progress-track { display: flex; height: 12px; gap: 3px; border-radius: 6px; overflow: hidden; background: var(--todo-line); }
 .todo-progress-track i { flex: 1; background: var(--todo-line); }
 .todo-progress-track i.filled { background: var(--todo-green); }

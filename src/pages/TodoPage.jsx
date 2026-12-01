@@ -60,10 +60,22 @@ function Sidebar({ state, today, view, choose, update }) {
           </button></div>
         <div className="todo-nav-items">
           {type === 'students' && studentLinks.map(student => item('student', student.name, student.id, undefined, student.name[0] || '?'))}
-          {state[type]?.map(entry => editing === type ? <div key={entry.id} className="todo-nav-editor">
+          {state[type]?.map(entry => editing === type && !entry.shared ? <div key={entry.id} className="todo-nav-editor">
             <input aria-label={singular + ' name'} value={entry.name} onChange={event => change(type, entry.id, { name: event.target.value })} />
             <button type="button" aria-label={'Change color for ' + entry.name} onClick={() => change(type, entry.id, { color: colors[(colors.indexOf(entry.color) + 1) % colors.length] })}>
               <i style={{ background: entry.color }} /></button>
+            {type === 'lists' && <fieldset className="todo-list-sharing">
+              <legend>Share with</legend>
+              {state.usersError && <small>Could not load dashboard users.</small>}
+              {state.users.map(user => <label key={user.id}>
+                <input type="checkbox" checked={entry.sharedWith?.includes(user.id) || false} onChange={event => {
+                  const sharedWith = event.target.checked ? [...(entry.sharedWith || []), user.id]
+                    : entry.sharedWith.filter(id => id !== user.id);
+                  change(type, entry.id, { sharedWith });
+                }} />
+                {user.displayName}
+              </label>)}
+            </fieldset>}
             <Confirm prompt={type === 'rgroups' ? 'Delete with ' + routines.filter(routine => routine.groupId === entry.id).length + ' routines?' : 'Confirm delete'}
               onConfirm={() => remove(type, entry.id)}>Delete</Confirm>
           </div> : item(type, entry.name, entry.id, entry.color))}
@@ -114,7 +126,6 @@ function Planner({ profile, isAdmin }) {
   const [users, setUsers] = useState([]);
   const [usersError, setUsersError] = useState(false);
   useEffect(() => {
-    if (!isAdmin) return;
     const controller = new AbortController();
     async function loadUsers() {
       try {
@@ -129,10 +140,58 @@ function Planner({ profile, isAdmin }) {
     loadUsers();
     return () => controller.abort();
   }, [profile, isAdmin]);
+  const [shared, setShared] = useState({ lists: [], tasks: [] });
+  const [sharedError, setSharedError] = useState('');
+  const [changing, setChanging] = useState(null);
+  const sharedRequest = useRef(null);
+  async function loadShared() {
+    sharedRequest.current?.abort();
+    const controller = new AbortController();
+    sharedRequest.current = controller;
+    try {
+      const response = await fetch('/api/todo?shared', { signal: controller.signal });
+      if (!response.ok) throw new Error('Could not load shared tasks and lists.');
+      const result = await response.json();
+      if (!controller.signal.aborted) {
+        setShared(result);
+        setSharedError('');
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setSharedError(error.message);
+    }
+  }
+  useEffect(() => {
+    const refresh = () => { if (!document.hidden) loadShared(); };
+    loadShared();
+    document.addEventListener('visibilitychange', refresh);
+    const timer = setInterval(refresh, 30000);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      sharedRequest.current?.abort();
+    };
+  }, []);
+  async function toggleShared(task) {
+    setChanging(task.id);
+    try {
+      const response = await fetch('/api/todo?shared', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ owner: task.owner, id: task.sourceId, done: !task.done, expected: task.done }),
+      });
+      if (!response.ok) throw new Error('Could not update the assigned task.');
+      const result = await response.json();
+      setShared(previous => ({ ...previous, tasks: previous.tasks.map(entry => entry.id === task.id ? { ...entry, ...result } : entry) }));
+      await loadShared();
+    } catch (error) {
+      setToast(error.message);
+    } finally { setChanging(null); }
+  }
   const [assigneeFilter, setAssigneeFilter] = useState('');
   const matchesAssignee = task => !assigneeFilter ||
     (assigneeFilter === 'me' ? !task.assignee || task.assignee === profile : task.assignee === assigneeFilter);
-  const state = { ...plannerState, tasks: plannerState.tasks.filter(matchesAssignee), users, usersError };
+  const state = { ...plannerState, lists: [...plannerState.lists, ...shared.lists],
+    tasks: [...plannerState.tasks, ...shared.tasks].filter(matchesAssignee), users,
+    assignmentUsers: isAdmin ? users : [], usersError, profile };
   const [expanded, setExpanded] = useState(null);
   const [toast, setToast] = useState('');
   const [directory, setDirectory] = useState({ records: [], updated: 0, message: '' });
@@ -199,6 +258,7 @@ function Planner({ profile, isAdmin }) {
   }
   function row(task) {
     return <TaskRow key={task.id} task={task} state={state} today={today} editor={expanded === task.id}
+      toggleDisabled={Boolean(task.owner && (!task.canComplete || changing))}
       setEditor={open => {
         setExpanded(open ? task.id : null);
         if (open && task.prospect && !directory.updated) loadStudents();
@@ -206,7 +266,7 @@ function Planner({ profile, isAdmin }) {
       student={directory.records.find(record => record.id === task.prospect?.id)} openStudents={() => loadStudents(true)}
       change={fields => update(previous => ({ ...previous, tasks: previous.tasks.map(item => item.id === task.id ? { ...item, ...fields } : item) }))}
       remove={() => update(previous => ({ ...previous, tasks: previous.tasks.filter(item => item.id !== task.id) }))}
-      toggle={() => update(previous => {
+      toggle={() => task.owner ? toggleShared(task) : update(previous => {
         const current = previous.tasks.find(item => item.id === task.id);
         return current ? toggleTask(previous, current, today) : previous;
       })} />;
@@ -233,6 +293,7 @@ function Planner({ profile, isAdmin }) {
             Array.from({ length: total || 1 }, (_, index) => <i key={index} className={index < completed ? 'filled' : ''} />)}
         </div>
         <small role="status">{status}</small>
+        {sharedError && <small role="alert">{sharedError}</small>}
       </div>
     </header>
     <div className="todo-layout">
@@ -251,7 +312,7 @@ function Planner({ profile, isAdmin }) {
               <TaskEntry key={reference.id} student={reference} state={state} defaults={defaults} add={add} /></>}
           </> : <TaskEntry key={actualView.type + ':' + actualView.id} state={state} defaults={defaults} add={add} listLocked={actualView.type === 'lists'} />}
         {actualView.type === 'Today' && <>
-          <Collection title="Overdue" tasks={past} row={row} action={<button type="button" onClick={() => update(previous => ({
+          <Collection title="Overdue" tasks={past} row={row} action={past.some(task => !task.owner) && <button type="button" onClick={() => update(previous => ({
             ...previous, tasks: previous.tasks.map(task => matchesAssignee(task) && !task.done && task.due && task.due < today ? { ...task, due: today } : task),
           }))}>Move all to today</button>} />
           <Collection title="Due today" tasks={open.filter(task => task.due === today)} row={row} />
@@ -259,7 +320,7 @@ function Planner({ profile, isAdmin }) {
         </>}
         {type === 'Upcoming' && <Days tasks={open} field="due" row={row} />}
         {type === 'Done' && <>
-          {done.length > 0 && <div><Confirm key={assigneeFilter} onConfirm={() => update(previous => ({
+          {done.some(task => !task.owner) && <div><Confirm key={assigneeFilter} onConfirm={() => update(previous => ({
             ...previous, tasks: previous.tasks.filter(task => !task.done || !matchesAssignee(task)),
           }))}>Clear done tasks</Confirm></div>}
           <Days tasks={done} field="doneAt" row={row} />

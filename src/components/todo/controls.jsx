@@ -12,8 +12,8 @@ export function Confirm({ children, prompt = 'Click again to confirm', onConfirm
 export function TaskFields({ value, change, state, clearDate = false, hideList = false }) {
   return <div className="todo-fields">
     <label>Assigned to<select value={value.assignee || ''} onChange={e => change({ assignee: e.target.value || null })}>
-      <option value="">Me</option>{state.users.map(item => <option key={item.id} value={item.id}>{item.displayName} ({item.username})</option>)}
-      {value.assignee && !state.users.some(user => user.id === value.assignee) && <option value={value.assignee}>Unavailable user</option>}
+      <option value="">Me</option>{state.assignmentUsers.map(item => <option key={item.id} value={item.id}>{item.displayName} ({item.username})</option>)}
+      {value.assignee && !state.assignmentUsers.some(user => user.id === value.assignee) && <option value={value.assignee}>{value.assignee === state.profile ? 'Me' : 'Unavailable user'}</option>}
     </select>{state.usersError && <small>Could not load dashboard users.</small>}</label>
     {!hideList && <label>List<select value={value.listId || ''} onChange={e => change({ listId: e.target.value || null })}>
       <option value="">No list</option>{state.lists.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -65,20 +65,20 @@ export function StudentContact({ student }) {
   </div>;
 }
 
-export function TaskRow({ task, state, today, editor, setEditor, change, toggle, remove, student, openStudents }) {
+export function TaskRow({ task, state, today, editor, setEditor, change, toggle, toggleDisabled, remove, student, openStudents }) {
   const list = state.lists.find(item => item.id === task.listId);
   const person = state.users.find(item => item.id === task.assignee);
   return <article className="todo-task">
     <div className="todo-task-line">
       <label className="todo-check-target">
-        <input className={'todo-check todo-priority-' + task.pri} aria-label={(task.done ? 'Reopen ' : 'Complete ') + task.title} type="checkbox" checked={task.done} onChange={toggle} />
+        <input className={'todo-check todo-priority-' + task.pri} aria-label={(task.done ? 'Reopen ' : 'Complete ') + task.title} type="checkbox" checked={task.done} onChange={toggle} disabled={toggleDisabled} />
       </label>
       <button type="button" className="todo-task-title" aria-expanded={editor} onClick={() => setEditor(!editor)}>
         <span className={task.done ? 'todo-checked' : ''}>{task.title}</span>
         <span className="todo-chips">
           {task.due && <small className={!task.done && task.due < today ? 'todo-danger' : ''}>{formatDay(task.due)}</small>}
           {list && <small><i style={{ background: list.color }} />{list.name}</small>}
-          {task.assignee && <small>{person?.displayName || 'Unavailable user'}</small>}
+          {task.assignee && <small>{task.assignee === state.profile ? 'Me' : person?.displayName || 'Unavailable user'}</small>}
           {task.prospect && <small>{task.prospect.name} {task.prospect.pid}</small>}
           {task.routine && <small>↻ Routine</small>}
           {task.repeat && <small>↻ {task.repeat}</small>}
@@ -86,7 +86,12 @@ export function TaskRow({ task, state, today, editor, setEditor, change, toggle,
         </span>
       </button>
     </div>
-    {editor && <div className="todo-editor todo-stack" onKeyDown={event => { if (event.key === 'Escape') setEditor(false); }}>
+    {editor && task.owner && <div className="todo-editor todo-stack">
+      {task.notes && <p className="whitespace-pre-wrap">{task.notes}</p>}
+      {task.subs.map(step => <label key={step.id} className="todo-inline"><input type="checkbox" checked={step.d} disabled />{step.t}</label>)}
+      <button type="button" className="todo-fit" onClick={() => setEditor(false)}>Close</button>
+    </div>}
+    {editor && !task.owner && <div className="todo-editor todo-stack" onKeyDown={event => { if (event.key === 'Escape') setEditor(false); }}>
       <label>Title<input value={task.title} onChange={e => change({ title: e.target.value })} /></label>
       <label>Notes<textarea value={task.notes} onChange={e => change({ notes: e.target.value })} /></label>
       <TaskFields value={task} change={change} state={state} clearDate />
