@@ -5,6 +5,7 @@ import { authError, checkOrigin, requireUser, sendAuthError } from './auth.js';
 import { sendProposalEmail } from './sendEmail.js';
 
 const catalogUrl = 'https://student.jeexpert.com/course-finder/catalog.json';
+const courseSavesTable = 'tblb6kZ3B8QOOzuEf';
 let catalog;
 let expires = 0;
 let pending;
@@ -27,6 +28,46 @@ function loadCatalog() {
   return pending;
 }
 
+async function loadSavedCourseIds(env, studentId) {
+  const url = new URL(`https://api.airtable.com/v0/${BASE_ID}/${courseSavesTable}`);
+  const activeFavorite = '{Active}, {Kind} = "favorite"';
+  url.searchParams.set('filterByFormula', studentId
+    ? `AND(${activeFavorite}, LEFT({Save Key}, ${studentId.length + 1}) = "${studentId}:")`
+    : `AND(${activeFavorite})`);
+  url.searchParams.append('fields[]', 'Value');
+  if (!studentId) url.searchParams.append('fields[]', 'Save Key');
+  const grouped = new Map();
+  let offset;
+  do {
+    if (offset) url.searchParams.set('offset', offset);
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${env.AIRTABLE_API_KEY}` },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) throw authError(503, 'Saved courses are temporarily unavailable.');
+    const page = await response.json();
+    for (const record of page.records) {
+      const value = record.fields?.Value;
+      const owner = studentId || record.fields?.['Save Key']?.split(':')[0];
+      if (!courseRecordId.test(owner) || typeof value !== 'string' || !courseRecordId.test(value)) continue;
+      if (!grouped.has(owner)) grouped.set(owner, new Set());
+      grouped.get(owner).add(value);
+    }
+    offset = page.offset;
+  } while (offset);
+  return grouped;
+}
+
+async function loadFavorites(studentId, env) {
+  if (!courseRecordId.test(studentId)) throw authError(400, 'Invalid student.');
+  const ids = (await loadSavedCourseIds(env, studentId)).get(studentId);
+  if (!ids?.size) return [];
+  const { byId } = await loadCatalog();
+  return [...ids].map(id => byId.has(id)
+    ? readCourse(byId.get(id))
+    : { id, title: 'Course no longer in the catalog' });
+}
+
 async function getStudent(studentId, env) {
   if (!courseRecordId.test(studentId)) throw authError(400, 'Choisissez un étudiant.');
   const url = new URL(`https://api.airtable.com/v0/${BASE_ID}/${TABLES.prospects}/${studentId}`);
@@ -46,7 +87,15 @@ export default async function handler(req, res, env = process.env) {
   if (!['GET', 'POST'].includes(req.method)) return res.status(405).json({ error: 'Méthode non autorisée.' });
   try {
     const { user } = await requireUser(req, env);
-    if (req.method === 'GET') return res.json({ courses: (await loadCatalog()).rows });
+    if (req.method === 'GET') {
+      const params = new URL(req.url, 'http://internal').searchParams;
+      if (params.has('favoritesFor')) return res.json({ favorites: await loadFavorites(params.get('favoritesFor'), env) });
+      if (params.get('favoriteCounts') === '1') {
+        const grouped = await loadSavedCourseIds(env);
+        return res.json({ counts: Object.fromEntries([...grouped].map(([id, ids]) => [id, ids.size])) });
+      }
+      return res.json({ courses: (await loadCatalog()).rows });
+    }
     checkOrigin(req, env);
 
     const { courseIds, studentId, email, requestId } = req.body ?? {};
