@@ -48,7 +48,7 @@ function Sidebar({ state, today, view, choose, update }) {
           previous.tasks.map(entry => entry.listId === id ? { ...entry, listId: null } : entry) };
     });
   }
-  const studentLinks = [...new Map(tasks.filter(task => task.prospect).map(task => [task.prospect.id, task.prospect])).values()]
+  const studentLinks = [...new Map(tasks.filter(task => !task.done && task.prospect).map(task => [task.prospect.id, task.prospect])).values()]
     .sort((a, b) => a.name.localeCompare(b.name));
   return <nav className="todo-nav" aria-label="To do views">
     <div className="todo-nav-items">{views.map(type => item(type, type))}</div>
