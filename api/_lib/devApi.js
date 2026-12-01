@@ -10,12 +10,14 @@ import applications from './applications.js';
 import admissionDocuments from './admission-documents.js';
 import integration from './integration.js';
 import contactActivity from '../contact-activity.js';
+import todo from './todo.js';
 import notes from './notes.js';
 import prospection from './prospection.js';
 import mailing from './mailing.js';
 import universities from './universities.js';
 import courses from './courses.js';
 import desktopNotifications from './desktop-notifications.js';
+import preCandidatures from './pre-candidatures.js';
 import login from '../auth/login.js';
 import me from '../auth/me.js';
 import logout from '../auth/logout.js';
@@ -29,7 +31,7 @@ export function devApi(env) {
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const url = new URL(req.url, 'http://localhost');
-        let handler = { '/api/preparation-list': preparationList, '/api/documents-workspace': documentsWorkspace, '/api/education': education, '/api/notes': notes, '/api/contact-activity': contactActivity, '/api/integration': integration, '/api/admission-documents': admissionDocuments, '/api/applications': applications, '/api/student-contact': studentContact, '/api/student-documents': studentDocuments, '/api/ticketing': ticketing, '/api/auth/login': login, '/api/auth/me': me, '/api/auth/logout': logout, '/api/admin/users': adminUsers, '/api/send-email': sendEmail, '/api/proxy': proxy }[url.pathname];
+        let handler = { '/api/preparation-list': preparationList, '/api/documents-workspace': documentsWorkspace, '/api/education': education, '/api/todo': todo, '/api/notes': notes, '/api/contact-activity': contactActivity, '/api/integration': integration, '/api/admission-documents': admissionDocuments, '/api/applications': applications, '/api/student-contact': studentContact, '/api/student-documents': studentDocuments, '/api/ticketing': ticketing, '/api/auth/login': login, '/api/auth/me': me, '/api/auth/logout': logout, '/api/admin/users': adminUsers, '/api/send-email': sendEmail, '/api/proxy': proxy }[url.pathname];
         for (const [prefix, host] of [['/api/airtable/', null], ['/api/at-content/', 'content']]) {
           if (url.pathname.startsWith(prefix)) {
             const path = url.pathname.slice(prefix.length);
@@ -47,6 +49,7 @@ export function devApi(env) {
         if (url.pathname === '/api/universities') handler = universities;
         if (url.pathname === '/api/courses') handler = courses;
         if (url.pathname === '/api/desktop-notifications') handler = desktopNotifications;
+        if (url.pathname === '/api/pre-candidatures') handler = preCandidatures;
         if (!handler) return next();
         res.status = (status) => { res.statusCode = status; return res; };
         res.json = (body) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(body)); };

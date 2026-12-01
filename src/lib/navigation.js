@@ -7,7 +7,7 @@ import {
   FolderIcon,
   GraduationCapIcon,
   HomeIcon,
-  KanbanIcon,
+
   KeyIcon,
   ListChecksIcon,
   TrendingUpIcon,
@@ -23,8 +23,8 @@ import {
 export const NAV_ITEMS = [
   { path: '/human-resources', label: 'Human ressources', icon: UsersIcon, matchPrefix: true, adminOnly: true },
   { path: '/', label: 'Overview', icon: HomeIcon },
-  { path: '/tasks', label: 'My Tasks', icon: ListChecksIcon, taskView: 'list' },
-  { path: '/tasks', label: 'Kanban Board', icon: KanbanIcon, taskView: 'kanban' },
+  { path: '/todo', label: 'To do', icon: ListChecksIcon },
+
   { path: '/ticketing', label: 'Ticketing', icon: FolderIcon },
   { path: '/notes', label: 'Notes', icon: ListChecksIcon },
   { path: '/education', label: 'Education', icon: UsersIcon, adminOnly: true },
@@ -55,7 +55,7 @@ export const PAGE_TITLES = {
   '/notes': 'Notes',
   '/admin/users': 'Users',
   '/': 'Overview',
-  '/tasks': 'Tasks',
+  '/todo': 'To do',
   '/prospects': 'Students',
   '/universities': 'Universities',
   '/courses': 'Courses',

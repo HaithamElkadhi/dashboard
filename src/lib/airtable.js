@@ -1,4 +1,5 @@
 import { normalizeIntake } from './schoolYears.js';
+import { tunisToday } from './ticketing.js';
 import { accountQueries, candidatureEmail } from './preparationIdentity.js';
 import { ACADEMIC_LEVEL_LABELS, normalizeAcademicLevel, previousStudies } from './proposalItaly/academicProfile.js';
 import {
@@ -120,6 +121,7 @@ function toNumber(v) {
 // Join on the actual Airtable record link, never the display Prospect ID:
 // codes such as "SL" can belong to several different students.
 function buildPaymentMap(payments) {
+  const today = tunisToday();
   return payments.reduce((acc, pay) => {
     const f = pay.fields || {};
     const ids = asArray(f[FIN.prospects]);
@@ -129,6 +131,12 @@ function buildPaymentMap(payments) {
 
     ids.forEach((id) => {
       if (!acc[id]) acc[id] = { eurPaid: 0, eurDue: 0, tndPaid: 0, tndDue: 0 };
+      if (amt > 0 && (st === PAID_STATUS || st === DUE_STATUS)) acc[id].tracked = true;
+      if (amt > 0 && st === DUE_STATUS) {
+        const dueDate = f[FIN.dueDate];
+        if (!dueDate) acc[id].undated = true;
+        else if (dueDate.slice(0, 10) < today) acc[id].overdue = true;
+      }
       if (cur === 'EUR' && st === PAID_STATUS) acc[id].eurPaid += amt;
       if (cur === 'EUR' && st === DUE_STATUS) acc[id].eurDue += amt;
       if (cur === 'TND' && st === PAID_STATUS) acc[id].tndPaid += amt;
@@ -450,6 +458,7 @@ export async function fetchDashboardData() {
     FIN.amount,
     FIN.currency,
     FIN.status,
+    FIN.dueDate,
   ];
 
   const [prospectRecords, paymentRecords, schemaResult] = await Promise.all([

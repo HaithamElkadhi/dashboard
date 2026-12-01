@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { NAV_ITEMS } from '../../lib/navigation.js';
 import { useCurrentUser } from '../../hooks/useCurrentUser.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
@@ -8,7 +8,7 @@ import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, SettingsIcon, Users
 import './AppSidebar.css';
 
 const SECTIONS = [
-  ['Workspace', ['Overview', 'My Tasks', 'Kanban Board', 'Ticketing', 'Notes']],
+  ['Workspace', ['Overview', 'To do', 'Ticketing', 'Notes']],
   ['Students', ['Students', 'Universities', 'Courses', 'Bookings', 'Client Accounts', 'Visa']],
   ['Finance', ['Payments', 'Expenses', 'Performance']],
   ['Operations', ['Operations']],
@@ -25,7 +25,7 @@ function SignOutIcon() {
 }
 function NavItem({ item, compact, active, onNavigate }) {
   const Icon = item.icon;
-  return <Link to={item.taskView ? `${item.path}?view=${item.taskView}` : item.path}
+  return <Link to={item.path}
     onClick={onNavigate} title={compact ? item.label : undefined} aria-label={compact ? item.label : undefined}
     aria-current={active ? 'page' : undefined}
     className={`jxp-sidebar-link ${active ? 'is-active' : ''} ${compact ? 'is-compact' : ''}`}>
@@ -36,7 +36,6 @@ function NavItem({ item, compact, active, onNavigate }) {
 }
 export default function AppSidebar({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile }) {
   const location = useLocation();
-  const [searchParams] = useSearchParams();
   const [currentUser] = useCurrentUser();
   const { user, logout } = useAuth();
   const [closedSections, setClosedSections] = useState(initialSections);
@@ -60,8 +59,7 @@ export default function AppSidebar({ collapsed, onToggleCollapse, mobileOpen, on
   const isActive = (item) => {
     if (item.path === '/prospects' && location.pathname.startsWith('/students/')) return true;
     if (item.matchPrefix) return location.pathname.startsWith(item.path);
-    if (item.path !== '/tasks') return location.pathname === item.path;
-    return location.pathname === '/tasks' && (searchParams.get('view') || 'list') === item.taskView;
+    return location.pathname === item.path;
   };
   const sections = SECTIONS.map(([label, names]) => ({ label, items: names.map((name) => NAV_ITEMS.find((item) => item.label === name)).filter(item => item && (!item.adminOnly || user.isAdmin)) })).filter(section => section.items.length);
   if (user.isAdmin || user.role === 'View') sections.push({ label: 'Administration', items: [{ path: '/admin/users', label: 'Users', icon: UsersIcon }] });

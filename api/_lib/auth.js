@@ -70,7 +70,7 @@ export function setSessionCookie(req, res, token, env = process.env) {
   const secure = env.NODE_ENV === 'production' || env.VERCEL ? '; Secure' : '';
   res.setHeader('Set-Cookie', `${COOKIE}=${token || ''}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${token ? HOURS * 3600 : 0}${secure}`);
 }
-export async function requireUser(req, env = process.env, { allowViewContactAppend = false, allowOwnDesktopSubscription = false } = {}) {
+export async function requireUser(req, env = process.env, { allowViewContactAppend = false, allowOwnDesktopSubscription = false, allowOwnPlanner = false } = {}) {
   const token = cookieToken(req);
   if (!token) throw authError(401, 'Connexion requise.');
   const key = digest(token);
@@ -83,7 +83,8 @@ export async function requireUser(req, env = process.env, { allowViewContactAppe
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method || 'GET') && path !== '/api/auth/logout') {
       const ownSubscription = allowOwnDesktopSubscription && path === '/api/desktop-notifications' &&
         ['POST', 'DELETE'].includes(req.method);
-      if (!ownSubscription && !(allowViewContactAppend && identity.user.role === 'View')) assertCanWrite(identity.user);
+      const ownPlanner = allowOwnPlanner && path === '/api/todo' && req.method === 'POST';
+      if (!ownPlanner && !ownSubscription && !(allowViewContactAppend && identity.user.role === 'View')) assertCanWrite(identity.user);
     }
     return identity;
   } finally { pendingSessions.delete(key); }

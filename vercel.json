@@ -8,6 +8,7 @@
     { "source": "/manifest.webmanifest", "headers": [{ "key": "Content-Type", "value": "application/manifest+json" }, { "key": "Cache-Control", "value": "no-cache" }] }
   ],
   "rewrites": [
+    { "source": "/api/todo", "destination": "/api/operations?__route=todo" },
     { "source": "/api/preparation-list", "destination": "/api/operations?__route=preparation-list" },
     { "source": "/api/shifts", "destination": "/api/operations?__route=shifts" },
     { "source": "/api/recruitment", "destination": "/api/operations?__route=recruitment" },
@@ -22,6 +23,7 @@
     { "source": "/api/universities", "destination": "/api/operations?__route=universities" },
     { "source": "/api/courses", "destination": "/api/operations?__route=courses" },
     { "source": "/api/desktop-notifications", "destination": "/api/operations?__route=desktop-notifications" },
+    { "source": "/api/pre-candidatures", "destination": "/api/operations?__route=pre-candidatures" },
     {
       "source": "/api/at-content/:path*",
       "destination": "/api/proxy?__p=:path*&__host=content"

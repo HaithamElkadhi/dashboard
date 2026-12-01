@@ -19,6 +19,20 @@ test('uses the portal catalog and emails selected IDs to either recipient type w
       return Response.json({ records: [{ id: 'recSession', fields: { user: ['recUser'], expires_at: new Date(Date.now() + 60000).toISOString() } }] });
     }
     if (address.endsWith('/recUser')) return Response.json({ id: 'recUser', fields: { username: 'operator', role, is_active: true } });
+    if (address.includes('/tblb6kZ3B8QOOzuEf?')) {
+      const query = new URL(address).searchParams;
+      if (query.getAll('fields[]').includes('Save Key')) {
+        assert.equal(query.get('filterByFormula'), 'AND({Active}, {Kind} = "favorite")');
+        const save = { fields: { 'Save Key': `${studentId}:favorite:${courseId}`, Value: courseId } };
+        return Response.json(query.has('offset')
+          ? { records: [save] }
+          : { records: [save], offset: 'next' });
+      }
+      assert.equal(query.get('filterByFormula'), `AND({Active}, {Kind} = "favorite", LEFT({Save Key}, 18) = "${studentId}:")`);
+      return Response.json(query.has('offset')
+        ? { records: [{ fields: { Value: courseId } }, { fields: { Value: 'recCCCCCCCCCCCCCC' } }] }
+        : { records: [{ fields: { Value: courseId } }], offset: 'next' });
+    }
     if (address.includes(`/${studentId}?`)) return Response.json({ fields: { [PF.fullName]: 'Ada', [PF.email]: 'ada@example.com' } });
     if (address === 'https://student.jeexpert.com/course-finder/catalog.json') return Response.json([course]);
     if (address === 'https://api.resend.com/emails') {
@@ -28,9 +42,9 @@ test('uses the portal catalog and emails selected IDs to either recipient type w
     assert.fail(`Unexpected request to ${address}`);
   });
 
-  const run = async (method, body) => {
+  const run = async (method, body, url = '/api/courses') => {
     const res = { code: 200, setHeader() {}, status(code) { this.code = code; return this; }, json(value) { this.body = value; } };
-    await handler({ method, url: '/api/courses', headers: { origin: env.APP_ORIGIN, cookie: `jeexpert_session=${'ab'.repeat(32)}` }, body }, res, env);
+    await handler({ method, url, headers: { origin: env.APP_ORIGIN, cookie: `jeexpert_session=${'ab'.repeat(32)}` }, body }, res, env);
     return res;
   };
 
@@ -47,6 +61,10 @@ test('uses the portal catalog and emails selected IDs to either recipient type w
   assert.equal((await run('POST', { ...input, studentId, email: 'manual@example.com' })).code, 400);
   assert.equal((await run('POST', { ...input, email: 'manual@example.com', courseIds: ['recCCCCCCCCCCCCCC'] })).code, 409);
   role = 'View';
+  const saved = await run('GET', undefined, `/api/courses?favoritesFor=${studentId}`);
+  assert.deepEqual((await run('GET', undefined, '/api/courses?favoriteCounts=1')).body.counts, { [studentId]: 1 });
+  assert.deepEqual(saved.body.favorites.map(course => course.title), ['Mathematics', 'Course no longer in the catalog']);
+  assert.equal((await run('GET', undefined, '/api/courses?favoritesFor=invalid')).code, 400);
   assert.equal((await run('POST', { ...input, studentId })).code, 403);
   assert.equal(calls.length, 2);
 });

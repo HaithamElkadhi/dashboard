@@ -7,10 +7,11 @@ import { EmptyState, SkeletonRows } from './states.jsx';
 import { usePagination } from '../hooks/usePagination.js';
 import { chipStyle, dotStyle } from '../lib/colors.js';
 import { formatEUR, formatTND } from '../lib/format.js';
-import { EyeIcon, FileTextIcon, PencilIcon, TrashIcon, WalletIcon, WhatsAppIcon } from './icons.jsx';
+import { EyeIcon, FileCheckIcon, FileTextIcon, FolderIcon, ListChecksIcon, PencilIcon, TrashIcon, WalletIcon, WhatsAppIcon } from './icons.jsx';
 import { formatShortDate } from '../lib/taskDates.js';
 import { parseContactHistory } from '../lib/airtable.js';
-import { INTEREST_LEVELS } from '../lib/config.js';
+import { ADMITTED_SITUATION, ENGAGED_SITUATION, INTEREST_LEVELS } from '../lib/config.js';
+import { candidateAdmission, candidateAdmissionColors, candidatePayment } from '../lib/candidateStatuses.js';
 import { formatContactDate } from './prospects/ContactLogModal.jsx';
 
 const BASE_COLUMNS = [
@@ -27,6 +28,12 @@ const BASE_COLUMNS = [
   '',
 ];
 
+
+const CANDIDATE_COLUMNS = [
+  'Étudiant', 'Dernier contact', 'Appli.', 'Admission', 'Payment Status',
+  'Payé', 'Restant', 'Admission Folder', 'Preparation %', 'Favorite Courses', '',
+];
+const CANDIDATURE_TWO_COLUMNS = ['Étudiant', 'Université', 'Scholarship', 'Visa', 'Universitaly Validation', ''];
 
 // Lead / Prospect tabs: only what matters before signing.
 const PROPOSAL_COLUMNS = ['Étudiant', 'Intérêt', 'Dernier contact', 'Proposal', 'Payé', 'Restant', ''];
@@ -299,15 +306,49 @@ function StudentName({ prospect, onFiche }) {
   return <button type="button" onClick={() => onFiche(prospect)} title="Ouvrir la fiche client" className="block max-w-full truncate rounded text-left text-sm font-medium capitalize text-text-strong underline-offset-4 transition hover:text-navy hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy">{name}</button>;
 }
 
+const actionIcon = 'inline-grid size-9 shrink-0 place-items-center rounded-lg border border-border transition hover:border-border-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-navy';
+
+function CandidatureButton({ prospect, onCandidature }) {
+  if (!onCandidature || !prospect.situations.some(status => status === ENGAGED_SITUATION || status === ADMITTED_SITUATION)) return null;
+
+  return (
+    <button
+      type="button"
+      onClick={() => onCandidature(prospect)}
+      title="Candidature"
+      aria-label={`Candidature de ${prospect.fullName}`}
+      className={`${actionIcon} bg-violet-50 text-violet-700`}
+    >
+      <FileCheckIcon size={17} className="fill-violet-200" />
+    </button>
+  );
+}
+
+function DossierLink({ prospect }) {
+  return (
+    <a
+      href={`/operations/documents?studentId=${encodeURIComponent(prospect.id)}`}
+      target="_blank"
+      rel="noopener noreferrer"
+      title="Dossier"
+      aria-label={`Dossier de ${prospect.fullName}`}
+      className={`${actionIcon} bg-amber-50`}
+    >
+      <FolderIcon size={16} className="fill-amber-300 text-amber-700" />
+    </a>
+  );
+}
+
 function PreparationButton({ prospect, onPreparation }) {
   return (
     <button
       type="button"
       aria-label={`Préparation du dossier de ${prospect.fullName}`}
       onClick={() => onPreparation(prospect)}
-      className="inline-flex min-h-11 items-center rounded-lg border border-border px-2 text-xs font-medium text-text-strong hover:border-border-strong hover:bg-canvas focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#173B65] md:min-h-8"
+      title="Préparation"
+      className={`${actionIcon} bg-sky-50 text-sky-700`}
     >
-      Préparation
+      <ListChecksIcon size={17} />
     </button>
   );
 }
@@ -323,7 +364,61 @@ function LostDetails({ prospect }) {
   );
 }
 
-function ProspectCard({ p, colors, showSituation, showLostDetails, onEdit, onDelete, onBourse, onProposal, onFiche, onContact, onInterest, onWhatsApp, onIntakeChange, onDateChange, intakeYears = [], proposalMode, onPreparation }) {
+function candidateCells(p, { candidateView, colors, onContact, onPreparation, onFavorites }) {
+  if (candidateView === 'followup') {
+    return [
+      p.university || <Muted />,
+      <StatusBadge value={p.scholarshipStatus} colorMap={colors.scholarship} />,
+      <VisaCell value={p.visaStatus} colorMap={colors.visa} appointmentDate={p.visaAppointmentDate} />,
+      <StatusBadge value={p.universitalyValidation} colorMap={colors.universitaly} />,
+    ];
+  }
+  const payment = candidatePayment(p);
+  const folderColor = {
+    Complete: 'bg-emerald-500',
+    'Missing documents': 'bg-amber-500',
+    'No folder': 'bg-red-500',
+  }[p.admissionFolder];
+  return [
+    <LastContactCell p={p} onClick={onContact} />,
+    p.nbrApplications || 0,
+    <AdmissionTags values={candidateAdmission(p.admissionStatus)} colorMap={candidateAdmissionColors} />,
+    payment ? (
+      <span className="inline-flex items-center gap-2 whitespace-nowrap text-sm">
+        <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${payment[1]}`} />
+        {payment[0]}
+      </span>
+    ) : <Muted />,
+    <PaymentCell eur={p.pay.eurPaid} tnd={p.pay.tndPaid} />,
+    <PaymentCell eur={p.pay.eurDue} tnd={p.pay.tndDue} />,
+    folderColor ? (
+      <span className="inline-flex items-center gap-2 whitespace-nowrap text-sm">
+        <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${folderColor}`} />
+        {p.admissionFolder}
+      </span>
+    ) : <Muted />,
+    p.preparationPercent == null ? <Muted /> : (
+      <button type="button" onClick={() => onPreparation(p)} className="whitespace-nowrap text-navy underline"
+        aria-label={`Préparation de ${p.fullName} · ${p.preparationPercent}%`}>
+        {p.preparationPercent}%
+      </button>
+    ),
+    p.favoriteCount == null ? <Muted /> : (
+      <span className="inline-flex items-center gap-1 tabular-nums">
+        {p.favoriteCount}
+        {p.favoriteCount > 0 && (
+          <button type="button" onClick={() => onFavorites(p)}
+            className={`${actionIcon} size-8 bg-indigo-50 text-indigo-700`}
+            title="View favorite courses" aria-label={`View favorite courses for ${p.fullName}`}>
+            <EyeIcon size={14} />
+          </button>
+        )}
+      </span>
+    ),
+  ];
+}
+
+function ProspectCard({ p, colors, showSituation, showLostDetails, onEdit, onDelete, onBourse, onProposal, onFiche, onContact, onInterest, onWhatsApp, onIntakeChange, onDateChange, intakeYears = [], proposalMode, onPreparation, onCandidature, candidateView, onFavorites }) {
   const { readOnly } = useAuth();
   return (
     <div className="p-4">
@@ -354,7 +449,7 @@ function ProspectCard({ p, colors, showSituation, showLostDetails, onEdit, onDel
                   onClick={() => onWhatsApp?.(p)}
                   title="WhatsApp"
                   aria-label={`WhatsApp ${p.fullName}`}
-                  className="rounded-lg border border-border p-1.5 text-[#25D366] transition hover:border-[#25D366] hover:bg-[#25D366]/10"
+                  className={`${actionIcon} bg-green-50 text-green-700`}
                 >
                   <WhatsAppIcon size={13} />
                 </button>
@@ -365,7 +460,7 @@ function ProspectCard({ p, colors, showSituation, showLostDetails, onEdit, onDel
                   type="button"
                   onClick={() => onEdit(p)}
                   title={readOnly ? 'Details' : 'Modifier'}
-                  className="rounded-lg border border-border p-1.5 text-text-muted transition hover:border-border-strong hover:text-text-strong"
+                  className={`${actionIcon} bg-sky-50 text-sky-700`}
                 >
                   {readOnly ? <EyeIcon size={13} /> : <PencilIcon size={13} />}
                 </button>
@@ -375,7 +470,7 @@ function ProspectCard({ p, colors, showSituation, showLostDetails, onEdit, onDel
                   type="button"
                   onClick={() => onProposal(p)}
                   title="Proposal"
-                  className="rounded-lg border border-border p-1.5 text-text-muted transition hover:border-border-strong hover:text-text-strong"
+                  className={`${actionIcon} bg-indigo-50 text-indigo-700`}
                 >
                   <FileTextIcon size={13} />
                 </button>
@@ -385,7 +480,7 @@ function ProspectCard({ p, colors, showSituation, showLostDetails, onEdit, onDel
                   type="button"
                   onClick={() => onBourse(p)}
                   title="Bourse"
-                  className="rounded-lg border border-border p-1.5 text-text-muted transition hover:border-border-strong hover:text-text-strong"
+                  className={`${actionIcon} bg-emerald-50 text-emerald-700`}
                 >
                   <WalletIcon size={13} />
                 </button>
@@ -395,7 +490,7 @@ function ProspectCard({ p, colors, showSituation, showLostDetails, onEdit, onDel
                   type="button"
                   onClick={() => onDelete(p)}
                   title="Supprimer"
-                  className="rounded-lg border border-border p-1.5 text-text-muted transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                  className={`${actionIcon} bg-red-50 text-red-700`}
                 >
                   <TrashIcon size={13} />
                 </button>
@@ -411,8 +506,9 @@ function ProspectCard({ p, colors, showSituation, showLostDetails, onEdit, onDel
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <a href={`/operations/documents?studentId=${encodeURIComponent(p.id)}`} target="_blank" rel="noopener noreferrer" title="Documents" aria-label={`Documents for ${p.fullName}`} className="inline-flex items-center justify-center rounded-lg border border-border p-1.5 text-text-muted transition hover:border-border-strong hover:text-text-strong"><FileTextIcon size={14} /></a>
+        <DossierLink prospect={p} />
         {onPreparation && <PreparationButton prospect={p} onPreparation={onPreparation} />}
+        <CandidatureButton prospect={p} onCandidature={onCandidature} />
       </div>
       {showLostDetails && (
         <dl className="mt-3">
@@ -457,36 +553,41 @@ function ProspectCard({ p, colors, showSituation, showLostDetails, onEdit, onDel
               ))}
             </>
           )}
-          <div className="col-span-2">
-            <Field label="Dernier contact">
-              <LastContactCell p={p} onClick={onContact} />
+          {candidateView ? candidateCells(p, { candidateView, colors, onContact, onPreparation, onFavorites }).map((cell, index) => {
+            const label = (candidateView === 'followup' ? CANDIDATURE_TWO_COLUMNS : CANDIDATE_COLUMNS)[index + 1];
+            return <Field key={label} label={label}>{cell}</Field>;
+          }) : <>
+            <div className="col-span-2">
+              <Field label="Dernier contact">
+                <LastContactCell p={p} onClick={onContact} />
+              </Field>
+            </div>
+            <Field label="Admission">
+              <AdmissionTags values={p.admissionStatus} colorMap={colors.admission} />
             </Field>
-          </div>
-          <Field label="Admission">
-            <AdmissionTags values={p.admissionStatus} colorMap={colors.admission} />
-          </Field>
-          <Field label="Université">
-            {p.university ? p.university : <Muted />}
-          </Field>
-          <Field label="Payé">
-            <PaymentCell eur={p.pay.eurPaid} tnd={p.pay.tndPaid} />
-          </Field>
-          <Field label="Restant">
-            <PaymentCell eur={p.pay.eurDue} tnd={p.pay.tndDue} />
-          </Field>
-          <Field label="Scholarship">
-            <StatusBadge value={p.scholarshipStatus} colorMap={colors.scholarship} />
-          </Field>
-          <Field label="Visa">
-            <VisaCell
-              value={p.visaStatus}
-              colorMap={colors.visa}
-              appointmentDate={p.visaAppointmentDate}
-            />
-          </Field>
-          <Field label="Universitaly Validation">
-            <StatusBadge value={p.universitalyValidation} colorMap={colors.universitaly} />
-          </Field>
+            <Field label="Université">
+              {p.university ? p.university : <Muted />}
+            </Field>
+            <Field label="Payé">
+              <PaymentCell eur={p.pay.eurPaid} tnd={p.pay.tndPaid} />
+            </Field>
+            <Field label="Restant">
+              <PaymentCell eur={p.pay.eurDue} tnd={p.pay.tndDue} />
+            </Field>
+            <Field label="Scholarship">
+              <StatusBadge value={p.scholarshipStatus} colorMap={colors.scholarship} />
+            </Field>
+            <Field label="Visa">
+              <VisaCell
+                value={p.visaStatus}
+                colorMap={colors.visa}
+                appointmentDate={p.visaAppointmentDate}
+              />
+            </Field>
+            <Field label="Universitaly Validation">
+              <StatusBadge value={p.universitalyValidation} colorMap={colors.universitaly} />
+            </Field>
+          </>}
         </dl>
       )}
     </div>
@@ -512,7 +613,7 @@ function SkeletonCards({ count = 6 }) {
   ));
 }
 
-function ProspectRow({ p, colors, showSituation, showLostDetails, onEdit, onDelete, onBourse, onProposal, onFiche, onContact, onInterest, onWhatsApp, onIntakeChange, onDateChange, intakeYears = [], proposalMode, onPreparation }) {
+function ProspectRow({ p, colors, showSituation, showLostDetails, onEdit, onDelete, onBourse, onProposal, onFiche, onContact, onInterest, onWhatsApp, onIntakeChange, onDateChange, intakeYears = [], proposalMode, onPreparation, onCandidature, candidateView, onFavorites }) {
   const { readOnly } = useAuth();
   return (
     <tr className="border-b border-border transition hover:bg-canvas/60">
@@ -556,6 +657,10 @@ function ProspectRow({ p, colors, showSituation, showLostDetails, onEdit, onDele
             <PaymentCell eur={p.pay.eurDue} tnd={p.pay.tndDue} />
           </td>
         </>
+      ) : candidateView ? (
+        candidateCells(p, { candidateView, colors, onContact, onPreparation, onFavorites }).map((cell, index) => (
+          <td key={index} className="px-4 py-3">{cell}</td>
+        ))
       ) : showSituation ? (
         <>
           <td className="px-4 py-3">
@@ -631,19 +736,20 @@ function ProspectRow({ p, colors, showSituation, showLostDetails, onEdit, onDele
               onClick={() => onWhatsApp?.(p)}
               title="WhatsApp"
               aria-label={`WhatsApp ${p.fullName}`}
-              className="rounded-lg border border-border p-1.5 text-[#25D366] transition hover:border-[#25D366] hover:bg-[#25D366]/10"
+              className={`${actionIcon} bg-green-50 text-green-700`}
             >
               <WhatsAppIcon size={14} />
             </button>
           )}
-          <a href={`/operations/documents?studentId=${encodeURIComponent(p.id)}`} target="_blank" rel="noopener noreferrer" title="Documents" aria-label={`Documents for ${p.fullName}`} className="inline-flex items-center justify-center rounded-lg border border-border p-1.5 text-text-muted transition hover:border-border-strong hover:text-text-strong"><FileTextIcon size={14} /></a>
+          <DossierLink prospect={p} />
           {onPreparation && <PreparationButton prospect={p} onPreparation={onPreparation} />}
+          <CandidatureButton prospect={p} onCandidature={onCandidature} />
               {onEdit && (
             <button data-write={readOnly ? undefined : ''}
               type="button"
               onClick={() => onEdit(p)}
               title={readOnly ? 'Details' : 'Modifier'}
-              className="rounded-lg border border-border p-1.5 text-text-muted transition hover:border-border-strong hover:text-text-strong"
+              className={`${actionIcon} bg-sky-50 text-sky-700`}
             >
               {readOnly ? <EyeIcon size={14} /> : <PencilIcon size={14} />}
             </button>
@@ -653,7 +759,7 @@ function ProspectRow({ p, colors, showSituation, showLostDetails, onEdit, onDele
               type="button"
               onClick={() => onProposal(p)}
               title="Proposal"
-              className="rounded-lg border border-border p-1.5 text-text-muted transition hover:border-border-strong hover:text-text-strong"
+              className={`${actionIcon} bg-indigo-50 text-indigo-700`}
             >
               <FileTextIcon size={14} />
             </button>
@@ -663,7 +769,7 @@ function ProspectRow({ p, colors, showSituation, showLostDetails, onEdit, onDele
               type="button"
               onClick={() => onBourse(p)}
               title="Bourse"
-              className="rounded-lg border border-border p-1.5 text-text-muted transition hover:border-border-strong hover:text-text-strong"
+              className={`${actionIcon} bg-emerald-50 text-emerald-700`}
             >
               <WalletIcon size={14} />
             </button>
@@ -673,7 +779,7 @@ function ProspectRow({ p, colors, showSituation, showLostDetails, onEdit, onDele
               type="button"
               onClick={() => onDelete(p)}
               title="Supprimer"
-              className="rounded-lg border border-border p-1.5 text-text-muted transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+              className={`${actionIcon} bg-red-50 text-red-700`}
             >
               <TrashIcon size={14} />
             </button>
@@ -701,6 +807,9 @@ export default function ProspectsTable({
   onIntakeChange,
   onDateChange,
   onPreparation,
+  onCandidature,
+  candidateView,
+  onFavorites,
   intakeYears = [],
   proposalMode = false,
 }) {
@@ -712,7 +821,9 @@ export default function ProspectsTable({
     universitaly: colors?.universitaly || EMPTY,
   };
 
-  const baseColumns = proposalMode ? PROPOSAL_COLUMNS : showSituation ? ALL_TAB_COLUMNS : BASE_COLUMNS;
+  const baseColumns = candidateView === 'followup' ? CANDIDATURE_TWO_COLUMNS
+    : candidateView === 'overview' ? CANDIDATE_COLUMNS
+    : proposalMode ? PROPOSAL_COLUMNS : showSituation ? ALL_TAB_COLUMNS : BASE_COLUMNS;
   const columns = showLostDetails ? [baseColumns[0], 'Motif et note Lost', ...baseColumns.slice(1)] : baseColumns;
 
   const resetKey = useMemo(
@@ -769,6 +880,9 @@ export default function ProspectsTable({
                   onIntakeChange={onIntakeChange}
                   onDateChange={onDateChange}
                   onPreparation={onPreparation}
+                  onCandidature={onCandidature}
+                      candidateView={candidateView}
+                    onFavorites={onFavorites}
                   intakeYears={intakeYears}
                   proposalMode={proposalMode}
                 />
@@ -803,6 +917,9 @@ export default function ProspectsTable({
               onIntakeChange={onIntakeChange}
               onDateChange={onDateChange}
               onPreparation={onPreparation}
+              onCandidature={onCandidature}
+                      candidateView={candidateView}
+                    onFavorites={onFavorites}
               intakeYears={intakeYears}
               proposalMode={proposalMode}
             />

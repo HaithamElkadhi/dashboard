@@ -127,15 +127,6 @@ export function ListChecksIcon(props) {
   );
 }
 
-export function KanbanIcon(props) {
-  return (
-    <Svg {...props}>
-      <rect x="3" y="4" width="18" height="16" rx="1.5" />
-      <path d="M9 4v16M15 4v16" />
-    </Svg>
-  );
-}
-
 export function CalendarIcon(props) {
   return (
     <Svg {...props}>
