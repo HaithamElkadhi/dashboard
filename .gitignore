@@ -3,4 +3,6 @@ dist
 .env
 .env.local
 *.log
+/scripts/resultats/
+/scripts/__pycache__/
 .DS_Store

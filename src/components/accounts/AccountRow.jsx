@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ACCOUNT_LABEL_COLORS } from '../../lib/config.js';
+import { checkUniversitalyVisa } from '../../lib/visaChecker.js';
 import {
   CopyIcon,
   ExternalLinkIcon,
@@ -9,6 +10,7 @@ import {
   TrashIcon,
 } from '../icons.jsx';
 import AccountForm from './AccountForm.jsx';
+import VisaStatusBadges from './VisaStatusBadges.jsx';
 
 export default function AccountRow({
   account,
@@ -17,10 +19,23 @@ export default function AccountRow({
   onToast,
   labelChoices = [],
   delegationChoices = [],
+  canCheckVisa = false,
 }) {
   const [revealed, setRevealed] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [pendingVisa, setPendingVisa] = useState(false);
+  const [visaResult, setVisaResult] = useState('');
   const color = ACCOUNT_LABEL_COLORS[account.labels[0]] || { bg: '#F1EFE8', text: '#5F5E5A' };
+
+  const checkVisa = async () => {
+    setPendingVisa(true);
+    setVisaResult('');
+    try {
+      setVisaResult(await checkUniversitalyVisa(account));
+    } finally {
+      setPendingVisa(false);
+    }
+  };
 
   const copyPassword = async () => {
     try {
@@ -85,6 +100,16 @@ export default function AccountRow({
               Sans délégation
             </p>
           )
+        )}
+        {canCheckVisa && (
+          <div className="mt-2">
+            <button type="button" onClick={checkVisa}
+              disabled={pendingVisa || !account.mailUser?.trim() || !account.password}
+              className="rounded-md border border-border px-2 py-1 text-xs font-medium text-text-strong hover:bg-canvas disabled:opacity-50">
+              {pendingVisa ? 'Vérification…' : 'Check visa'}
+            </button>
+            <div role="status" className="mt-1"><VisaStatusBadges status={visaResult} /></div>
+          </div>
         )}
       </div>
       <div className="flex shrink-0 items-center gap-0.5">

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useAccountsData } from '../hooks/useAccountsData.js';
 import { usePageRefreshRegistration } from '../contexts/PageRefreshContext.jsx';
+import { useAuth } from '../contexts/AuthContext.jsx';
 import { ErrorState } from '../components/states.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import Toast from '../components/Toast.jsx';
@@ -126,6 +127,7 @@ function ProspectRow({ prospect, accountCount, active, onClick, needsDelegation 
 }
 
 export default function AccountsPage() {
+  const { user } = useAuth();
   const {
     prospects,
     accounts,
@@ -516,6 +518,7 @@ export default function AccountsPage() {
                               <AccountRow
                                 key={account.id}
                                 account={account}
+                                canCheckVisa={label === 'Universitaly' && user?.canWrite}
                                 labelChoices={labelChoices}
                                 delegationChoices={delegationChoices}
                                 onSave={(values) => handleUpdate(account, values)}

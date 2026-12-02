@@ -18,6 +18,7 @@ import universities from './universities.js';
 import courses from './courses.js';
 import desktopNotifications from './desktop-notifications.js';
 import preCandidatures from './pre-candidatures.js';
+import universitalyVisa from './universitaly-visa.js';
 import login from '../auth/login.js';
 import me from '../auth/me.js';
 import logout from '../auth/logout.js';
@@ -50,6 +51,7 @@ export function devApi(env) {
         if (url.pathname === '/api/courses') handler = courses;
         if (url.pathname === '/api/desktop-notifications') handler = desktopNotifications;
         if (url.pathname === '/api/pre-candidatures') handler = preCandidatures;
+        if (url.pathname === '/api/universitaly-visa') handler = universitalyVisa;
         if (!handler) return next();
         res.status = (status) => { res.statusCode = status; return res; };
         res.json = (body) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(body)); };

@@ -68,6 +68,7 @@ export const PAGE_TITLES = {
   '/visa/classement': 'Visa',
   '/visa/modeles': 'Visa',
   '/operations': 'Operations',
+  '/operations/visa-checker': 'Visa Checker',
   '/operations/preparation': 'Préparation',
   '/operations/mailing': 'Mailing',
   '/operations/documents': 'Documents',
