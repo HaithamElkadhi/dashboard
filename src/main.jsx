@@ -16,6 +16,7 @@ import TodoPage from './pages/TodoPage.jsx';
 import FinancePage from './pages/FinancePage.jsx';
 import FinanceDocumentPage from './pages/FinanceDocumentPage.jsx';
 import AccountsPage from './pages/AccountsPage.jsx';
+import JeexpertAccessPage from './pages/JeexpertAccessPage.jsx';
 import ExpensesPage from './pages/ExpensesPage.jsx';
 import PerformancePage from './pages/PerformancePage.jsx';
 import BookingsPage from './pages/BookingsPage.jsx';
@@ -64,6 +65,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
           <Route path="/finance" element={<FinancePage />} />
           <Route path="/finance/paiements/:paiementId/document" element={<FinanceDocumentPage />} />
           <Route path="/accounts" element={<AccountsPage />} />
+          <Route path="/jeexpert-access" element={<JeexpertAccessPage />} />
           <Route path="/admin/users" element={<AdminUsersPage />} />
           <Route path="/education" element={<EducationPage />} />
           <Route path="/universities" element={<UniversitiesPage />} />

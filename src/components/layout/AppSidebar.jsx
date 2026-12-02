@@ -11,7 +11,7 @@ const SECTIONS = [
   ['Workspace', ['Overview', 'To do', 'Ticketing', 'Notes']],
   ['Students', ['Students', 'Universities', 'Courses', 'Bookings', 'Client Accounts', 'Visa']],
   ['Finance', ['Payments', 'Expenses', 'Performance']],
-  ['Operations', ['Operations']],
+  ['Operations', ['Operations', 'JEEXPERT Access']],
   ['Human ressources', ['Human ressources']],
   ['Education', ['Education']],
 ];
