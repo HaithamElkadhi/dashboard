@@ -1,3 +1,4 @@
+import { STANDUP_LIST } from '../../lib/standup.js';
 import { useState } from 'react';
 import { formatDay, uid } from './model.js';
 
@@ -15,8 +16,8 @@ export function TaskFields({ value, change, state, clearDate = false, hideList =
       <option value="">Me</option>{state.assignmentUsers.map(item => <option key={item.id} value={item.id}>{item.displayName} ({item.username})</option>)}
       {value.assignee && !state.assignmentUsers.some(user => user.id === value.assignee) && <option value={value.assignee}>{value.assignee === state.profile ? 'Me' : 'Unavailable user'}</option>}
     </select>{state.usersError && <small>Could not load dashboard users.</small>}</label>
-    {!hideList && <label>List<select value={value.listId || ''} onChange={e => change({ listId: e.target.value || null })}>
-      <option value="">No list</option>{state.lists.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+    {!hideList && value.listId !== STANDUP_LIST && <label>List<select value={value.listId || ''} onChange={e => change({ listId: e.target.value || null })}>
+      <option value="">No list</option>{state.lists.filter(item => item.id !== STANDUP_LIST).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
     </select></label>}
     {Object.hasOwn(value, 'due') && <label>Date<span className="todo-inline">
       <input type="date" value={value.due || ''} onChange={e => change({ due: e.target.value || null, repeatDay: undefined })} />

@@ -117,7 +117,7 @@ test('shared assignments and lists respect the viewer and completion updates the
       lists: [{ id: 'private', name: 'Private' }, { id: 'shared', name: 'Operations', sharedWith: ['recNada'] }],
       rgroups: [{ id: 'weekly', name: 'Weekly', sharedWith: ['recNada'] }, { id: 'private', name: 'Private' }],
       routines: [{ ...newRoutine('weekly'), name: 'Weekly review' }, { ...newRoutine('private'), name: 'Private routine' }],
-      tasks: [assigned, teammate] },
+      tasks: [assigned, teammate, newTask({ id: 'followup', assignee: 'recOther', listId: 'standup/shared' })] },
   };
   globalThis.fetch = async (target, options) => {
     const url = new URL(target);
@@ -146,10 +146,11 @@ test('shared assignments and lists respect the viewer and completion updates the
     return res;
   }
   const incoming = (await call('GET')).value;
-  assert.deepEqual(incoming.lists.map(list => list.id), ['recOwner/shared']);
+  assert.deepEqual(incoming.lists.map(list => list.id), ['standup/shared', 'recOwner/shared']);
   assert.deepEqual(incoming.rgroups.map(group => group.id), ['recOwner/weekly']);
   assert.deepEqual(incoming.routines.map(routine => routine.name), ['Weekly review']);
-  assert.deepEqual(incoming.tasks.map(task => [task.id, task.listId]), [['recOwner/assigned', null]]);
+  assert.deepEqual(incoming.tasks.map(task => [task.id, task.listId]), [['recOwner/assigned', null], ['recOwner/followup', 'standup/shared']]);
+  assert.equal(incoming.tasks.find(task => task.id === 'recOwner/followup').canComplete, false);
   assert.equal((await call('POST', { owner: 'recOwner', id: 'teammate', done: true, expected: false })).code, 404);
   assert.equal((await call('POST', { owner: 'recOwner', id: 'assigned', done: true, expected: false })).code, 200);
   assert.equal(states.recOwner.tasks[0].done, true);
@@ -165,7 +166,7 @@ test('shared assignments and lists respect the viewer and completion updates the
   viewer = 'recNada';
   states.recOwner.lists[1].sharedWith = [];
   states.recOwner.rgroups[0].sharedWith = [];
-  assert.deepEqual((await call('GET')).value.lists, []);
+  assert.deepEqual((await call('GET')).value.lists.map(list => list.id), ['standup/shared']);
   assert.equal((await call('POST', { state: { ...ownState, updated: 3, routines: [newRoutine('recOwner/weekly')] }, expected: 2 }, '')).code, 403);
   const afterRevocation = { ...ownState, updated: 3, tasks: [...ownState.tasks, newTask({ listId: 'recOwner/shared' })] };
   assert.equal((await call('POST', { state: afterRevocation, expected: 2 }, '')).code, 403);

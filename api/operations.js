@@ -16,8 +16,9 @@ import desktopNotifications from './_lib/desktop-notifications.js';
 import preCandidatures from './_lib/pre-candidatures.js';
 import universitalyVisa from './_lib/universitaly-visa.js';
 import jeexpertAccess from './_lib/jeexpert-access.js';
+import standup from './_lib/standup.js';
 
-export const operationHandlers = Object.freeze({ todo, 'preparation-list': preparationList, shifts, recruitment, 'documents-workspace': documentsWorkspace, education, applications, 'admission-documents': admissionDocuments, integration, notes, prospection, mailing, universities, courses, 'desktop-notifications': desktopNotifications, 'pre-candidatures': preCandidatures, 'universitaly-visa': universitalyVisa, 'jeexpert-access': jeexpertAccess });
+export const operationHandlers = Object.freeze({ todo, 'preparation-list': preparationList, shifts, recruitment, 'documents-workspace': documentsWorkspace, education, applications, 'admission-documents': admissionDocuments, integration, notes, prospection, mailing, universities, courses, 'desktop-notifications': desktopNotifications, 'pre-candidatures': preCandidatures, 'universitaly-visa': universitalyVisa, 'jeexpert-access': jeexpertAccess, standup });
 export default async function handler(req, res, env = process.env) {
   const url = new URL(req.url, 'http://internal');
   const route = url.searchParams.get('__route');

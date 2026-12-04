@@ -1,5 +1,6 @@
 import { airtable, authError, checkOrigin, requireUser, sendAuthError } from './auth.js';
 import { BASE_ID, TABLES } from '../../src/lib/config.js';
+import { STANDUP_LIST } from '../../src/lib/standup.js';
 import { toggleTask } from '../../src/components/todo/model.js';
 
 const plannerTable = 'tblTWUFQe7Fwe4gql';
@@ -9,7 +10,7 @@ const pending = new Map();
 const profileId = /^rec[A-Za-z0-9]+$/;
 const listKey = (owner, id) => owner + '/' + id;
 
-async function plannerRecords(env) {
+export async function plannerRecords(env) {
   const states = new Map();
   let offset;
   do {
@@ -38,8 +39,16 @@ function sharedAccess(states, viewer, field = 'lists') {
 function foreignTasks(states, viewer, isAdmin, lists) {
   const tasks = [];
   for (const [owner, state] of states) {
-    if (owner === viewer) continue;
     for (const task of state.tasks) {
+      if (task.listId === STANDUP_LIST) {
+        const assignee = task.assignee || owner;
+        if (owner !== viewer || (!isAdmin && assignee !== viewer)) {
+          tasks.push({ ...task, id: listKey(owner, task.id), sourceId: task.id, owner, assignee,
+            canComplete: assignee === viewer });
+        }
+        continue;
+      }
+      if (owner === viewer) continue;
       const key = typeof task.listId === 'string' && task.listId.includes('/') ? task.listId : listKey(owner, task.listId);
       const shared = lists.get(key);
       const inSharedList = shared && (shared.owner === owner || shared.list.sharedWith?.includes(owner));
@@ -53,7 +62,7 @@ function foreignTasks(states, viewer, isAdmin, lists) {
   return tasks;
 }
 
-async function savePlanner(profile, state, env) {
+export async function savePlanner(profile, state, env) {
   const payload = JSON.stringify(state);
   if (payload.length > 99000) throw authError(413, 'The planner has reached its online storage limit.');
   await airtable(plannerTable, { env, method: 'PATCH', body: {
@@ -62,7 +71,7 @@ async function savePlanner(profile, state, env) {
   } });
 }
 
-async function serializeWrite(profile, operation) {
+export async function serializeWrite(profile, operation) {
   const write = (pending.get(profile) || Promise.resolve()).catch(() => {}).then(operation);
   pending.set(profile, write);
   try { return await write; }
@@ -131,7 +140,7 @@ export default async function todo(req, res, env = process.env) {
               on: routine.on, mode: routine.mode, days: routine.days, dom: routine.dom, last: routine.last, shared: true });
           }
         }
-        return res.json({ lists, rgroups, routines, tasks: foreignTasks(states, profile, user.isAdmin, access) });
+        return res.json({ lists: [{ id: STANDUP_LIST, name: 'Standup', color: '#2F5BEA', shared: true }, ...lists], rgroups, routines, tasks: foreignTasks(states, profile, user.isAdmin, access) });
       }
       checkOrigin(req, env);
       const { owner, id, done, expected } = req.body || {};

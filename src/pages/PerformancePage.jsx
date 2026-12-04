@@ -5,8 +5,11 @@ import { KPI_METRICS } from '../lib/kpiMetrics.js';
 import { ErrorState } from '../components/states.jsx';
 import StatusTrendChart from '../components/performance/StatusTrendChart.jsx';
 import GoalsSection from '../components/performance/GoalsSection.jsx';
+import StandupSection from '../components/performance/StandupSection.jsx';
+import { useAuth } from '../contexts/AuthContext.jsx';
 
 const VIEWS = [
+  { id: 'standup', label: '☀️ Standup', adminOnly: false },
   { id: 'goals', label: '🎯 Objectifs' },
   { id: 'pipeline', label: '📈 Suivi du pipeline' },
 ];
@@ -58,7 +61,9 @@ export default function PerformancePage() {
   usePageRefreshRegistration({ lastUpdated, refresh, loading: status === 'loading' });
 
   const [selectedKey, setSelectedKey] = useState('totalProspect');
-  const [view, setView] = useState('goals');
+  const [view, setView] = useState('standup');
+  const { user } = useAuth();
+  const views = VIEWS.filter((v) => !v.adminOnly || user?.isAdmin);
 
   const latest = snapshots.length ? snapshots[snapshots.length - 1] : null;
   const previous = snapshots.length > 1 ? snapshots[snapshots.length - 2] : null;
@@ -73,7 +78,7 @@ export default function PerformancePage() {
   return (
     <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6">
       <div className="mb-5 flex gap-1 rounded-xl border border-border bg-surface p-1 sm:inline-flex">
-        {VIEWS.map((v) => (
+        {views.map((v) => (
           <button
             key={v.id}
             type="button"
@@ -88,6 +93,8 @@ export default function PerformancePage() {
       </div>
 
       {view === 'goals' && <GoalsSection />}
+
+      {view === 'standup' && user && <StandupSection user={user} />}
 
       {view === 'pipeline' && (
         <>

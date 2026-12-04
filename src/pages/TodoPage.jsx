@@ -1,3 +1,4 @@
+import { STANDUP_LIST } from '../lib/standup.js';
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import { colors, formatDay, newTask, plusDays, sortDone, sortOpen, toggleTask, uid } from '../components/todo/model.js';
@@ -192,7 +193,9 @@ function Planner({ profile, isAdmin }) {
   const state = { ...plannerState, lists: [...plannerState.lists, ...shared.lists],
     rgroups: [...plannerState.rgroups, ...(shared.rgroups || [])],
     routines: [...plannerState.routines, ...(shared.routines || [])],
-    tasks: [...plannerState.tasks, ...shared.tasks].filter(matchesAssignee), users,
+    tasks: [...plannerState.tasks, ...shared.tasks].filter(task =>
+      view.id === STANDUP_LIST || (matchesAssignee(task) &&
+        (task.listId !== STANDUP_LIST || !task.owner || task.assignee === profile))), users,
     assignmentUsers: isAdmin ? users : [], usersError, profile };
   const [expanded, setExpanded] = useState(null);
   const [toast, setToast] = useState('');
@@ -312,7 +315,7 @@ function Planner({ profile, isAdmin }) {
               <TaskEntry key={student.id} student={student} state={state} defaults={defaults} add={add} /></>}
             {!student && reference && <><p className="todo-muted">{directory.message || 'Student contact details unavailable.'}</p>
               <TaskEntry key={reference.id} student={reference} state={state} defaults={defaults} add={add} /></>}
-          </> : <TaskEntry key={actualView.type + ':' + actualView.id} state={state} defaults={defaults} add={add} listLocked={actualView.type === 'lists'} />}
+          </> : actualView.id === STANDUP_LIST ? null : <TaskEntry key={actualView.type + ':' + actualView.id} state={state} defaults={defaults} add={add} listLocked={actualView.type === 'lists'} />}
         {actualView.type === 'Today' && <>
           <Collection title="Overdue" tasks={past} row={row} action={past.some(task => !task.owner) && <button type="button" onClick={() => update(previous => ({
             ...previous, tasks: previous.tasks.map(task => matchesAssignee(task) && !task.done && task.due && task.due < today ? { ...task, due: today } : task),
@@ -329,7 +332,7 @@ function Planner({ profile, isAdmin }) {
         </>}
         {['Anytime', 'lists', 'students', 'student'].includes(type) && <>
           <Collection title={type === 'students' ? 'Open tasks about students' : 'Open tasks'} tasks={open} row={row} />
-          <Collection title="Recently done" tasks={done.slice(0, 15)} row={row} />
+          <Collection title="Recently done" tasks={actualView.id === STANDUP_LIST ? done : done.slice(0, 15)} row={row} />
         </>}
         {!open.length && !done.length && type !== 'rgroups' && <p className="todo-muted">No tasks in this view.</p>}
       </section>
