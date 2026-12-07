@@ -29,6 +29,7 @@ import VisaCheckerPage from './pages/operations/VisaCheckerPage.jsx';
 import PreparationPage from './pages/operations/PreparationPage.jsx';
 import MailingPage from './pages/operations/MailingPage.jsx';
 import ProspectionPage from './pages/operations/ProspectionPage.jsx';
+import FacebookAdsPage from './pages/operations/FacebookAdsPage.jsx';
 import ProposalItalyPage from './pages/operations/ProposalItalyPage.jsx';
 import ApplicationPage from './pages/operations/ApplicationPage.jsx';
 import AdmissionDocumentsPage from './pages/operations/AdmissionDocumentsPage.jsx';
@@ -81,6 +82,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
           <Route path="/operations/preparation" element={<PreparationPage />} />
           <Route path="/operations/mailing" element={<MailingPage />} />
           <Route path="/operations/prospection" element={<ProspectionPage />} />
+          <Route path="/operations/facebook-ads" element={<FacebookAdsPage />} />
           <Route path="/operations/application" element={<ApplicationPage />} />
           <Route path="/operations/admission-documents" element={<AdmissionDocumentsPage />} />
           <Route path="/operations/integration" element={<IntegrationPage />} />

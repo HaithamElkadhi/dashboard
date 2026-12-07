@@ -1,6 +1,6 @@
 import { airtable, authError, checkOrigin, requireUser, sendAuthError } from './auth.js';
 import { BASE_ID, TABLES } from '../../src/lib/config.js';
-import { STANDUP_LIST } from '../../src/lib/standup.js';
+import { TEAM_LISTS, isTeamList } from '../../src/lib/teamLists.js';
 import { toggleTask } from '../../src/components/todo/model.js';
 
 const plannerTable = 'tblTWUFQe7Fwe4gql';
@@ -40,7 +40,7 @@ function foreignTasks(states, viewer, isAdmin, lists) {
   const tasks = [];
   for (const [owner, state] of states) {
     for (const task of state.tasks) {
-      if (task.listId === STANDUP_LIST) {
+      if (isTeamList(task.listId)) {
         const assignee = task.assignee || owner;
         if (owner !== viewer || (!isAdmin && assignee !== viewer)) {
           tasks.push({ ...task, id: listKey(owner, task.id), sourceId: task.id, owner, assignee,
@@ -140,7 +140,7 @@ export default async function todo(req, res, env = process.env) {
               on: routine.on, mode: routine.mode, days: routine.days, dom: routine.dom, last: routine.last, shared: true });
           }
         }
-        return res.json({ lists: [{ id: STANDUP_LIST, name: 'Standup', color: '#2F5BEA', shared: true }, ...lists], rgroups, routines, tasks: foreignTasks(states, profile, user.isAdmin, access) });
+        return res.json({ lists: [...TEAM_LISTS, ...lists], rgroups, routines, tasks: foreignTasks(states, profile, user.isAdmin, access) });
       }
       checkOrigin(req, env);
       const { owner, id, done, expected } = req.body || {};

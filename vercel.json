@@ -27,6 +27,7 @@
     { "source": "/api/universitaly-visa", "destination": "/api/operations?__route=universitaly-visa" },
     { "source": "/api/jeexpert-access", "destination": "/api/operations?__route=jeexpert-access" },
     { "source": "/api/standup", "destination": "/api/operations?__route=standup" },
+    { "source": "/api/facebook-ads", "destination": "/api/operations?__route=facebook-ads" },
     {
       "source": "/api/at-content/:path*",
       "destination": "/api/proxy?__p=:path*&__host=content"
