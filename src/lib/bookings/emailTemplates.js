@@ -118,6 +118,22 @@ export function buildBookingEmail(booking, kind) {
 
   if (booking.mode === 'En présence') return inPersonEmail(booking, kind, greeting, when);
 
+  if (kind === 'confirmation') {
+    return {
+      subject: `Confirmation de votre ${type} Jeexpert — ${when}`,
+      html: wrapEmail({
+        greeting,
+        paragraphs: [
+          `Nous vous confirmons votre <strong>${escapeHtml(type)}</strong> en ligne avec Jeexpert le <strong>${escapeHtml(when)}</strong>.`,
+          link
+            ? 'Vous pourrez rejoindre la réunion via le lien ci-dessous :'
+            : 'Nous vous enverrons le lien de la réunion avant le rendez-vous.',
+        ],
+        cta: link ? { href: link, label: 'Rejoindre le meeting' } : null,
+      }),
+    };
+  }
+
   if (kind === 'meeting-link') {
     return {
       subject: `Lien de votre meeting Jeexpert — ${when}`,
@@ -170,6 +186,11 @@ export function bookingEmailKinds(booking) {
 
 export const BOOKING_EMAIL_KINDS = [
   {
+    id: 'confirmation',
+    label: 'Send confirmation',
+    description: 'Confirmer la date du meeting',
+  },
+  {
     id: 'meeting-link',
     label: 'Send meeting link',
     description: 'Envoyer le lien de la réunion',
@@ -180,3 +201,35 @@ export const BOOKING_EMAIL_KINDS = [
     description: 'Envoyer un rappel du rendez-vous',
   },
 ];
+
+/** Plain-text confirmation for WhatsApp (same content as the confirmation email). */
+export function bookingWhatsAppText(booking) {
+  const first = studentFirstName(booking);
+  const when = booking.noTime
+    ? formatDateTime(booking.dateTime).replace(/\s+\d{1,2}:\d{2}$/, '').replace(/,$/, '')
+    : formatDateTime(booking.dateTime);
+  const lines = [first ? `Bonjour ${first},` : 'Bonjour,', ''];
+  if (booking.mode === 'En présence') {
+    lines.push(`Nous vous confirmons votre rendez-vous à notre bureau de Tunis le ${when}${booking.motif ? ` (motif : ${booking.motif})` : ''}.`);
+    if (booking.noTime) lines.push('Vous pouvez passer à l’heure qui vous convient pendant nos horaires d’ouverture.');
+    lines.push('', `📍 ${[JEEXPERT_OFFICE.address, JEEXPERT_OFFICE.city].filter(Boolean).join(', ')}`);
+    if (JEEXPERT_OFFICE.address) {
+      lines.push(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${JEEXPERT_OFFICE.address}, ${JEEXPERT_OFFICE.city}`)}`);
+    }
+    lines.push('', 'Pensez à apporter les documents nécessaires. En cas d’empêchement, merci de nous prévenir.');
+  } else {
+    const link = (booking.meetingLink || '').trim();
+    lines.push(`Nous vous confirmons votre ${booking.meetingType || 'consultation'} en ligne avec Jeexpert le ${when}.`);
+    lines.push(link ? `Lien de la réunion : ${link}` : 'Nous vous enverrons le lien de la réunion avant le rendez-vous.');
+  }
+  lines.push('', 'L’équipe Jeexpert');
+  return lines.join('\n');
+}
+
+/** wa.me link with the message typed in. Tunisian 8-digit numbers get +216. Null if the number is unusable. */
+export function bookingWhatsAppLink(booking, text = bookingWhatsAppText(booking)) {
+  let digits = String(booking.phone || '').replace(/\D/g, '').replace(/^00/, '');
+  if (digits.length === 8) digits = `216${digits}`;
+  if (digits.length < 8 || digits.length > 15) return null;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+}

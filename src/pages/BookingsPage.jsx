@@ -79,7 +79,7 @@ export default function BookingsPage() {
     try {
       const created = await create(payload);
       showToast('Booking créé');
-      setPanel({ booking: created, editMode: false });
+      return created;
     } catch (err) {
       showToast(err.message || 'Création impossible');
       throw err;
@@ -190,7 +190,10 @@ export default function BookingsPage() {
           people={people}
           statuses={statuses}
           meetingTypes={meetingTypes}
-          onClose={() => setCreateOpen(false)}
+          onClose={(created) => {
+            setCreateOpen(false);
+            if (created?.id) setPanel({ booking: created, editMode: false });
+          }}
           onSubmit={handleCreate}
         />
       )}

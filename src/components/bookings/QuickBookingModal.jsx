@@ -51,6 +51,7 @@ export default function QuickBookingModal({ initial, onClose, onCreated }) {
       onSubmit={async (payload) => {
         const created = await createBooking(payload);
         onCreated?.(created);
+        return created;
       }}
     />
   );

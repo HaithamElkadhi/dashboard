@@ -10,6 +10,7 @@ import {
   BOOKING_MOTIFS,
 } from '../../lib/config.js';
 import { joinBookingDateTime } from '../../lib/bookings/mode.js';
+import BookingConfirmStep from './BookingConfirmStep.jsx';
 
 const inputClass =
   'w-full rounded-xl border border-border bg-surface px-3 py-2.5 text-sm text-text-strong outline-none transition placeholder:text-text-muted focus:border-border-strong';
@@ -91,6 +92,7 @@ export default function BookingFormModal({
   onSubmit,
 }) {
   const [mode, setMode] = useState(null);
+  const [created, setCreated] = useState(null); // booking just saved → confirmation step
   const inPerson = mode === BOOKING_MODE_IN_PERSON;
   const [form, setForm] = useState(() => ({ ...emptyForm(statuses, meetingTypes), ...initial }));
   const [saving, setSaving] = useState(false);
@@ -133,7 +135,7 @@ export default function BookingFormModal({
     setSaving(true);
     setError(null);
     try {
-      await onSubmit({
+      const saved = await onSubmit({
         name: form.studentName.trim(),
         studentName: form.studentName.trim(),
         email: form.email.trim(),
@@ -148,7 +150,8 @@ export default function BookingFormModal({
         notes: form.notes,
         prospectRecordIds: form.prospect ? [form.prospect.recordId] : [],
       });
-      onClose();
+      if (saved?.id) setCreated(saved);
+      else onClose();
     } catch (err) {
       setError(err.message || 'Échec de la création');
     } finally {
@@ -167,7 +170,7 @@ export default function BookingFormModal({
       <div className="relative z-10 max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-border bg-surface p-5 shadow-xl scroll-thin">
         <div className="mb-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            {mode && (
+            {mode && !created && (
               <button
                 type="button"
                 onClick={() => { setMode(null); setError(null); }}
@@ -177,7 +180,9 @@ export default function BookingFormModal({
               </button>
             )}
             <h2 className="text-base font-semibold text-text-strong">
-              {mode === null
+              {created
+                ? 'Envoyer la confirmation'
+                : mode === null
                 ? 'Créer un booking'
                 : inPerson
                   ? 'Créer un booking · En présence'
@@ -193,7 +198,9 @@ export default function BookingFormModal({
           </button>
         </div>
 
-        {mode === null ? (
+        {created ? (
+          <BookingConfirmStep booking={created} onDone={() => onClose(created)} />
+        ) : mode === null ? (
           <ModeChoice onPick={setMode} />
         ) : (
         <form onSubmit={handleSubmit} className="space-y-4">

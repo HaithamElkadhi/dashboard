@@ -60,3 +60,14 @@ test('in-person bookings without a fixed time get no start reminder', () => {
   assert.equal(reminders([dateOnly], startsAt).length, 0);
   assert.equal(bookingNotifications([dateOnly], startsAt).filter((n) => n.kind === 'new').length, 1);
 });
+
+test('booking confirmation: WhatsApp link adds +216 to Tunisian numbers and carries the message', async () => {
+  const { bookingWhatsAppLink, bookingWhatsAppText, buildBookingEmail } = await import('../src/lib/bookings/emailTemplates.js');
+  const inPerson = { studentName: 'Sami Ben Ali', phone: '53 388 632', mode: 'En présence', motif: 'Paiement', dateTime: '2026-12-15T09:30:00Z' };
+  assert.match(bookingWhatsAppLink(inPerson), /^https:\/\/wa\.me\/21653388632\?text=/);
+  assert.match(bookingWhatsAppText(inPerson), /Habib Thameur/);
+  assert.equal(bookingWhatsAppLink({ ...inPerson, phone: '123' }), null);
+  const online = { studentName: 'Sami', meetingType: 'Intro Call', meetingLink: 'https://meet.example/x', dateTime: '2026-12-15T09:30:00Z' };
+  assert.match(bookingWhatsAppText(online), /meet\.example\/x/);
+  assert.match(buildBookingEmail(online, 'confirmation').subject, /^Confirmation de votre Intro Call/);
+});
