@@ -92,6 +92,7 @@ export const PF = {
   currentOccupation: 'fldqTBJ1GLInyIHws',
   languages: 'fld2HHy6pgpQJmUNv',
   studentRequestNote: 'fldDSjd53LKbUsv1z',
+  studyFieldCategory: 'fldwCvaQ8BnV0TvTl',
   entryLevel: 'fldC85ZK7TfLJc6N2', // Degree Level (multipleSelects)
   intendedIntake: 'fldWgAo9MCS0PQ0Qb',
   primaryFieldOfStudy: 'fldIYBuTapsL6oHnz',

@@ -26,7 +26,7 @@ const OBTAINED_DIPLOMA_OPTIONS = [
 
 
 const LANGUAGE_OPTIONS = ['English', 'French', 'Italian', 'Spanish', 'German', 'Arabic', 'Other'];
-const LANGUAGE_LEVEL_OPTIONS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'Native'];
+const LANGUAGE_LEVEL_OPTIONS = ['Aucun', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'Native'];
 const LANGUAGE_CERTIFICATE_OPTIONS = ['IELTS', 'TOEFL', 'TOEIC', 'Cambridge', 'Duolingo', 'DELF', 'DALF', 'None'];
 
 // Editable summary of the records above it. Filled automatically whenever the
@@ -73,8 +73,9 @@ export default function ClientProfileSection({ data, onChange }) {
     const nextSelected = selectedDiplomas.includes(diploma)
       ? selectedDiplomas.filter((d) => d !== diploma)
       : [...selectedDiplomas, diploma];
-    const map = new Map(academicRecords.map((r) => [r.diploma, r]));
-    const nextRecords = nextSelected.map((d) => map.get(d) || { diploma: d, score: '', maxScore: '' });
+    const nextRecords = nextSelected.includes(diploma)
+      ? [...academicRecords, { diploma, score: '', maxScore: '' }]
+      : academicRecords.filter(record => record.diploma !== diploma);
     onChange({
       ...data,
       obtainedDiploma: nextSelected,
@@ -286,7 +287,8 @@ export default function ClientProfileSection({ data, onChange }) {
                   <div className="space-y-1">
                     <p className="text-[10px] uppercase tracking-wide text-text-muted">Certificate</p>
                     <Select
-                      options={LANGUAGE_CERTIFICATE_OPTIONS.map((c) => ({ value: c, label: c }))}
+                      options={[...new Set([...LANGUAGE_CERTIFICATE_OPTIONS, record.certificate].filter(Boolean))]
+                        .map((c) => ({ value: c, label: c }))}
                       placeholder="Select certificate"
                       value={record.certificate || ''}
                       onChange={(e) => updateLanguageRecord(idx, 'certificate', e.target.value)}

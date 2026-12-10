@@ -1,3 +1,4 @@
+import { readStudyProject, writeStudyChoices } from './studyProject.js';
 import { normalizeIntake } from './schoolYears.js';
 import { tunisToday } from './ticketing.js';
 import { accountQueries, candidatureEmail } from './preparationIdentity.js';
@@ -272,6 +273,7 @@ function normalizeProspect(record, payMap) {
     interestLevel: f[PF.interestLevel] || '',
     intakes: [...new Set(asArray(f[PF.intendedIntake]).map(normalizeIntake).filter(Boolean))],
     intakeRaw: asArray(f[PF.intendedIntake]),
+    ...readStudyProject(f[PF.entryLevel], f[PF.programLanguages], f[PF.studyFieldCategory]),
     ...stageDatesOf(f),
     contactHistory: f[PF.contactHistory] || '',
     pay,
@@ -366,6 +368,9 @@ function toProspectFields(input) {
   if (input.regionAuthority !== undefined) {
     fields[PF.regionAuthority] = input.regionAuthority || null;
   }
+  if (input.studyLevels !== undefined) fields[PF.entryLevel] = writeStudyChoices('studyLevels', input.studyLevels);
+  if (input.studyLanguages !== undefined) fields[PF.programLanguages] = writeStudyChoices('studyLanguages', input.studyLanguages);
+  if (input.studyFields !== undefined) fields[PF.studyFieldCategory] = input.studyFields[0] || null;
   if (input.intendedIntake !== undefined) {
     fields[PF.intendedIntake] = input.intendedIntake || [];
   }
@@ -408,6 +413,7 @@ export async function updateProspect(recordId, input) {
     scholarshipDDL: f[PF.scholarshipDDL] || null,
     regionAuthority: f[PF.regionAuthority] || '',
     intakeRaw: asArray(f[PF.intendedIntake]),
+    ...readStudyProject(f[PF.entryLevel], f[PF.programLanguages], f[PF.studyFieldCategory]),
     intakes: [...new Set(asArray(f[PF.intendedIntake]).map(normalizeIntake).filter(Boolean))],
     ...stageDatesOf(f),
   };
@@ -450,6 +456,7 @@ export async function fetchDashboardData() {
     PF.phone,
     PF.whatsappNumber,
     ...STAGE_DATE_KEYS.map((k) => PF[k]),
+    PF.studyFieldCategory,
     ...PROPOSAL_COMPLETENESS_FIELD_IDS,
   ];
   const paymentFields = [
@@ -1451,6 +1458,27 @@ async function createProspectRecord(fields) {
   return data.id;
 }
 
+export async function createLeadProspect({ firstName, lastName, profile, preferences, email, phone }) {
+  const name = firstName.trim();
+  const surname = lastName.trim();
+  if (!name || !surname) throw new Error('Renseigne le prénom et le nom.');
+
+  const fields = toProposalProspectFields({
+    studentName: `${name} ${surname}`,
+    email,
+    phone,
+    studentProfile: profile,
+    studyPreferences: preferences,
+  });
+  fields[PF.name] = name;
+  fields[PF.surname] = surname;
+  fields[PF.situation] = ['Lead'];
+  fields[PF.dateLead] = tunisToday();
+  if (!email.trim()) delete fields[PF.email];
+  if (phone.trim()) fields[PF.whatsappNumber] = phone.trim();
+  return createProspectRecord(fields);
+}
+
 async function updateProspectRecord(recordId, fields) {
   await airtableWrite('PATCH', `${BASE_ID}/${TABLES.prospects}/${recordId}`, {
     fields,
@@ -1472,7 +1500,7 @@ export async function saveProposalToAirtable(data) {
   if (!data?.studentName?.trim()) {
     throw new Error('Student name is required to save to Airtable');
   }
-  if (!data?.email?.trim()) {
+  if (!data.prospectRecordId && !data.email?.trim()) {
     throw new Error('Email is required to save to Airtable');
   }
 
@@ -1541,10 +1569,10 @@ export function normalizeProposalRecord(record) {
   parsedAcademic.forEach((r) => {
     if (!diplomas.some((d) => norm(d) === norm(r.diploma))) diplomas.push(r.diploma);
   });
-  const academicRecords = diplomas.map(
-    (d) =>
-      parsedAcademic.find((r) => norm(r.diploma) === norm(d)) || { diploma: d, score: '', maxScore: '' }
-  );
+  const academicRecords = diplomas.flatMap((diploma) => {
+    const records = parsedAcademic.filter((record) => norm(record.diploma) === norm(diploma));
+    return records.length ? records : [{ diploma, score: '', maxScore: '' }];
+  });
 
   const languages = [];
   [...asArray(f[PF.languages]), ...parsedLanguages.map((r) => r.language)].forEach((raw) => {

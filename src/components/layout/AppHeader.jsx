@@ -1,18 +1,26 @@
+import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { usePageRefreshInfo } from '../../contexts/PageRefreshContext.jsx';
+import { useAuth } from '../../contexts/AuthContext.jsx';
 import { useCurrentUser } from '../../hooks/useCurrentUser.js';
 import { relativeTime } from '../../lib/taskDates.js';
 import Avatar from '../Avatar.jsx';
 import BookingNotificationBell from '../bookings/BookingNotificationBell.jsx';
+import AddLeadModal from '../prospects/AddLeadModal.jsx';
+import Toast from '../Toast.jsx';
 import { MenuIcon, PlusIcon, RefreshIcon } from '../icons.jsx';
 
 export default function AppHeader({ title, onOpenMobileSidebar }) {
   const { lastUpdated, refresh, loading } = usePageRefreshInfo();
   const [currentUser] = useCurrentUser();
+  const { canWrite } = useAuth();
+  const [addingLead, setAddingLead] = useState(false);
+  const [leadSaved, setLeadSaved] = useState(false);
   const navigate = useNavigate();
   const { pathname } = useLocation();
 
   return (
+    <>
     <header className="z-20 shrink-0 border-b border-border bg-surface px-4 py-4 sm:px-8">
       <div className="flex items-center gap-3">
         <button
@@ -46,6 +54,18 @@ export default function AppHeader({ title, onOpenMobileSidebar }) {
 
           <Avatar fullName={currentUser} seed={currentUser} />
 
+          {canWrite && (
+            <button data-write=""
+              type="button"
+              aria-label="Ajouter un lead"
+              title="Ajouter un lead"
+              onClick={() => { setLeadSaved(false); setAddingLead(true); }}
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-brand text-white transition hover:opacity-90"
+            >
+              <PlusIcon size={20} />
+            </button>
+          )}
+
           {pathname === '/ticketing' && (
             <button data-write=""
               type="button"
@@ -60,5 +80,13 @@ export default function AppHeader({ title, onOpenMobileSidebar }) {
         </div>
       </div>
     </header>
+    {canWrite && addingLead && (
+      <AddLeadModal onClose={() => setAddingLead(false)} onSaved={() => {
+        setAddingLead(false);
+        setLeadSaved(true);
+      }} />
+    )}
+    <Toast message={leadSaved ? 'Lead ajouté dans Prospects.' : ''} onClose={() => setLeadSaved(false)} />
+    </>
   );
 }

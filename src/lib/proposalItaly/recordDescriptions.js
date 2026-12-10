@@ -14,7 +14,7 @@ export function buildAcademicDescription(records) {
         r.score && r.maxScore
           ? ` (GPA: ${((Number(r.score) / Number(r.maxScore)) * 4).toFixed(2)})`
           : '';
-      return `${r.diploma}: ${score}${gpa}`;
+      return `${r.diploma}: ${score}${gpa}${r.details ? ` | ${r.details}` : ''}`;
     })
     .join('\n');
 }
@@ -38,12 +38,13 @@ export function buildLanguageDescription(records) {
 export function parseAcademicDescription(text) {
   return String(text || '')
     .split('\n')
-    .map((line) => line.match(/^\s*([^:]+?)\s*:\s*(?:([\d.,]+)\s*\/\s*([\d.,]+))?/))
+    .map((line) => line.match(/^\s*([^:]+?)\s*:\s*(?:([\d.,]+)\s*\/\s*([\d.,]+))?[^|]*(?:\|\s*(.+))?/))
     .filter(Boolean)
-    .map(([, diploma, score = '', maxScore = '']) => ({
+    .map(([, diploma, score = '', maxScore = '', details]) => ({
       diploma,
       score: score.replace(',', '.'),
       maxScore: maxScore.replace(',', '.'),
+      ...(details && { details }),
     }));
 }
 
@@ -51,7 +52,7 @@ export function parseAcademicDescription(text) {
 export function parseLanguageDescription(text) {
   return String(text || '')
     .split('\n')
-    .map((line) => line.match(/^\s*([^:]+?)\s*:\s*([^(]*?)\s*(?:\(([^)]*)\))?\s*$/))
+    .map((line) => line.match(/^\s*([^:]+?)\s*:\s*([^(]*?)\s*(?:\((.*)\))?\s*$/))
     .filter(Boolean)
     .map(([, language, level = '', certificate = '']) => ({
       language,

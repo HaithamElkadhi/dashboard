@@ -1,3 +1,4 @@
+import { STUDY_PROJECT_FILTERS } from '../lib/studyProject.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useDashboardData } from '../hooks/useDashboardData.js';
@@ -104,6 +105,7 @@ export default function ProspectsPage() {
   const [candidatureFor, setCandidatureFor] = useState(null);
   const [generalIntake, setGeneralIntake] = useState('all');
   const [candidateIntake, setCandidateIntake] = useState(DEFAULT_CANDIDATE_INTAKE);
+  const [studyFilters, setStudyFilters] = useState({});
   const isCandidateView = activeTab === ADMISSION_TAB || activeTab === CANDIDATURE_TWO_TAB;
   const intakeFilter = isCandidateView ? candidateIntake : generalIntake;
   const setIntakeFilter = isCandidateView ? setCandidateIntake : setGeneralIntake;
@@ -399,6 +401,7 @@ export default function ProspectsPage() {
     const q = query.trim().toLowerCase();
     return prospects.filter((p) => {
       if (!inTab(p, activeTab)) return false;
+      if (isCandidateView && Object.entries(studyFilters).some(([key, value]) => value && !p[key]?.includes(value))) return false;
       if (isLostTab && lostReasonFilter && (p.lostReason || '__missing__') !== lostReasonFilter) return false;
       if (activeTab === 'all' && situationFilter.length) {
         if (!situationFilter.some((s) => inTab(p, s))) return false;
@@ -423,7 +426,7 @@ export default function ProspectsPage() {
         p.prospectId.toLowerCase().includes(q)
       );
     });
-  }, [prospects, activeTab, isLostTab, lostReasonFilter, situationFilter, intakeFilter, admissionFilter, query]);
+  }, [prospects, activeTab, isLostTab, lostReasonFilter, situationFilter, intakeFilter, admissionFilter, query, isCandidateView, studyFilters]);
 
   const candidateRows = useMemo(() => activeTab === ADMISSION_TAB
     ? filtered.map(prospect => {
@@ -613,11 +616,20 @@ export default function ProspectsPage() {
               </select>
             </label>
           )}
-          {(intakeFilter !== 'all' || admissionFilter !== 'all' || lostReasonFilter || situationFilter.length > 0) && (
+          {isCandidateView && STUDY_PROJECT_FILTERS.map(({ key, label, choices }) => (
+            <select key={key} aria-label={label} value={studyFilters[key] || ''}
+              className="max-w-56 rounded-lg border border-border bg-surface px-2 py-1.5 text-sm"
+              onChange={event => setStudyFilters(previous => ({ ...previous, [key]: event.target.value }))}>
+              <option value="">{label}</option>
+              {choices.map(choice => <option key={choice}>{choice}</option>)}
+            </select>
+          ))}
+          {(intakeFilter !== 'all' || admissionFilter !== 'all' || lostReasonFilter || situationFilter.length > 0 || (isCandidateView && Object.values(studyFilters).some(Boolean))) && (
             <button
               type="button"
               onClick={() => {
                 setIntakeFilter('all');
+                setStudyFilters({});
                 setAdmissionFilter('all');
                 setLostReasonFilter('');
                 setSituationFilter([]);
@@ -680,6 +692,7 @@ export default function ProspectsPage() {
                 universitaly: schema?.universitaly?.colors,
               }}
               onEdit={setEditing}
+              onStudyProject={(prospect, input) => update(prospect.id, input)}
               onDelete={handleDelete}
               onBourse={isProposalTab || isCandidateView ? undefined : setBourseEditing}
               onProposal={isProposalTab ? setProposalFor : undefined}

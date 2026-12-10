@@ -62,8 +62,8 @@ export default function ProposalItalyPage() {
   const completedSections = completionChecks.filter(Boolean).length;
 
   const handleSaveAirtable = async () => {
-    if (!data.studentName?.trim() || !data.email?.trim()) {
-      window.alert('Please fill in Student Name and Email first.');
+    if (!data.studentName?.trim() || (!data.prospectRecordId && !data.email?.trim())) {
+      window.alert(data.prospectRecordId ? 'Please fill in Student Name first.' : 'Please fill in Student Name and Email first.');
       return;
     }
     setSavingAirtable(true);

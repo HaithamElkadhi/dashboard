@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { STUDY_PROJECT_FILTERS } from '../lib/studyProject.js';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import Avatar from './Avatar.jsx';
 import Badge from './Badge.jsx';
@@ -30,10 +31,10 @@ const BASE_COLUMNS = [
 
 
 const CANDIDATE_COLUMNS = [
-  'Étudiant', 'Dernier contact', 'Appli.', 'Admission', 'Payment Status',
+  'Étudiant', 'Projet d’études', 'Dernier contact', 'Appli.', 'Admission', 'Payment Status',
   'Payé', 'Restant', 'Admission Folder', 'Preparation %', 'Favorite Courses', '',
 ];
-const CANDIDATURE_TWO_COLUMNS = ['Étudiant', 'Université', 'Scholarship', 'Visa', 'Universitaly Validation', ''];
+const CANDIDATURE_TWO_COLUMNS = ['Étudiant', 'Projet d’études', 'Université', 'Scholarship', 'Visa', 'Universitaly Validation', ''];
 
 // Lead / Prospect tabs: only what matters before signing.
 const PROPOSAL_COLUMNS = ['Étudiant', 'Intérêt', 'Dernier contact', 'Proposal', 'Payé', 'Restant', ''];
@@ -364,9 +365,98 @@ function LostDetails({ prospect }) {
   );
 }
 
-function candidateCells(p, { candidateView, colors, onContact, onPreparation, onFavorites }) {
+const studyChipColors = {
+  studyLevels: 'bg-blue-100 text-blue-900',
+  studyLanguages: 'bg-emerald-100 text-emerald-900',
+  studyFields: 'bg-violet-100 text-violet-900',
+};
+
+function StudyProjectCell({ prospect, onSave }) {
+  const [editor, setEditor] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+  const dialogRef = useRef(null);
+  const dialogTitle = useId();
+  const searchRef = useRef(null);
+  const triggerRef = useRef(null);
+  const activeKey = editor?.key;
+  useEffect(() => {
+    if (!activeKey || !dialogRef.current) return;
+    if (!dialogRef.current.open) dialogRef.current.showModal();
+    searchRef.current?.focus();
+  }, [activeKey]);
+
+  function close() {
+    dialogRef.current?.close();
+    setEditor(null);
+    triggerRef.current?.focus();
+  }
+  async function save() {
+    setBusy(true);
+    setError('');
+    try {
+      await onSave(prospect, { [editor.key]: editor.values });
+      close();
+    } catch (err) {
+      setError(err.message || 'Impossible d’enregistrer.');
+    } finally { setBusy(false); }
+  }
+  return <div className="min-w-32 space-y-2">
+    <div className="flex flex-wrap gap-1">
+      {STUDY_PROJECT_FILTERS.flatMap(({ key, label }) => {
+        const values = prospect[key] || [];
+        const chip = 'rounded-full px-2 py-0.5 text-xs ' + studyChipColors[key];
+        if (!values.length && !onSave) return [];
+        return (values.length ? values : [label + ' +']).map(value => onSave
+          ? <button key={key + value} type="button" disabled={busy} aria-expanded={editor?.key === key}
+              aria-label={label + ' : ' + value} className={chip + ' hover:underline'}
+              onClick={event => { triggerRef.current = event.currentTarget; setError(''); setQuery(''); setEditor({ key, values }); }}>{value}</button>
+          : <span key={key + value} title={label} className={chip}>{value}</span>);
+      })}
+      {!onSave && !STUDY_PROJECT_FILTERS.some(({ key }) => prospect[key]?.length) && <Muted />}
+    </div>
+    {editor && STUDY_PROJECT_FILTERS.filter(({ key }) => key === editor.key).map(({ key, label, choices }) => (
+      <dialog key={key} ref={dialogRef} aria-labelledby={dialogTitle}
+        onCancel={event => { event.preventDefault(); if (!busy) close(); }}
+        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-border bg-surface p-0 text-text-strong shadow-xl backdrop:bg-black/40">
+        <fieldset disabled={busy} className="p-4">
+          <h2 id={dialogTitle} className="mb-1 text-base font-semibold">{label}</h2>
+          <p className="mb-3 text-sm text-text-muted">{prospect.fullName}</p>
+          <input ref={searchRef} type="search" aria-label="Rechercher une option" placeholder="Rechercher…"
+            className="mb-2 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+            value={query} onChange={event => setQuery(event.target.value)} />
+          <div className="max-h-[45vh] overflow-y-auto overscroll-contain">
+        {[...new Set([...choices, ...(prospect[key] || [])])].filter(choice => choice.toLowerCase().includes(query.trim().toLowerCase())).map(choice => (
+          <label key={choice} className="flex cursor-pointer items-start gap-2 rounded-lg px-2 py-2 text-sm hover:bg-canvas">
+            <input type="checkbox" checked={editor.values.includes(choice)} onChange={event => {
+              const checked = event.target.checked;
+              setEditor(previous => ({ ...previous, values: checked
+                ? key === 'studyFields' ? [choice] : [...previous.values, choice]
+                : previous.values.filter(value => value !== choice) }));
+            }} />
+            {choice}
+          </label>
+        ))}
+          </div>
+          {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
+          <div className="mt-3 flex justify-end gap-2 border-t border-border pt-3">
+            <button type="button" className="rounded-lg px-3 py-2 text-sm text-text-muted" onClick={close}>Annuler</button>
+            <button type="button" className="rounded-lg bg-brand px-3 py-2 text-sm font-medium text-white" onClick={save}>
+              {busy ? 'Enregistrement…' : 'Enregistrer'}
+            </button>
+          </div>
+        </fieldset>
+      </dialog>
+    ))}
+  </div>;
+}
+
+function candidateCells(p, { candidateView, colors, onContact, onPreparation, onFavorites, onStudyProject }) {
+  const project = <StudyProjectCell prospect={p} onSave={onStudyProject} />;
   if (candidateView === 'followup') {
     return [
+      project,
       p.university || <Muted />,
       <StatusBadge value={p.scholarshipStatus} colorMap={colors.scholarship} />,
       <VisaCell value={p.visaStatus} colorMap={colors.visa} appointmentDate={p.visaAppointmentDate} />,
@@ -380,6 +470,7 @@ function candidateCells(p, { candidateView, colors, onContact, onPreparation, on
     'No folder': 'bg-red-500',
   }[p.admissionFolder];
   return [
+    project,
     <LastContactCell p={p} onClick={onContact} />,
     p.nbrApplications || 0,
     <AdmissionTags values={candidateAdmission(p.admissionStatus)} colorMap={candidateAdmissionColors} />,
@@ -418,7 +509,7 @@ function candidateCells(p, { candidateView, colors, onContact, onPreparation, on
   ];
 }
 
-function ProspectCard({ p, colors, showSituation, showLostDetails, onEdit, onDelete, onBourse, onProposal, onFiche, onContact, onInterest, onWhatsApp, onIntakeChange, onDateChange, intakeYears = [], proposalMode, onPreparation, onCandidature, candidateView, onFavorites }) {
+function ProspectCard({ p, colors, showSituation, showLostDetails, onEdit, onDelete, onBourse, onProposal, onFiche, onContact, onInterest, onWhatsApp, onIntakeChange, onDateChange, intakeYears = [], proposalMode, onPreparation, onCandidature, candidateView, onFavorites, onStudyProject }) {
   const { readOnly } = useAuth();
   return (
     <div className="p-4">
@@ -553,7 +644,7 @@ function ProspectCard({ p, colors, showSituation, showLostDetails, onEdit, onDel
               ))}
             </>
           )}
-          {candidateView ? candidateCells(p, { candidateView, colors, onContact, onPreparation, onFavorites }).map((cell, index) => {
+          {candidateView ? candidateCells(p, { candidateView, colors, onContact, onPreparation, onFavorites, onStudyProject: readOnly ? undefined : onStudyProject }).map((cell, index) => {
             const label = (candidateView === 'followup' ? CANDIDATURE_TWO_COLUMNS : CANDIDATE_COLUMNS)[index + 1];
             return <Field key={label} label={label}>{cell}</Field>;
           }) : <>
@@ -613,7 +704,7 @@ function SkeletonCards({ count = 6 }) {
   ));
 }
 
-function ProspectRow({ p, colors, showSituation, showLostDetails, onEdit, onDelete, onBourse, onProposal, onFiche, onContact, onInterest, onWhatsApp, onIntakeChange, onDateChange, intakeYears = [], proposalMode, onPreparation, onCandidature, candidateView, onFavorites }) {
+function ProspectRow({ p, colors, showSituation, showLostDetails, onEdit, onDelete, onBourse, onProposal, onFiche, onContact, onInterest, onWhatsApp, onIntakeChange, onDateChange, intakeYears = [], proposalMode, onPreparation, onCandidature, candidateView, onFavorites, onStudyProject }) {
   const { readOnly } = useAuth();
   return (
     <tr className="border-b border-border transition hover:bg-canvas/60">
@@ -658,7 +749,7 @@ function ProspectRow({ p, colors, showSituation, showLostDetails, onEdit, onDele
           </td>
         </>
       ) : candidateView ? (
-        candidateCells(p, { candidateView, colors, onContact, onPreparation, onFavorites }).map((cell, index) => (
+        candidateCells(p, { candidateView, colors, onContact, onPreparation, onFavorites, onStudyProject: readOnly ? undefined : onStudyProject }).map((cell, index) => (
           <td key={index} className="px-4 py-3">{cell}</td>
         ))
       ) : showSituation ? (
@@ -810,6 +901,7 @@ export default function ProspectsTable({
   onCandidature,
   candidateView,
   onFavorites,
+  onStudyProject,
   intakeYears = [],
   proposalMode = false,
 }) {
@@ -883,6 +975,7 @@ export default function ProspectsTable({
                   onCandidature={onCandidature}
                       candidateView={candidateView}
                     onFavorites={onFavorites}
+                      onStudyProject={onStudyProject}
                   intakeYears={intakeYears}
                   proposalMode={proposalMode}
                 />
@@ -920,6 +1013,7 @@ export default function ProspectsTable({
               onCandidature={onCandidature}
                       candidateView={candidateView}
                     onFavorites={onFavorites}
+                      onStudyProject={onStudyProject}
               intakeYears={intakeYears}
               proposalMode={proposalMode}
             />

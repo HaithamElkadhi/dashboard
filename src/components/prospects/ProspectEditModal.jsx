@@ -1,3 +1,4 @@
+import { STUDY_PROJECT_FILTERS } from '../../lib/studyProject.js';
 import { useMemo, useState } from 'react';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import Modal from '../Modal.jsx';
@@ -68,6 +69,7 @@ export default function ProspectEditModal({ prospect, choices, onClose, onSubmit
     visaStatus: prospect.visaStatus || '',
     visaAppointmentDate: prospect.visaAppointmentDate || '',
     universitalyValidation: prospect.universitalyValidation || '',
+    ...Object.fromEntries(STUDY_PROJECT_FILTERS.map(({ key }) => [key, prospect[key] || []])),
     intakes: [...new Set((prospect.intakeRaw || []).map(normalizeIntake).filter(Boolean))],
     ...Object.fromEntries(STAGE_DATES.map((d) => [d.key, prospect[d.key] || ''])),
   }));
@@ -134,6 +136,9 @@ export default function ProspectEditModal({ prospect, choices, onClose, onSubmit
         visaStatus: form.visaStatus,
         visaAppointmentDate: form.visaAppointmentDate || null,
         universitalyValidation: form.universitalyValidation,
+        ...Object.fromEntries(STUDY_PROJECT_FILTERS
+          .filter(({ key }) => JSON.stringify(form[key]) !== JSON.stringify(prospect[key] || []))
+          .map(({ key }) => [key, form[key]])),
         // Only rewrite the intake when it was changed (keeps Airtable's spelling).
         ...([...form.intakes].sort().join('|') !== initialIntakes
           ? { intendedIntake: form.intakes.map((y) => intakeOptions.get(y) || y) }
@@ -286,6 +291,15 @@ export default function ProspectEditModal({ prospect, choices, onClose, onSubmit
             </select>
           </Field>
         </div>
+
+        {STUDY_PROJECT_FILTERS.map(({ key, label, choices }) => (
+          <Field key={key} label={label}>
+            <ChipPicker choices={[...new Set([...choices, ...form[key]])]} value={form[key]}
+              onToggle={key === 'studyFields'
+                ? choice => setForm(previous => ({ ...previous, [key]: previous[key].includes(choice) ? [] : [choice] }))
+                : toggleIn(key)} />
+          </Field>
+        ))}
 
         <Field label="Année scolaire">
           <ChipPicker choices={intakeYears} value={form.intakes} onToggle={toggleIn('intakes')} />

@@ -46,6 +46,10 @@ export function useDashboardData() {
   }, []);
 
   useEffect(() => { load(); return () => { generation.current++; }; }, [load]);
+  useEffect(() => {
+    window.addEventListener('students-changed', load);
+    return () => window.removeEventListener('students-changed', load);
+  }, [load]);
 
   // Patch fields edited by the popup without changing unrelated values.
   const update = useCallback(
@@ -76,6 +80,9 @@ export function useDashboardData() {
                 regionAuthority: patch.regionAuthority,
                 intakeRaw: patch.intakeRaw,
                 intakes: patch.intakes,
+                studyLevels: patch.studyLevels,
+                studyLanguages: patch.studyLanguages,
+                studyFields: patch.studyFields,
                 dateLead: patch.dateLead,
                 dateProspect: patch.dateProspect,
                 dateCandidate: patch.dateCandidate,
