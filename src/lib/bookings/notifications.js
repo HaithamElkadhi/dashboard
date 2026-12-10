@@ -17,6 +17,8 @@ export function bookingNotifications(bookings, now = Date.now()) {
     const inactive = ['cancelled', 'canceled', 'completed', 'no-show'].includes(
       String(booking.bookingStatus).trim().toLowerCase());
     // A booking made within the reminder window becomes due immediately.
+    // In-person bookings without a fixed time have no start to remind about.
+    if (booking.noTime) continue;
     const reminderAt = Math.max(startsAt - REMINDER_LEAD_MS,
       Number.isFinite(createdAt) ? createdAt : -Infinity);
     if (!inactive && Number.isFinite(startsAt) && reminderAt < startsAt &&

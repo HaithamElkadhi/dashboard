@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { MailIcon, ChevronDownIcon } from '../icons.jsx';
-import { BOOKING_EMAIL_KINDS } from '../../lib/bookings/emailTemplates.js';
+import { bookingEmailKinds } from '../../lib/bookings/emailTemplates.js';
 
 export default function BookingEmailButton({ booking, onChoose, disabled }) {
   const [open, setOpen] = useState(false);
@@ -39,7 +39,7 @@ export default function BookingEmailButton({ booking, onChoose, disabled }) {
       {open && (
         <div className="absolute right-0 z-30 mt-1 w-56 overflow-hidden rounded-xl border border-border bg-surface shadow-lg">
           <ul className="py-1">
-            {BOOKING_EMAIL_KINDS.map((opt) => (
+            {bookingEmailKinds(booking).map((opt) => (
               <li key={opt.id}>
                 <button
                   type="button"

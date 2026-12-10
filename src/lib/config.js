@@ -382,7 +382,29 @@ export const BK = {
   linkedProspect: 'fldhR4N2XROZGK7Ha',
   meetingLink: 'fldQKPTf88j2oaQW2',
   notes: 'fldUHN2ZyV4xKUihD',
+  mode: 'fldFqbUIdodigKxlU',
+  motif: 'fld8Le7QQhnXKUkrA',
+  noTime: 'fldwkC62q4j0Ad5TO',
 };
+
+// Booking mode (Airtable "Mode" single select) and in-person reasons ("Motif").
+export const BOOKING_MODE_ONLINE = 'Online';
+export const BOOKING_MODE_IN_PERSON = 'En présence';
+// Office shown in in-person booking emails (with a Google Maps button).
+export const JEEXPERT_OFFICE = {
+  name: 'JEEXPERT — Bureau de Tunis',
+  address: '11 Avenue Habib Thameur, Bureau 3/4',
+  city: '1000 Tunis, Tunisie',
+  phone: '+216 50 511 915',
+};
+
+export const BOOKING_MOTIFS = [
+  'Paiement',
+  'Dépôt dossier',
+  'Follow up',
+  "Demande d'information",
+  'Autre',
+];
 
 // Fallbacks when the live schema fetch fails — prefer schema-driven choices.
 export const BOOKING_STATUSES = ['Scheduled', 'Completed', 'Cancelled', 'No-show'];

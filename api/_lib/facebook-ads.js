@@ -84,11 +84,18 @@ export default async function facebookAds(req, res, env = process.env) {
     }
 
     const body = req.body || {};
-    if (!['create', 'update', 'delete', 'contact'].includes(body.action)) throw authError(400, 'Action inconnue.');
+    if (!['create', 'update', 'delete', 'contact', 'converted'].includes(body.action)) throw authError(400, 'Action inconnue.');
     if (body.action !== 'create' && !recordId(body.id)) throw authError(400, 'Lead invalide.');
     if (body.action === 'delete') {
       await queued(() => request(`${FACEBOOK_ADS_TABLE}/${body.id}`, 'DELETE'));
       return res.json({ id: body.id });
+    }
+    // "Convertir en lead": remember the Students record so the button is shown as done.
+    if (body.action === 'converted') {
+      if (!recordId(body.studentId)) throw authError(400, 'Étudiant invalide.');
+      const result = await queued(() => request(FACEBOOK_ADS_TABLE, 'PATCH', { typecast: false, returnFieldsByFieldId: true,
+        records: [{ id: body.id, fields: { [F.convertedStudentId]: body.studentId, [F.convertedBy]: user.displayName } }] }));
+      return res.json({ lead: facebookLeadFromRecord(result.records[0]) });
     }
     if (body.action === 'contact') {
       const outcome = { reachable: body.reachable, detail: body.detail, recallDate: body.recallDate, recallTime: body.recallTime, assignee: body.assignee };

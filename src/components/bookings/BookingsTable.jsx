@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Badge from '../Badge.jsx';
 import Pagination from '../Pagination.jsx';
-import { formatDateTime } from '../../lib/format.js';
+import { formatBookingWhen, isInPerson } from '../../lib/bookings/mode.js';
 import { bookingStatusColor } from '../../lib/config.js';
 import { usePagination } from '../../hooks/usePagination.js';
 import { SkeletonRows } from '../states.jsx';
@@ -146,6 +146,12 @@ function MultiSelectDropdown({
   );
 }
 
+const MODE_OPTIONS = [
+  { id: 'all', label: 'Tous' },
+  { id: 'online', label: 'Online' },
+  { id: 'presence', label: 'En présence' },
+];
+
 const SORT_OPTIONS = [
   {
     key: 'dateTime',
@@ -165,7 +171,7 @@ const SORT_OPTIONS = [
   {
     key: 'meetingType',
     label: 'Type',
-    get: (b) => (b.meetingType || '').toLowerCase(),
+    get: (b) => (b.meetingType || b.motif || '').toLowerCase(),
   },
   {
     key: 'bookingStatus',
@@ -227,7 +233,6 @@ export default function BookingsTable({
   bookings,
   loading,
   statuses,
-  meetingTypes,
   onOpen,
   onEdit,
   onCancel,
@@ -235,7 +240,7 @@ export default function BookingsTable({
   onEmail,
 }) {
   const [statusFilter, setStatusFilter] = useState([]);
-  const [typeFilter, setTypeFilter] = useState([]);
+  const [modeFilter, setModeFilter] = useState('all');
   const [whenFilter, setWhenFilter] = useState('all');
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -256,7 +261,8 @@ export default function BookingsTable({
       ) {
         return false;
       }
-      if (typeFilter.length > 0 && !typeFilter.includes(b.meetingType)) {
+      // Bookings saved before the mode existed are online meetings.
+      if (modeFilter !== 'all' && (isInPerson(b) ? 'presence' : 'online') !== modeFilter) {
         return false;
       }
       if (!matchesWhenFilter(b.dateTime, whenFilter)) return false;
@@ -269,7 +275,7 @@ export default function BookingsTable({
       }
       return true;
     });
-  }, [bookings, statusFilter, typeFilter, whenFilter, debouncedQuery]);
+  }, [bookings, statusFilter, modeFilter, whenFilter, debouncedQuery]);
 
   const sorted = useMemo(
     () => sortRows(filtered, sortKey, sortDir),
@@ -278,10 +284,10 @@ export default function BookingsTable({
 
   const resetKey = useMemo(
     () =>
-      `${statusFilter.join(',')}|${typeFilter.join(',')}|${whenFilter}|${debouncedQuery}|${sortKey}|${sortDir}|${sorted.length}:${sorted[0]?.id ?? ''}`,
+      `${statusFilter.join(',')}|${modeFilter}|${whenFilter}|${debouncedQuery}|${sortKey}|${sortDir}|${sorted.length}:${sorted[0]?.id ?? ''}`,
     [
       statusFilter,
-      typeFilter,
+      modeFilter,
       whenFilter,
       debouncedQuery,
       sortKey,
@@ -317,13 +323,22 @@ export default function BookingsTable({
           allLabel="Tous"
         />
 
-        <MultiSelectDropdown
-          label="Type"
-          options={meetingTypes}
-          selected={typeFilter}
-          onChange={setTypeFilter}
-          allLabel="Tous"
-        />
+        <div className="flex items-center gap-1 rounded-xl border border-border bg-surface p-1">
+          {MODE_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setModeFilter(opt.id)}
+              className={`rounded-lg px-2.5 py-1.5 text-sm font-medium transition ${
+                modeFilter === opt.id
+                  ? 'bg-brand text-white shadow-sm'
+                  : 'text-text-muted hover:text-text-strong'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
 
         <div className="flex items-center gap-1 rounded-xl border border-border bg-surface p-1">
           {WHEN_OPTIONS.map((opt) => (
@@ -414,9 +429,20 @@ export default function BookingsTable({
                         ) : null}
                       </td>
                       <td className="px-4 py-3 tabular-nums text-text-strong">
-                        {formatDateTime(b.dateTime)}
+                        {formatBookingWhen(b)}
                       </td>
-                      <td className="px-4 py-3">{b.meetingType || '—'}</td>
+                      <td className="px-4 py-3">
+                        {isInPerson(b) ? (
+                          <>
+                            <span className="inline-flex rounded-md bg-[#E6FAF8] px-1.5 py-0.5 text-[11px] font-medium text-[#18A999]">
+                              En présence
+                            </span>
+                            <p className="mt-0.5">{b.motif || '—'}</p>
+                          </>
+                        ) : (
+                          b.meetingType || '—'
+                        )}
+                      </td>
                       <td className="px-4 py-3">
                         <Badge
                           label={b.bookingStatus || '—'}

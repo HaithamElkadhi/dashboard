@@ -1,4 +1,5 @@
 import { formatDateTime } from '../format.js';
+import { JEEXPERT_OFFICE } from '../config.js';
 
 function escapeHtml(s) {
   return String(s || '')
@@ -49,6 +50,56 @@ function wrapEmail({ greeting, paragraphs, cta }) {
 </html>`.trim();
 }
 
+function officeBlock() {
+  const lines = [JEEXPERT_OFFICE.name, JEEXPERT_OFFICE.address, JEEXPERT_OFFICE.city]
+    .filter(Boolean)
+    .map(escapeHtml)
+    .concat(JEEXPERT_OFFICE.phone ? [`📞 ${escapeHtml(JEEXPERT_OFFICE.phone)}`] : [])
+    .join('<br/>');
+  return `<span style="display:block;padding:12px 14px;border-radius:8px;background:#f1efe8;">📍 ${lines}</span>`;
+}
+
+function officeMapsCta() {
+  if (!JEEXPERT_OFFICE.address) return null;
+  const q = encodeURIComponent(`${JEEXPERT_OFFICE.address}, ${JEEXPERT_OFFICE.city}`);
+  return { href: `https://www.google.com/maps/search/?api=1&query=${q}`, label: 'Voir l’itinéraire' };
+}
+
+function inPersonEmail(booking, kind, greeting, when) {
+  const motif = booking.motif ? ` (motif : <strong>${escapeHtml(booking.motif)}</strong>)` : '';
+  const timeHint = booking.noTime
+    ? 'Vous pouvez passer à l’heure qui vous convient pendant nos horaires d’ouverture.'
+    : null;
+  if (kind === 'rappel') {
+    return {
+      subject: `Rappel — votre rendez-vous à l’agence Jeexpert le ${when}`,
+      html: wrapEmail({
+        greeting,
+        paragraphs: [
+          `Petit rappel : nous vous attendons à notre bureau de Tunis le <strong>${escapeHtml(when)}</strong>${motif}.`,
+          timeHint,
+          `Adresse :<br/>${officeBlock()}`,
+          'Pensez à apporter les documents nécessaires. En cas d’empêchement, merci de nous prévenir au ' + escapeHtml(JEEXPERT_OFFICE.phone) + '.',
+        ],
+        cta: officeMapsCta(),
+      }),
+    };
+  }
+  return {
+    subject: `Confirmation de votre rendez-vous à l’agence Jeexpert — ${when}`,
+    html: wrapEmail({
+      greeting,
+      paragraphs: [
+        `Nous vous confirmons votre rendez-vous en présence à notre bureau de Tunis le <strong>${escapeHtml(when)}</strong>${motif}.`,
+        timeHint,
+        `Adresse :<br/>${officeBlock()}`,
+        'Pensez à apporter les documents nécessaires. En cas d’empêchement, merci de nous prévenir au ' + escapeHtml(JEEXPERT_OFFICE.phone) + '.',
+      ],
+      cta: officeMapsCta(),
+    }),
+  };
+}
+
 function studentFirstName(booking) {
   const name = (booking.studentName || '').trim();
   if (!name) return '';
@@ -59,9 +110,13 @@ function studentFirstName(booking) {
 export function buildBookingEmail(booking, kind) {
   const first = studentFirstName(booking);
   const greeting = first ? `Bonjour ${first},` : 'Bonjour,';
-  const when = formatDateTime(booking.dateTime);
+  const when = booking.noTime
+    ? formatDateTime(booking.dateTime).replace(/\s+\d{1,2}:\d{2}$/, '').replace(/,$/, '')
+    : formatDateTime(booking.dateTime);
   const type = booking.meetingType || 'consultation';
   const link = (booking.meetingLink || '').trim();
+
+  if (booking.mode === 'En présence') return inPersonEmail(booking, kind, greeting, when);
 
   if (kind === 'meeting-link') {
     return {
@@ -93,6 +148,24 @@ export function buildBookingEmail(booking, kind) {
       cta: link ? { href: link, label: 'Rejoindre le meeting' } : null,
     }),
   };
+}
+
+const IN_PERSON_EMAIL_KINDS = [
+  {
+    id: 'confirmation',
+    label: 'Send confirmation',
+    description: 'Confirmer la date et l’adresse de l’agence',
+  },
+  {
+    id: 'rappel',
+    label: 'Send rappel',
+    description: 'Rappel du rendez-vous à l’agence',
+  },
+];
+
+/** Email choices for a booking: in-person bookings have no meeting link. */
+export function bookingEmailKinds(booking) {
+  return booking?.mode === 'En présence' ? IN_PERSON_EMAIL_KINDS : BOOKING_EMAIL_KINDS;
 }
 
 export const BOOKING_EMAIL_KINDS = [

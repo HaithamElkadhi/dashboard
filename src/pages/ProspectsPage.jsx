@@ -23,6 +23,13 @@ import { chipStyle } from '../lib/colors.js';
 import { formatEUR, formatTND } from '../lib/format.js';
 import { RefreshIcon, SearchIcon } from '../components/icons.jsx';
 
+// Newest first by the date the student was added to Airtable; the "Date Lead"
+// field is the fallback for records without a creation time.
+const dateAdded = (p) => p.createdTime || p.dateLead || '';
+function sortByDateAdded(rows) {
+  return [...rows].sort((a, b) => dateAdded(b).localeCompare(dateAdded(a)));
+}
+
 // Situation tab pinned first / last regardless of the Airtable option order.
 const FIRST_SITUATION_TAB = 'Lead';
 const LAST_SITUATION_TAB = 'Lost';
@@ -399,7 +406,7 @@ export default function ProspectsPage() {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return prospects.filter((p) => {
+    return sortByDateAdded(prospects.filter((p) => {
       if (!inTab(p, activeTab)) return false;
       if (isCandidateView && Object.entries(studyFilters).some(([key, value]) => value && !p[key]?.includes(value))) return false;
       if (isLostTab && lostReasonFilter && (p.lostReason || '__missing__') !== lostReasonFilter) return false;
@@ -425,7 +432,7 @@ export default function ProspectsPage() {
         p.fullName.toLowerCase().includes(q) ||
         p.prospectId.toLowerCase().includes(q)
       );
-    });
+    }));
   }, [prospects, activeTab, isLostTab, lostReasonFilter, situationFilter, intakeFilter, admissionFilter, query, isCandidateView, studyFilters]);
 
   const candidateRows = useMemo(() => activeTab === ADMISSION_TAB

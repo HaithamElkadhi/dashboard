@@ -64,13 +64,15 @@ async function upcomingBookings(env, now) {
   });
   params.append('fields[]', BK.dateTime);
   params.append('fields[]', BK.bookingStatus);
+  params.append('fields[]', BK.noTime);
   const bookings = [];
   do {
     const data = await request(`${BASE_ID}/${TABLES.bookings}?${params}`);
     for (const { id, createdTime, fields } of data.records) {
       const dateTime = fields[BK.dateTime];
       if (Date.parse(dateTime) > now) {
-        bookings.push({ id, createdTime, dateTime, bookingStatus: fields[BK.bookingStatus] });
+        bookings.push({ id, createdTime, dateTime, bookingStatus: fields[BK.bookingStatus],
+          noTime: Boolean(fields[BK.noTime]) });
       }
     }
     if (!data.offset) break;

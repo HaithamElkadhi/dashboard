@@ -1,8 +1,15 @@
 import { useState } from 'react';
 import ProspectPicker from '../tasks/ProspectPicker.jsx';
+import { fetchProspectContact } from '../../lib/airtable.js';
 import {
   fromDatetimeLocalValue,
 } from '../../lib/format.js';
+import {
+  BOOKING_MODE_IN_PERSON,
+  BOOKING_MODE_ONLINE,
+  BOOKING_MOTIFS,
+} from '../../lib/config.js';
+import { joinBookingDateTime } from '../../lib/bookings/mode.js';
 
 const inputClass =
   'w-full rounded-xl border border-border bg-surface px-3 py-2.5 text-sm text-text-strong outline-none transition placeholder:text-text-muted focus:border-border-strong';
@@ -32,21 +39,79 @@ function emptyForm(statuses, meetingTypes) {
     meetingLink: '',
     notes: '',
     prospect: null,
+    date: '',
+    time: '',
+    motif: '',
   };
+}
+
+function ModeChoice({ onPick }) {
+  const options = [
+    {
+      mode: BOOKING_MODE_ONLINE,
+      title: 'Online',
+      text: 'Meeting à distance avec un lien (Meet, Zoom…).',
+    },
+    {
+      mode: BOOKING_MODE_IN_PERSON,
+      title: 'En présence',
+      text: 'Visite à l’agence : paiement, dépôt dossier, follow up…',
+    },
+  ];
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-text-muted">
+        Le booking est-il online ou en présence ?
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {options.map((o) => (
+          <button data-write=""
+            key={o.mode}
+            type="button"
+            onClick={() => onPick(o.mode)}
+            className="rounded-xl border border-border p-4 text-left transition hover:border-brand hover:bg-canvas"
+          >
+            <span className="block text-sm font-semibold text-text-strong">
+              {o.title}
+            </span>
+            <span className="mt-1 block text-xs text-text-muted">{o.text}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export default function BookingFormModal({
   people,
   statuses,
   meetingTypes,
+  initial,
   onClose,
   onSubmit,
 }) {
-  const [form, setForm] = useState(() => emptyForm(statuses, meetingTypes));
+  const [mode, setMode] = useState(null);
+  const inPerson = mode === BOOKING_MODE_IN_PERSON;
+  const [form, setForm] = useState(() => ({ ...emptyForm(statuses, meetingTypes), ...initial }));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
+
+  // Pick a prospect → fill email/phone that are still empty.
+  const fillContact = async (prospect) => {
+    if (!prospect || prospect.source === 'Lead') return;
+    try {
+      const contact = await fetchProspectContact(prospect.recordId);
+      setForm((f) => (f.prospect?.recordId !== prospect.recordId ? f : {
+        ...f,
+        email: f.email || contact.email,
+        phone: f.phone || contact.phone,
+      }));
+    } catch {
+      // Contact stays editable by hand if the lookup fails.
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -54,10 +119,17 @@ export default function BookingFormModal({
       setError('Le nom de l’étudiant est requis.');
       return;
     }
-    if (!form.dateTime) {
-      setError('La date et l’heure sont requises.');
+    if (inPerson ? !form.date : !form.dateTime) {
+      setError(inPerson ? 'La date est requise.' : 'La date et l’heure sont requises.');
       return;
     }
+    if (inPerson && !form.motif) {
+      setError('Le motif est requis.');
+      return;
+    }
+    const when = inPerson
+      ? joinBookingDateTime(form.date, form.time)
+      : { dateTime: fromDatetimeLocalValue(form.dateTime), noTime: false };
     setSaving(true);
     setError(null);
     try {
@@ -66,10 +138,13 @@ export default function BookingFormModal({
         studentName: form.studentName.trim(),
         email: form.email.trim(),
         phone: form.phone.trim(),
-        dateTime: fromDatetimeLocalValue(form.dateTime),
-        meetingType: form.meetingType || null,
+        dateTime: when.dateTime,
+        noTime: when.noTime,
+        mode,
+        motif: inPerson ? form.motif : null,
+        meetingType: inPerson ? null : form.meetingType || null,
         bookingStatus: form.bookingStatus || null,
-        meetingLink: form.meetingLink.trim(),
+        meetingLink: inPerson ? '' : form.meetingLink.trim(),
         notes: form.notes,
         prospectRecordIds: form.prospect ? [form.prospect.recordId] : [],
       });
@@ -91,9 +166,24 @@ export default function BookingFormModal({
       />
       <div className="relative z-10 max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-border bg-surface p-5 shadow-xl scroll-thin">
         <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="text-base font-semibold text-text-strong">
-            Créer un booking
-          </h2>
+          <div className="flex items-center gap-2">
+            {mode && (
+              <button
+                type="button"
+                onClick={() => { setMode(null); setError(null); }}
+                className="rounded-lg border border-border px-2 py-1 text-xs text-text-muted hover:border-border-strong"
+              >
+                ← Retour
+              </button>
+            )}
+            <h2 className="text-base font-semibold text-text-strong">
+              {mode === null
+                ? 'Créer un booking'
+                : inPerson
+                  ? 'Créer un booking · En présence'
+                  : 'Créer un booking · Online'}
+            </h2>
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -103,6 +193,9 @@ export default function BookingFormModal({
           </button>
         </div>
 
+        {mode === null ? (
+          <ModeChoice onPick={setMode} />
+        ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
           <Field label="Prospect lié">
             <ProspectPicker
@@ -117,6 +210,7 @@ export default function BookingFormModal({
                   studentName:
                     f.studentName || prospect?.fullName || f.studentName,
                 }));
+                fillContact(prospect);
               }}
             />
           </Field>
@@ -147,6 +241,43 @@ export default function BookingFormModal({
                 onChange={set('phone')}
               />
             </Field>
+            {inPerson ? (
+              <>
+                <Field label="Date" required>
+                  <input data-write=""
+                    type="date"
+                    className={inputClass}
+                    value={form.date}
+                    onChange={set('date')}
+                    required
+                  />
+                </Field>
+                <Field label="Heure (facultatif)">
+                  <input data-write=""
+                    type="time"
+                    className={inputClass}
+                    value={form.time}
+                    onChange={set('time')}
+                  />
+                </Field>
+                <Field label="Motif" required>
+                  <select data-write=""
+                    className={inputClass}
+                    value={form.motif}
+                    onChange={set('motif')}
+                    required
+                  >
+                    <option value="">— Choisir —</option>
+                    {BOOKING_MOTIFS.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </>
+            ) : (
+            <>
             <Field label="Date & heure" required>
               <input data-write=""
                 type="datetime-local"
@@ -170,6 +301,8 @@ export default function BookingFormModal({
                 ))}
               </select>
             </Field>
+            </>
+            )}
             <Field label="Statut">
               <select data-write=""
                 className={inputClass}
@@ -186,15 +319,17 @@ export default function BookingFormModal({
             </Field>
           </div>
 
-          <Field label="Lien meeting">
-            <input data-write=""
-              type="url"
-              className={inputClass}
-              value={form.meetingLink}
-              onChange={set('meetingLink')}
-              placeholder="https://…"
-            />
-          </Field>
+          {!inPerson && (
+            <Field label="Lien meeting">
+              <input data-write=""
+                type="url"
+                className={inputClass}
+                value={form.meetingLink}
+                onChange={set('meetingLink')}
+                placeholder="https://…"
+              />
+            </Field>
+          )}
 
           <Field label="Notes">
             <textarea data-write=""
@@ -225,6 +360,7 @@ export default function BookingFormModal({
             </button>
           </div>
         </form>
+        )}
       </div>
     </div>
   );

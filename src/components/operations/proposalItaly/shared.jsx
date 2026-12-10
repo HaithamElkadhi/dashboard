@@ -69,6 +69,7 @@ export function PillButton({ selected, onClick, children }) {
   return (
     <button data-write=""
       type="button"
+      aria-pressed={selected}
       onClick={onClick}
       className={`rounded-lg border px-3.5 py-1.5 text-sm font-medium transition ${
         selected

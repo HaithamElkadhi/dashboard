@@ -243,6 +243,7 @@ function normalizeProspect(record, payMap) {
 
   return {
     id: record.id,
+    createdTime: record.createdTime || '',
     fullName: f[PF.fullName] || '',
     email: f[PF.email] || '',
     firstName: f[PF.name] || '',
@@ -627,6 +628,32 @@ export async function fetchProspectsForSearch() {
       };
     })
     .filter((p) => p.fullName);
+}
+
+/** Names and phone numbers of every student, to spot people already in Students. */
+export async function fetchStudentsForMatching() {
+  const records = await fetchAll(TABLES.prospects, [PF.fullName, PF.name, PF.surname, PF.phone, PF.whatsappNumber]);
+  return records.map((r) => {
+    const f = r.fields || {};
+    return {
+      id: r.id,
+      fullName: f[PF.fullName] || '',
+      firstName: f[PF.name] || '',
+      lastName: f[PF.surname] || '',
+      phone: f[PF.phone] || '',
+      whatsapp: f[PF.whatsappNumber] || '',
+    };
+  });
+}
+
+/** Email + phone of one prospect, to pre-fill forms after picking it. */
+export async function fetchProspectContact(recordId) {
+  const res = await fetch(
+    `${PROXY_BASE}/${BASE_ID}/${TABLES.prospects}/${encodeURIComponent(recordId)}?returnFieldsByFieldId=true`
+  );
+  if (!res.ok) await parseError(res);
+  const f = (await res.json()).fields || {};
+  return { email: f[PF.email] || '', phone: f[PF.phone] || '' };
 }
 
 // ─── Finance (Paiements) ───────────────────────────────────────────────────
@@ -1091,6 +1118,9 @@ function normalizeBooking(record) {
     prospectRecordIds: asArray(f[BK.linkedProspect]),
     meetingLink: f[BK.meetingLink] || '',
     notes: f[BK.notes] || '',
+    mode: f[BK.mode] || '',
+    motif: f[BK.motif] || '',
+    noTime: Boolean(f[BK.noTime]),
   };
 }
 
@@ -1117,6 +1147,9 @@ function toBookingFields(input) {
   }
   if (input.meetingLink !== undefined) fields[BK.meetingLink] = input.meetingLink || '';
   if (input.notes !== undefined) fields[BK.notes] = input.notes || '';
+  if (input.mode !== undefined) fields[BK.mode] = input.mode || null;
+  if (input.motif !== undefined) fields[BK.motif] = input.motif || null;
+  if (input.noTime !== undefined) fields[BK.noTime] = Boolean(input.noTime);
   return fields;
 }
 
@@ -1127,7 +1160,7 @@ export async function fetchBookings() {
 
 export async function fetchBookingNotificationData() {
   const records = await fetchAll(TABLES.bookings,
-    [BK.name, BK.studentName, BK.dateTime, BK.meetingType, BK.bookingStatus]);
+    [BK.name, BK.studentName, BK.dateTime, BK.meetingType, BK.bookingStatus, BK.noTime]);
   return records.map(normalizeBooking);
 }
 
@@ -1458,7 +1491,7 @@ async function createProspectRecord(fields) {
   return data.id;
 }
 
-export async function createLeadProspect({ firstName, lastName, profile, preferences, email, phone }) {
+export async function createLeadProspect({ firstName, lastName, profile, preferences, email, phone, interestLevel }) {
   const name = firstName.trim();
   const surname = lastName.trim();
   if (!name || !surname) throw new Error('Renseigne le prénom et le nom.');
@@ -1476,6 +1509,7 @@ export async function createLeadProspect({ firstName, lastName, profile, prefere
   fields[PF.dateLead] = tunisToday();
   if (!email.trim()) delete fields[PF.email];
   if (phone.trim()) fields[PF.whatsappNumber] = phone.trim();
+  if (interestLevel) fields[PF.interestLevel] = interestLevel;
   return createProspectRecord(fields);
 }
 

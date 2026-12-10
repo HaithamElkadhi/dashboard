@@ -15,6 +15,8 @@ export const FACEBOOK_ADS_FIELDS = Object.freeze({
   studyFields: 'fldNaVudcmeNWj1d2',
   status: 'fldtmnHrj7XVq0Y9t',
   note: 'fldX4NV2lBCGIbPsK',
+  convertedStudentId: 'fldAMObB7mH3gPS1n',
+  convertedBy: 'fldJWf4aLGQbCMjjM',
 });
 export const FACEBOOK_CALLS_TABLE = 'tblyIdSmTHoG9aw00';
 export const FACEBOOK_CALL_FIELDS = Object.freeze({
@@ -35,6 +37,23 @@ export const FACEBOOK_CALL_FIELDS = Object.freeze({
 
 export const DIPLOMAS = Object.freeze(['Bac', 'Bac+2 (BTS)', 'Licence (Bac+3)', 'Master (Bac+5)', 'Doctorat', 'Autre']);
 export const STUDY_FIELDS = Object.freeze(['Informatique', 'Ingénierie', 'Médecine / Santé', 'Économie / Gestion', 'Droit', 'Architecture', 'Lettres / Langues', 'Sciences', 'Arts / Design', 'Autre']);
+// Facebook status → student "Niveau d'intérêt".
+const LEAD_INTEREST = { 'Intéressé': 'Élevé', 'Hésite': 'Moyen', 'Non intéressé': 'Faible' };
+const LEAD_DIPLOMAS = { 'Bac': 'Bac', 'Bac+2 (BTS)': 'BTS', 'Licence (Bac+3)': 'Licence', 'Master (Bac+5)': 'Master', 'Doctorat': 'PhD' };
+/** Pre-fill values for the student "Ajouter un lead" form from a Facebook Ads lead. */
+export function facebookLeadToLeadForm(lead) {
+  return {
+    firstName: lead.firstName || '',
+    lastName: lead.lastName || '',
+    phone: lead.phone || '',
+    age: lead.age ?? '',
+    city: lead.city || '',
+    diplomas: (lead.diplomas || []).map(item => LEAD_DIPLOMAS[item]).filter(Boolean),
+    interests: (lead.studyFields || []).filter(item => item !== 'Autre').join(', '),
+    interestLevel: LEAD_INTEREST[lead.status] || '',
+  };
+}
+
 export const STATUSES = Object.freeze(['Intéressé', 'Hésite', 'Non intéressé']);
 // Any listed diploma except "Autre" means at least the Bac.
 const BAC_OR_HIGHER = DIPLOMAS.filter(item => item !== 'Autre');
@@ -132,6 +151,7 @@ export function facebookLeadFromRecord(record) {
     createdAt: f[F.createdAt] || record.createdTime || '',
     lastContact: f[F.lastContact] || '', lastContactAt: f[F.lastContactAt] || '',
     diplomas: f[F.diplomas] || [], studyFields: f[F.studyFields] || [], status: f[F.status] || '', note: f[F.note] || '',
+    convertedStudentId: f[F.convertedStudentId] || '', convertedBy: f[F.convertedBy] || '',
   };
 }
 

@@ -55,3 +55,8 @@ test('feed is bounded and newest first, without mutating bookings', () => {
   assert.ok(feed.every((item, index) => index === 0 || item.at <= feed[index - 1].at));
   assert.deepEqual(records, before);
 });
+test('in-person bookings without a fixed time get no start reminder', () => {
+  const dateOnly = { ...booking, mode: 'En présence', noTime: true };
+  assert.equal(reminders([dateOnly], startsAt).length, 0);
+  assert.equal(bookingNotifications([dateOnly], startsAt).filter((n) => n.kind === 'new').length, 1);
+});

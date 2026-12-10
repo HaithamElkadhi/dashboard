@@ -19,7 +19,11 @@ export default function BookingEmailPreviewModal({
   const [error, setError] = useState('');
 
   const title =
-    kind === 'meeting-link' ? 'Send meeting link' : 'Send rappel';
+    kind === 'meeting-link'
+      ? 'Send meeting link'
+      : kind === 'confirmation'
+        ? 'Send confirmation'
+        : 'Send rappel';
 
   const handleSend = async () => {
     if (!toName.trim() || !toEmail.trim()) {

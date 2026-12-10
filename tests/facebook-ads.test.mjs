@@ -20,7 +20,7 @@ test('phone key ignores formatting for duplicate detection', () => {
 
 test('maps Airtable records by field id', () => {
   const lead = facebookLeadFromRecord({ id: 'recX', createdTime: '2026-01-01T00:00:00.000Z', fields: { [F.phone]: '+21622333444', [F.lastName]: 'Ben Ali', [F.age]: 22 } });
-  assert.deepEqual(lead, { id: 'recX', phone: '+21622333444', lastName: 'Ben Ali', firstName: '', age: 22, city: '', registeredBy: '', registeredById: '', createdAt: '2026-01-01T00:00:00.000Z', lastContact: '', lastContactAt: '', diplomas: [], studyFields: [], status: '', note: '' });
+  assert.deepEqual(lead, { id: 'recX', phone: '+21622333444', lastName: 'Ben Ali', firstName: '', age: 22, city: '', registeredBy: '', registeredById: '', createdAt: '2026-01-01T00:00:00.000Z', lastContact: '', lastContactAt: '', diplomas: [], studyFields: [], status: '', note: '', convertedStudentId: '', convertedBy: '' });
 });
 
 test('contact outcomes follow the joignable / injoignable flow', async () => {
@@ -109,4 +109,21 @@ test('missed-call WhatsApp message asks to call back the Tunisian number', async
   assert.match(text, /^Bonjour Sami Ben Ali, nous avons tenté de vous appeler/);
   assert.match(text, /université publique en Italie et une bourse/);
   assert.match(text, /\+216 50 511 915/);
+});
+
+test('converted leads keep the Students record id, and convert pre-fills the lead form', async () => {
+  const { facebookLeadToLeadForm } = await import('../src/lib/facebookAds.js');
+  const lead = facebookLeadFromRecord({ id: 'recLeadAAAAAAAAAAA', fields: {
+    [F.phone]: '+216 50 000 000', [F.firstName]: 'Sami', [F.convertedStudentId]: 'recStudentAAAAAAA', [F.convertedBy]: 'Eya' } });
+  assert.equal(lead.convertedStudentId, 'recStudentAAAAAAA');
+  assert.equal(lead.convertedBy, 'Eya');
+  assert.equal(facebookLeadFromRecord({ id: 'recLeadBBBBBBBBBBB', fields: {} }).convertedStudentId, '');
+  const form = facebookLeadToLeadForm({ firstName: 'Sami', lastName: 'Ben Ali', phone: '+216', age: 22, city: 'Sfax',
+    diplomas: ['Bac', 'Licence (Bac+3)', 'Autre'], studyFields: ['Informatique', 'Autre'] });
+  assert.deepEqual(form.diplomas, ['Bac', 'Licence']);
+  assert.equal(form.interests, 'Informatique');
+  assert.equal(facebookLeadToLeadForm({ status: 'Intéressé' }).interestLevel, 'Élevé');
+  assert.equal(facebookLeadToLeadForm({ status: 'Hésite' }).interestLevel, 'Moyen');
+  assert.equal(facebookLeadToLeadForm({ status: 'Non intéressé' }).interestLevel, 'Faible');
+  assert.equal(facebookLeadToLeadForm({}).interestLevel, '');
 });

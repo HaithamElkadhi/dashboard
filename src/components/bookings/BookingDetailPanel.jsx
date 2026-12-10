@@ -3,9 +3,15 @@ import { Link } from 'react-router-dom';
 import Drawer from '../Drawer.jsx';
 import Badge from '../Badge.jsx';
 import ProspectPicker from '../tasks/ProspectPicker.jsx';
-import { bookingStatusColor } from '../../lib/config.js';
+import { fetchProspectContact } from '../../lib/airtable.js';
+import { bookingStatusColor, BOOKING_MOTIFS } from '../../lib/config.js';
 import {
-  formatDateTime,
+  formatBookingWhen,
+  isInPerson,
+  joinBookingDateTime,
+  splitBookingDateTime,
+} from '../../lib/bookings/mode.js';
+import {
   toDatetimeLocalValue,
   fromDatetimeLocalValue,
 } from '../../lib/format.js';
@@ -63,12 +69,35 @@ export default function BookingDetailPanel({
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
+  // Pick a prospect → fill email/phone that are still empty.
+  const fillContact = async (prospect) => {
+    if (!prospect || prospect.source === 'Lead') return;
+    try {
+      const contact = await fetchProspectContact(prospect.recordId);
+      setForm((f) => (f.prospect?.recordId !== prospect.recordId ? f : {
+        ...f,
+        email: f.email || contact.email,
+        phone: f.phone || contact.phone,
+      }));
+    } catch {
+      // Contact stays editable by hand if the lookup fails.
+    }
+  };
+
   const color = bookingStatusColor(booking.bookingStatus);
+  const inPerson = isInPerson(booking);
 
   const prospectId = booking.prospectRecordIds?.[0];
   const linkedPerson = people.find((p) => p.recordId === prospectId);
 
   const handleSave = async () => {
+    if (inPerson && !form.date) {
+      setError('La date est requise.');
+      return;
+    }
+    const when = inPerson
+      ? joinBookingDateTime(form.date, form.time)
+      : { dateTime: fromDatetimeLocalValue(form.dateTime), noTime: false };
     setSaving(true);
     setError(null);
     try {
@@ -77,10 +106,12 @@ export default function BookingDetailPanel({
         studentName: form.studentName,
         email: form.email,
         phone: form.phone,
-        dateTime: fromDatetimeLocalValue(form.dateTime),
-        meetingType: form.meetingType,
+        dateTime: when.dateTime,
+        noTime: when.noTime,
+        ...(inPerson
+          ? { motif: form.motif || null }
+          : { meetingType: form.meetingType, meetingLink: form.meetingLink }),
         bookingStatus: form.bookingStatus,
-        meetingLink: form.meetingLink,
         notes: form.notes,
         prospectRecordIds: form.prospect
           ? [form.prospect.recordId]
@@ -122,7 +153,7 @@ export default function BookingDetailPanel({
   return (
     <Drawer
       title={booking.studentName || booking.name || 'Booking'}
-      subtitle={formatDateTime(booking.dateTime)}
+      subtitle={`${inPerson ? 'En présence · ' : ''}${formatBookingWhen(booking)}`}
       onClose={onClose}
       wide
       footer={
@@ -219,6 +250,41 @@ export default function BookingDetailPanel({
                   onChange={set('phone')}
                 />
               </Field>
+              {inPerson ? (
+                <>
+                  <Field label="Date">
+                    <input data-write=""
+                      type="date"
+                      className={inputClass}
+                      value={form.date}
+                      onChange={set('date')}
+                    />
+                  </Field>
+                  <Field label="Heure (facultatif)">
+                    <input data-write=""
+                      type="time"
+                      className={inputClass}
+                      value={form.time}
+                      onChange={set('time')}
+                    />
+                  </Field>
+                  <Field label="Motif">
+                    <select data-write=""
+                      className={inputClass}
+                      value={form.motif}
+                      onChange={set('motif')}
+                    >
+                      <option value="">—</option>
+                      {BOOKING_MOTIFS.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                </>
+              ) : (
+              <>
               <Field label="Date & heure">
                 <input data-write=""
                   type="datetime-local"
@@ -241,6 +307,8 @@ export default function BookingDetailPanel({
                   ))}
                 </select>
               </Field>
+              </>
+              )}
               <Field label="Statut">
                 <select data-write=""
                   className={inputClass}
@@ -256,26 +324,27 @@ export default function BookingDetailPanel({
                 </select>
               </Field>
             </div>
-            <Field label="Lien meeting">
-              <input data-write=""
-                type="url"
-                className={inputClass}
-                value={form.meetingLink}
-                onChange={set('meetingLink')}
-                placeholder="https://…"
-              />
-            </Field>
+            {!inPerson && (
+              <Field label="Lien meeting">
+                <input data-write=""
+                  type="url"
+                  className={inputClass}
+                  value={form.meetingLink}
+                  onChange={set('meetingLink')}
+                  placeholder="https://…"
+                />
+              </Field>
+            )}
             <Field label="Prospect lié">
               <ProspectPicker
                 people={people}
                 sources={['Prospect']}
                 value={form.prospect ? [form.prospect] : []}
-                onChange={(selected) =>
-                  setForm((f) => ({
-                    ...f,
-                    prospect: selected[selected.length - 1] || null,
-                  }))
-                }
+                onChange={(selected) => {
+                  const prospect = selected[selected.length - 1] || null;
+                  setForm((f) => ({ ...f, prospect }));
+                  fillContact(prospect);
+                }}
               />
             </Field>
             <Field label="Notes">
@@ -292,10 +361,15 @@ export default function BookingDetailPanel({
             <div className="grid gap-4 sm:grid-cols-2">
               <ReadRow label="Email">{booking.email || '—'}</ReadRow>
               <ReadRow label="Téléphone">{booking.phone || '—'}</ReadRow>
-              <ReadRow label="Date & heure">
-                {formatDateTime(booking.dateTime)}
+              <ReadRow label="Mode">{inPerson ? 'En présence' : 'Online'}</ReadRow>
+              <ReadRow label={inPerson ? 'Date' : 'Date & heure'}>
+                {formatBookingWhen(booking)}
               </ReadRow>
-              <ReadRow label="Type">{booking.meetingType || '—'}</ReadRow>
+              {inPerson ? (
+                <ReadRow label="Motif">{booking.motif || '—'}</ReadRow>
+              ) : (
+                <ReadRow label="Type">{booking.meetingType || '—'}</ReadRow>
+              )}
               <ReadRow label="Statut">
                 <select data-write=""
                   className={`${inputClass} mt-0.5`}
@@ -335,6 +409,7 @@ export default function BookingDetailPanel({
               )}
             </ReadRow>
 
+            {!inPerson && (
             <ReadRow label="Lien meeting">
               {booking.meetingLink ? (
                 <a
@@ -350,6 +425,7 @@ export default function BookingDetailPanel({
                 '—'
               )}
             </ReadRow>
+            )}
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
@@ -391,6 +467,8 @@ function formFromBooking(booking, people = []) {
     bookingStatus: booking.bookingStatus || '',
     meetingLink: booking.meetingLink || '',
     notes: booking.notes || '',
+    ...splitBookingDateTime(booking.dateTime, booking.noTime),
+    motif: booking.motif || '',
     prospect: linked
       ? linked
       : prospectId

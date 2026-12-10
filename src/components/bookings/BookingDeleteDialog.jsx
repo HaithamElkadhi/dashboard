@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import Modal from '../Modal.jsx';
-import { formatDateTime } from '../../lib/format.js';
+import { formatBookingWhen } from '../../lib/bookings/mode.js';
 
 export default function BookingDeleteDialog({ booking, onClose, onConfirm }) {
   const [deleting, setDeleting] = useState(false);
@@ -45,7 +45,7 @@ export default function BookingDeleteDialog({ booking, onClose, onConfirm }) {
     >
       <p className="text-sm text-text-muted">
         {booking?.studentName
-          ? `Tu es sur le point de supprimer le booking de « ${booking.studentName} » (${formatDateTime(booking.dateTime)}).`
+          ? `Tu es sur le point de supprimer le booking de « ${booking.studentName} » (${formatBookingWhen(booking)}).`
           : 'Tu es sur le point de supprimer définitivement ce booking.'}
       </p>
     </Modal>

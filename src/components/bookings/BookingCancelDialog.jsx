@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import Modal from '../Modal.jsx';
-import { formatDateTime } from '../../lib/format.js';
+import { formatBookingWhen } from '../../lib/bookings/mode.js';
 
 export default function BookingCancelDialog({ booking, onClose, onConfirm }) {
   const [saving, setSaving] = useState(false);
@@ -45,7 +45,7 @@ export default function BookingCancelDialog({ booking, onClose, onConfirm }) {
     >
       <p className="text-sm text-text-muted">
         {booking?.studentName
-          ? `Annuler le booking de « ${booking.studentName} » prévu le ${formatDateTime(booking.dateTime)} ?`
+          ? `Annuler le booking de « ${booking.studentName} » prévu le ${formatBookingWhen(booking)} ?`
           : 'Confirmer l’annulation de ce booking ?'}
       </p>
     </Modal>
