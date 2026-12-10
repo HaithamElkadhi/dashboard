@@ -13,6 +13,12 @@ const TOOLS = [
     desc: 'Leads à rappeler, import Excel et historique des appels.',
   },
   {
+    to: '/operations/facebook-ads',
+    icon: GraduationCapIcon,
+    title: 'Facebook Ads Prospection',
+    desc: 'Enregistrer les numéros reçus via Facebook Ads : téléphone, nom, prénom, âge et ville.',
+  },
+  {
     to: '/operations/integration',
     icon: GraduationCapIcon,
     title: 'Integration',

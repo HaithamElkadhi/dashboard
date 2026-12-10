@@ -1,0 +1,112 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { normalizeFacebookInput, facebookLeadError, facebookLeadFromRecord, phoneKey, FACEBOOK_ADS_FIELDS as F } from '../src/lib/facebookAds.js';
+
+test('validates phone, name and age', () => {
+  const ok = normalizeFacebookInput({ phone: ' +216 22 333 444 ', lastName: ' Ben  Ali ', firstName: '', age: '21', city: 'Sfax' });
+  assert.deepEqual(ok, { phone: '+216 22 333 444', lastName: 'Ben Ali', firstName: '', age: 21, city: 'Sfax' });
+  assert.equal(facebookLeadError(ok), '');
+  assert.match(facebookLeadError({ ...ok, phone: 'abc' }), /téléphone/);
+  assert.match(facebookLeadError({ ...ok, phone: '123' }), /téléphone/);
+  assert.match(facebookLeadError({ ...ok, lastName: '', firstName: '' }), /nom/);
+  assert.match(facebookLeadError({ ...ok, age: 5 }), /Âge/);
+  assert.match(facebookLeadError({ ...ok, age: 21.5 }), /Âge/);
+  assert.equal(facebookLeadError({ ...ok, age: null, city: '' }), '');
+});
+
+test('phone key ignores formatting for duplicate detection', () => {
+  assert.equal(phoneKey('+216 22-333-444'), phoneKey('00216 22 333 444'));
+});
+
+test('maps Airtable records by field id', () => {
+  const lead = facebookLeadFromRecord({ id: 'recX', createdTime: '2026-01-01T00:00:00.000Z', fields: { [F.phone]: '+21622333444', [F.lastName]: 'Ben Ali', [F.age]: 22 } });
+  assert.deepEqual(lead, { id: 'recX', phone: '+21622333444', lastName: 'Ben Ali', firstName: '', age: 22, city: '', registeredBy: '', registeredById: '', createdAt: '2026-01-01T00:00:00.000Z', lastContact: '', lastContactAt: '', diplomas: [], studyFields: [], status: '', note: '' });
+});
+
+test('contact outcomes follow the joignable / injoignable flow', async () => {
+  const { contactError } = await import('../src/lib/facebookAds.js');
+  assert.equal(contactError({ reachable: 'Joignable', detail: 'Disponible pour parler' }), '');
+  assert.equal(contactError({ reachable: 'Injoignable', detail: 'Sonne' }), '');
+  assert.equal(contactError({ reachable: 'Injoignable', detail: 'Ne sonne pas' }), '');
+  assert.match(contactError({ reachable: 'Injoignable', detail: 'Rappeler' }), /invalide/);
+  assert.match(contactError({ reachable: 'Peut-être', detail: 'Sonne' }), /invalide/);
+  assert.match(contactError({ reachable: 'Joignable', detail: 'Rappeler', assignee: 'recAAAAAAAAAAAAAA' }), /date/);
+  assert.match(contactError({ reachable: 'Joignable', detail: 'Rappeler', recallDate: '2026-12-08', recallTime: '09:00' }), /personne/);
+  assert.equal(contactError({ reachable: 'Joignable', detail: 'Rappeler', recallDate: '2026-12-08', recallTime: '09:00', assignee: 'recAAAAAAAAAAAAAA' }), '');
+});
+
+test('Rappel is a team-wide To do list next to Standup', async () => {
+  const { TEAM_LISTS, isTeamList, RAPPEL_LIST } = await import('../src/lib/teamLists.js');
+  assert.deepEqual(TEAM_LISTS.map(list => list.name), ['Standup', 'Rappel']);
+  assert.ok(isTeamList(RAPPEL_LIST));
+  assert.ok(!isTeamList('work'));
+});
+
+test('Rappeler needs a valid time', async () => {
+  const { contactError, callFromRecord, FACEBOOK_CALL_FIELDS: C } = await import('../src/lib/facebookAds.js');
+  const base = { reachable: 'Joignable', detail: 'Rappeler', recallDate: '2026-12-08', assignee: 'recAAAAAAAAAAAAAA' };
+  assert.match(contactError(base), /heure/);
+  assert.match(contactError({ ...base, recallTime: '25:00' }), /heure/);
+  assert.equal(contactError({ ...base, recallTime: '14:30' }), '');
+  const call = callFromRecord({ id: 'recC', fields: { [C.leadId]: 'recL', [C.recallTime]: '14:30', [C.detail]: 'Rappeler' } });
+  assert.equal(call.leadId, 'recL'); assert.equal(call.recallTime, '14:30');
+});
+
+test('qualification: under 35 with at least the Bac', async () => {
+  const { qualification } = await import('../src/lib/facebookAds.js');
+  assert.equal(qualification({ age: 22, diplomas: ['Bac'] }), 'qualified');
+  assert.equal(qualification({ age: 34, diplomas: ['Master (Bac+5)'] }), 'qualified');
+  assert.equal(qualification({ age: 35, diplomas: ['Bac'] }), 'unqualified');
+  assert.equal(qualification({ age: 20, diplomas: [] }), 'unqualified');
+  assert.equal(qualification({ age: 20, diplomas: ['Autre'] }), 'unqualified');
+  assert.equal(qualification({ age: null, diplomas: ['Bac'] }), 'incomplete');
+});
+
+test('profile from "Disponible pour parler" is validated', async () => {
+  const { profileFromInput } = await import('../src/lib/facebookAds.js');
+  const input = { lastName: 'Ben Ali', firstName: 'Sami', age: '21', city: 'Sfax', diplomas: ['Bac', 'Licence (Bac+3)'], studyFields: ['Informatique'], note: ' Veut Milan ', status: 'Intéressé' };
+  const [profile, error] = profileFromInput(input);
+  assert.equal(error, '');
+  assert.equal(profile.age, 21); assert.equal(profile.note, 'Veut Milan');
+  assert.match(profileFromInput({ ...input, status: '' })[1], /Intéressé/);
+  assert.match(profileFromInput({ ...input, diplomas: ['PhD'] })[1], /Diplômes/);
+  assert.match(profileFromInput({ ...input, diplomas: ['Bac', 'Bac'] })[1], /Diplômes/);
+  assert.match(profileFromInput({ ...input, studyFields: 'Droit' })[1], /Domaines/);
+});
+
+test('edit form may leave the status empty but still validates the lists', async () => {
+  const { profileExtrasError } = await import('../src/lib/facebookAds.js');
+  const ok = { diplomas: ['Bac'], studyFields: ['Droit'], note: '', status: '' };
+  assert.equal(profileExtrasError(ok), '');
+  assert.equal(profileExtrasError({ ...ok, status: 'Hésite' }), '');
+  assert.match(profileExtrasError(ok, { statusRequired: true }), /Intéressé/);
+  assert.match(profileExtrasError({ ...ok, status: 'Peut-être' }), /Intéressé/);
+  assert.match(profileExtrasError({ ...ok, diplomas: ['PhD'] }), /Diplômes/);
+});
+
+test('WhatsApp invite only for interested and qualified leads, with the orientation form', async () => {
+  const { canInviteOnWhatsApp, whatsappInviteLink } = await import('../src/lib/facebookAds.js');
+  const lead = { phone: '+39 349 158 8131', firstName: 'Haitham', lastName: 'Elkadhi', age: 25, diplomas: ['Bac'], status: 'Intéressé' };
+  assert.ok(canInviteOnWhatsApp(lead));
+  assert.ok(!canInviteOnWhatsApp({ ...lead, status: 'Hésite' }));
+  assert.ok(!canInviteOnWhatsApp({ ...lead, age: 40 }));
+  const url = new URL(whatsappInviteLink({ ...lead, phone: '0039 349 158 8131' }));
+  assert.equal(url.origin + url.pathname, 'https://wa.me/393491588131');
+  assert.equal(url.searchParams.get('text'), 'Bonjour Haitham Elkadhi, merci de remplir ce formulaire afin de programmer une réunion d’orientation : https://forms.jeexpert.com/italy');
+});
+
+test('table WhatsApp opens a plain chat', async () => {
+  const { whatsappChatLink } = await import('../src/lib/facebookAds.js');
+  assert.equal(whatsappChatLink({ phone: '+39 349 158 8131' }), 'https://wa.me/393491588131');
+  assert.equal(whatsappChatLink({ phone: '12345' }), null);
+});
+
+test('missed-call WhatsApp message asks to call back the Tunisian number', async () => {
+  const { whatsappMissedCallLink } = await import('../src/lib/facebookAds.js');
+  const url = new URL(whatsappMissedCallLink({ phone: '+216 22 333 444', firstName: 'Sami', lastName: 'Ben Ali' }));
+  assert.equal(url.pathname, '/21622333444');
+  const text = url.searchParams.get('text');
+  assert.match(text, /^Bonjour Sami Ben Ali, nous avons tenté de vous appeler/);
+  assert.match(text, /université publique en Italie et une bourse/);
+  assert.match(text, /\+216 50 511 915/);
+});

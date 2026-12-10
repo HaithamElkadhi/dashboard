@@ -1,0 +1,224 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useAuth } from '../../contexts/AuthContext.jsx';
+import { usePageRefreshRegistration } from '../../contexts/PageRefreshContext.jsx';
+import { usePagination } from '../../hooks/usePagination.js';
+import Pagination from '../../components/Pagination.jsx';
+import Modal from '../../components/Modal.jsx';
+import ContactModal from '../../components/facebookAds/ContactModal.jsx';
+import { StatusBadge, QualificationBadge } from '../../components/facebookAds/badges.jsx';
+import { CheckGroup, StatusPicker } from '../../components/facebookAds/ProfileFields.jsx';
+import { PencilIcon, TrashIcon, PhoneIcon, PlusIcon, ChartBarIcon, WhatsAppIcon } from '../../components/icons.jsx';
+import FacebookAdsDashboard from '../../components/facebookAds/Dashboard.jsx';
+import { Field, ErrorMessage, inputClass, buttonClass, primaryClass, actionClasses } from '../../components/prospection/controls.jsx';
+import { emptyFacebookLead, normalizeFacebookInput, facebookLeadError, profileExtrasError, DIPLOMAS, STUDY_FIELDS } from '../../lib/facebookAds.js';
+import WhatsAppCheckModal from '../../components/facebookAds/WhatsAppCheckModal.jsx';
+
+async function facebookAdsApi(body) {
+  const response = await fetch('/api/facebook-ads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Impossible d’enregistrer.');
+  return result;
+}
+
+function LeadFields({ value, onChange, className }) {
+  const set = key => event => onChange({ ...value, [key]: event.target.value });
+  return <div className={className}>
+    <Field label="Téléphone *"><input className={inputClass} type="tel" inputMode="tel" autoComplete="off" placeholder="+216 …" value={value.phone} onChange={set('phone')} required /></Field>
+    <Field label="Nom"><input className={inputClass} value={value.lastName} onChange={set('lastName')} /></Field>
+    <Field label="Prénom"><input className={inputClass} value={value.firstName} onChange={set('firstName')} /></Field>
+    <Field label="Âge"><input className={inputClass} type="number" inputMode="numeric" min="10" max="99" value={value.age} onChange={set('age')} /></Field>
+    <Field label="Ville"><input className={inputClass} value={value.city} onChange={set('city')} /></Field>
+  </div>;
+}
+
+const dangerClass = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-red-700 bg-red-700 px-3 py-2 text-sm font-medium text-white transition hover:bg-red-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/50 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50';
+
+const dotClass = call => call.reachable === 'Injoignable' ? 'bg-red-500' : call.detail === 'Rappeler' ? 'bg-amber-500' : 'bg-emerald-500';
+const recallText = call => call.recallDate ? `Rappel ${new Date(call.recallDate + 'T12:00:00').toLocaleDateString('fr-FR', { dateStyle: 'short' })}${call.recallTime ? ' à ' + call.recallTime : ''}${call.recallAssignee ? ' · ' + call.recallAssignee : ''}` : '';
+
+function TimelineEntry({ call }) {
+  return <li className="relative">
+    <span className={`absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full ring-2 ring-surface ${dotClass(call)}`} aria-hidden="true" />
+    <p className="font-medium text-text-strong">{call.label || `${call.reachable} – ${call.detail}`}</p>
+    <p className="text-xs text-text-muted">{displayDate(call.at)}{call.calledBy ? ' · ' + call.calledBy : ''}</p>
+    {call.recallDate && <p className="text-xs text-amber-800">{recallText(call)}</p>}
+    {call.status && <p className="mt-1"><StatusBadge status={call.status} /></p>}
+    {call.note && <p className="mt-1 whitespace-pre-line text-sm text-text-strong">{call.note}</p>}
+  </li>;
+}
+
+// Compact cell: the latest attempt only; the full timeline opens in a window.
+function LastContact({ history, onOpen }) {
+  if (!history?.length) return <span className="text-text-muted">—</span>;
+  const [latest] = history;
+  return <div className="max-w-60">
+    <p className="flex items-center gap-2 font-medium text-text-strong">
+      <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${dotClass(latest)}`} aria-hidden="true" />
+      <span className="truncate" title={latest.label}>{latest.detail || latest.label}</span>
+    </p>
+    <p className="truncate text-xs text-text-muted">{displayDate(latest.at)}{latest.calledBy ? ' · ' + latest.calledBy : ''}</p>
+    {latest.recallDate && <p className="truncate text-xs text-amber-800">{recallText(latest)}</p>}
+    <button type="button" className="mt-1 text-xs font-medium text-brand hover:underline" onClick={onOpen}>
+      {history.length > 1 ? `Historique (${history.length})` : 'Détails'}
+    </button>
+  </div>;
+}
+
+const displayDate = value => value ? new Date(value).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '—';
+
+export default function FacebookAdsPage() {
+  const { canWrite, user } = useAuth();
+  const [leads, setLeads] = useState([]), [loading, setLoading] = useState(true), [error, setError] = useState(''), [lastUpdated, setLastUpdated] = useState(null);
+  const [form, setForm] = useState(emptyFacebookLead), [saving, setSaving] = useState(false), [formError, setFormError] = useState(''), [adding, setAdding] = useState(false), [showDashboard, setShowDashboard] = useState(false), [viewingHistory, setViewingHistory] = useState(null), [whatsappFor, setWhatsappFor] = useState(null);
+  const [query, setQuery] = useState('');
+  const [editing, setEditing] = useState(null), [deleting, setDeleting] = useState(null), [busy, setBusy] = useState(false), [modalError, setModalError] = useState('');
+  const [contacting, setContacting] = useState(null), [notice, setNotice] = useState('');
+
+  const refresh = useCallback(async signal => {
+    setLoading(true); setError('');
+    try {
+      const response = await fetch('/api/facebook-ads', { signal }); const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Impossible de charger les leads.');
+      setLeads(result.leads); setLastUpdated(new Date());
+    } catch (err) { if (!signal?.aborted) setError(err.message); }
+    finally { if (!signal?.aborted) setLoading(false); }
+  }, []);
+  useEffect(() => { const controller = new AbortController(); refresh(controller.signal); return () => controller.abort(); }, [refresh]);
+  usePageRefreshRegistration({ lastUpdated, refresh, loading });
+
+  async function register(event) {
+    event.preventDefault();
+    if (saving) return;
+    const lead = normalizeFacebookInput(form);
+    const invalid = facebookLeadError(lead);
+    if (invalid) { setFormError(invalid); return; }
+    setSaving(true); setFormError(''); setNotice('');
+    try {
+      const result = await facebookAdsApi({ action: 'create', lead: form });
+      setLeads(previous => [{ ...result.lead, history: [] }, ...previous]);
+      setForm(emptyFacebookLead());
+      setAdding(false);
+      setNotice(`${result.lead.phone} enregistré.`);
+    } catch (err) { setFormError(err.message); } finally { setSaving(false); }
+  }
+
+  async function saveEdit(event) {
+    event.preventDefault();
+    if (busy) return;
+    const invalid = facebookLeadError(normalizeFacebookInput(editing.form)) || profileExtrasError(editing.form);
+    if (invalid) { setModalError(invalid); return; }
+    setBusy(true); setModalError('');
+    try {
+      const { lead } = await facebookAdsApi({ action: 'update', id: editing.id, lead: editing.form });
+      setLeads(previous => previous.map(item => item.id === lead.id ? { ...lead, history: item.history } : item));
+      setEditing(null);
+    } catch (err) { setModalError(err.message); } finally { setBusy(false); }
+  }
+  async function remove() {
+    if (busy) return;
+    setBusy(true); setModalError('');
+    try {
+      await facebookAdsApi({ action: 'delete', id: deleting.id });
+      setLeads(previous => previous.filter(item => item.id !== deleting.id));
+      setDeleting(null);
+    } catch (err) { setModalError(err.message); } finally { setBusy(false); }
+  }
+  const openEdit = lead => { setModalError(''); setEditing({ id: lead.id, form: { phone: lead.phone, lastName: lead.lastName, firstName: lead.firstName, age: lead.age ?? '', city: lead.city,
+    diplomas: lead.diplomas || [], studyFields: lead.studyFields || [], note: lead.note || '', status: lead.status || '' } }); };
+  const setEditField = (key, value) => setEditing(previous => ({ ...previous, form: { ...previous.form, [key]: value } }));
+  const label = lead => [lead.firstName, lead.lastName].filter(Boolean).join(' ') || lead.phone;
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return leads.filter(lead => `${lead.phone} ${lead.lastName} ${lead.firstName} ${lead.city}`.toLowerCase().includes(q));
+  }, [leads, query]);
+  const pagination = usePagination(filtered, { resetKey: query });
+
+  return <div className="mx-auto max-w-[1500px] space-y-5 px-4 py-5 sm:px-6">
+    <Link to="/operations" className="text-sm text-brand hover:underline">← Operations</Link>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div><h1 className="text-2xl font-semibold text-text-strong">Facebook Ads Prospection</h1><p className="mt-1 text-sm text-text-muted">Enregistrez les numéros reçus via les publicités Facebook.</p></div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" aria-expanded={showDashboard} aria-controls="fb-dashboard" className={`${buttonClass} gap-2 ${showDashboard ? 'border-brand text-brand' : ''}`} onClick={() => setShowDashboard(value => !value)}><ChartBarIcon size={18} />{showDashboard ? 'Masquer le tableau de bord' : 'Tableau de bord'}</button>
+        {canWrite && <button type="button" className={`${primaryClass} gap-2`} onClick={() => { setForm(emptyFacebookLead()); setFormError(''); setAdding(true); }}><PlusIcon size={18} />Ajouter</button>}
+      </div>
+    </div>
+
+    {showDashboard && <div id="fb-dashboard"><FacebookAdsDashboard leads={leads} loading={loading} /></div>}
+
+    <div className="flex flex-wrap gap-3 rounded-xl border border-border bg-surface p-4">
+      <input aria-label="Rechercher" placeholder="Téléphone, nom, ville…" value={query} onChange={event => setQuery(event.target.value)} className={`${inputClass} sm:max-w-sm`} />
+      <button className={buttonClass} disabled={loading} onClick={() => refresh()}>{loading ? 'Chargement…' : 'Actualiser'}</button>
+    </div>
+    <ErrorMessage>{error}</ErrorMessage>
+    {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
+    <p className="text-sm text-text-muted">{filtered.length} leads{loading ? ' · Chargement…' : ''}</p>
+    {!loading && !filtered.length ? <p className="rounded-xl border border-border bg-surface p-8 text-center text-text-muted">{leads.length ? 'Aucun lead ne correspond à la recherche.' : 'Aucun lead pour l’instant.'}</p> :
+      <div className="overflow-x-auto rounded-xl border border-border bg-surface">
+        <table className="w-full min-w-[1000px] text-left text-sm">
+          <thead className="bg-canvas text-xs uppercase text-text-muted"><tr>
+            {['Téléphone', 'Nom et prénom', 'Ville', 'Statut', 'Qualification', 'Historique', 'Ajouté', ...(canWrite ? ['Actions'] : [])].map(label => <th key={label} className="px-4 py-3 font-medium">{label}</th>)}
+          </tr></thead>
+          <tbody className="divide-y divide-border">
+            {pagination.pageItems.map(lead => <tr key={lead.id}>
+              <td className="px-4 py-3 font-medium text-text-strong"><a href={`tel:${lead.phone.replace(/[^\d+]/g, '')}`} className="hover:underline">{lead.phone}</a></td>
+              <td className="px-4 py-3">
+                <p className="font-medium text-text-strong">{[lead.firstName, lead.lastName].filter(Boolean).join(' ') || '—'}</p>
+                {(lead.age != null || lead.diplomas?.length > 0) && <p className="mt-0.5 text-xs text-text-muted">{[lead.age != null && `${lead.age} ans`, ...(lead.diplomas || [])].filter(Boolean).join(' · ')}</p>}
+              </td>
+              <td className="px-4 py-3">{lead.city || '—'}</td>
+              <td className="px-4 py-3"><StatusBadge status={lead.status} /></td>
+              <td className="px-4 py-3"><QualificationBadge lead={lead} /></td>
+              <td className="px-4 py-3"><LastContact history={lead.history} onOpen={() => setViewingHistory(lead)} /></td>
+              <td className="px-4 py-3"><p className="whitespace-nowrap text-text-strong">{lead.registeredBy || '—'}</p><p className="whitespace-nowrap text-xs text-text-muted">{displayDate(lead.createdAt)}</p></td>
+              {canWrite && <td className="px-4 py-3"><div className="flex gap-2">
+                <button type="button" className={`${actionClasses.whatsapp} min-w-11`} title="WhatsApp" aria-label={`WhatsApp ${label(lead)}`} onClick={() => setWhatsappFor(lead)}><WhatsAppIcon size={18} /></button>
+                <button type="button" className={`${actionClasses.activity} min-w-11`} title="Contacter" aria-label={`Contacter ${label(lead)}`} onClick={() => { setNotice(''); setContacting(lead); }}><PhoneIcon size={18} /></button>
+                <button type="button" className={`${actionClasses.edit} min-w-11`} title="Modifier" aria-label={`Modifier ${label(lead)}`} onClick={() => openEdit(lead)}><PencilIcon size={18} /></button>
+                <button type="button" className={`${actionClasses.delete} min-w-11`} title="Supprimer" aria-label={`Supprimer ${label(lead)}`} onClick={() => { setModalError(''); setDeleting(lead); }}><TrashIcon size={18} /></button>
+              </div></td>}
+            </tr>)}
+          </tbody>
+        </table>
+      </div>}
+    {filtered.length > 0 && <Pagination {...pagination} onPageChange={pagination.setPage} onPageSizeChange={pagination.setPageSize} />}
+    {whatsappFor && <WhatsAppCheckModal lead={whatsappFor} canWrite={canWrite} onClose={() => setWhatsappFor(null)}
+      onSaved={lead => setLeads(previous => previous.map(item => item.id === lead.id ? { ...lead, history: item.history } : item))} />}
+    {viewingHistory && <Modal title="Historique des contacts" subtitle={`${label(viewingHistory)} · ${viewingHistory.phone}`} onClose={() => setViewingHistory(null)}>
+      <ol className="relative ml-1.5 space-y-4 border-l border-border pl-4">
+        {viewingHistory.history.map(call => <TimelineEntry key={call.id} call={call} />)}
+      </ol>
+    </Modal>}
+    {adding && <Modal title="Ajouter un lead" onClose={() => { if (!saving) setAdding(false); }}>
+      <form onSubmit={register} className="space-y-4" noValidate>
+        <LeadFields className="grid grid-cols-1 gap-3 sm:grid-cols-2" value={form} onChange={setForm} />
+        <ErrorMessage>{formError}</ErrorMessage>
+        <div className="flex justify-end gap-2"><button type="button" className={buttonClass} disabled={saving} onClick={() => setAdding(false)}>Annuler</button><button type="submit" className={primaryClass} disabled={saving}>{saving ? 'Enregistrement…' : 'Enregistrer'}</button></div>
+      </form>
+    </Modal>}
+    {contacting && <ContactModal lead={contacting} currentUser={user} onClose={() => setContacting(null)} onSaved={({ lead, call, task }) => {
+      setLeads(previous => previous.map(item => item.id === lead.id ? { ...lead, history: [call, ...(item.history || [])] } : item));
+      setContacting(null);
+      setNotice(task ? `Contact enregistré. Tâche « ${task.title} » ajoutée dans Rappel pour ${task.assignee}.` : `Contact enregistré : ${lead.lastContact}.`);
+    }} />}
+    {editing && <Modal title="Modifier le lead" size="lg" onClose={() => { if (!busy) setEditing(null); }}>
+      <form onSubmit={saveEdit} className="space-y-4" noValidate>
+        <LeadFields className="grid grid-cols-1 gap-3 sm:grid-cols-2" value={editing.form} onChange={next => setEditing(previous => ({ ...previous, form: next }))} />
+        <CheckGroup legend="Diplômes" options={DIPLOMAS} value={editing.form.diplomas} onChange={value => setEditField('diplomas', value)} />
+        <CheckGroup legend="Domaine d’étude" options={STUDY_FIELDS} value={editing.form.studyFields} onChange={value => setEditField('studyFields', value)} />
+        <Field label="Note"><textarea className={`${inputClass} min-h-24`} value={editing.form.note} onChange={event => setEditField('note', event.target.value)} /></Field>
+        <StatusPicker allowClear value={editing.form.status} onChange={value => setEditField('status', value)} />
+        <ErrorMessage>{modalError}</ErrorMessage>
+        <div className="flex justify-end gap-2"><button type="button" className={buttonClass} disabled={busy} onClick={() => setEditing(null)}>Annuler</button><button type="submit" className={primaryClass} disabled={busy}>{busy ? 'Enregistrement…' : 'Enregistrer'}</button></div>
+      </form>
+    </Modal>}
+    {deleting && <Modal title="Supprimer ce numéro ?" onClose={() => { if (!busy) setDeleting(null); }}>
+      <div className="space-y-4">
+        <p className="text-sm">Le lead « {label(deleting)} » ({deleting.phone}) sera supprimé de Airtable.</p>
+        <ErrorMessage>{modalError}</ErrorMessage>
+        <div className="flex justify-end gap-2"><button className={buttonClass} disabled={busy} onClick={() => setDeleting(null)}>Annuler</button><button className={dangerClass} disabled={busy} onClick={remove}>{busy ? 'Suppression…' : 'Supprimer'}</button></div>
+      </div>
+    </Modal>}
+  </div>;
+}
