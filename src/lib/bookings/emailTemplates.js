@@ -50,6 +50,9 @@ function wrapEmail({ greeting, paragraphs, cta }) {
 </html>`.trim();
 }
 
+// Visiting hours given when an in-person booking has no fixed time.
+const OFFICE_HOURS = 'entre 9h et 17h';
+
 function officeBlock() {
   const lines = [JEEXPERT_OFFICE.name, JEEXPERT_OFFICE.address, JEEXPERT_OFFICE.city]
     .filter(Boolean)
@@ -68,7 +71,7 @@ function officeMapsCta() {
 function inPersonEmail(booking, kind, greeting, when) {
   const motif = booking.motif ? ` (motif : <strong>${escapeHtml(booking.motif)}</strong>)` : '';
   const timeHint = booking.noTime
-    ? 'Vous pouvez passer à l’heure qui vous convient pendant nos horaires d’ouverture.'
+    ? `Vous pouvez passer à l’heure qui vous convient, ${OFFICE_HOURS}.`
     : null;
   if (kind === 'rappel') {
     return {
@@ -79,7 +82,6 @@ function inPersonEmail(booking, kind, greeting, when) {
           `Petit rappel : nous vous attendons à notre bureau de Tunis le <strong>${escapeHtml(when)}</strong>${motif}.`,
           timeHint,
           `Adresse :<br/>${officeBlock()}`,
-          'Pensez à apporter les documents nécessaires. En cas d’empêchement, merci de nous prévenir au ' + escapeHtml(JEEXPERT_OFFICE.phone) + '.',
         ],
         cta: officeMapsCta(),
       }),
@@ -93,7 +95,6 @@ function inPersonEmail(booking, kind, greeting, when) {
         `Nous vous confirmons votre rendez-vous en présence à notre bureau de Tunis le <strong>${escapeHtml(when)}</strong>${motif}.`,
         timeHint,
         `Adresse :<br/>${officeBlock()}`,
-        'Pensez à apporter les documents nécessaires. En cas d’empêchement, merci de nous prévenir au ' + escapeHtml(JEEXPERT_OFFICE.phone) + '.',
       ],
       cta: officeMapsCta(),
     }),
@@ -211,12 +212,11 @@ export function bookingWhatsAppText(booking) {
   const lines = [first ? `Bonjour ${first},` : 'Bonjour,', ''];
   if (booking.mode === 'En présence') {
     lines.push(`Nous vous confirmons votre rendez-vous à notre bureau de Tunis le ${when}${booking.motif ? ` (motif : ${booking.motif})` : ''}.`);
-    if (booking.noTime) lines.push('Vous pouvez passer à l’heure qui vous convient pendant nos horaires d’ouverture.');
+    if (booking.noTime) lines.push(`Vous pouvez passer à l’heure qui vous convient, ${OFFICE_HOURS}.`);
     lines.push('', `📍 ${[JEEXPERT_OFFICE.address, JEEXPERT_OFFICE.city].filter(Boolean).join(', ')}`);
     if (JEEXPERT_OFFICE.address) {
       lines.push(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${JEEXPERT_OFFICE.address}, ${JEEXPERT_OFFICE.city}`)}`);
     }
-    lines.push('', 'Pensez à apporter les documents nécessaires. En cas d’empêchement, merci de nous prévenir.');
   } else {
     const link = (booking.meetingLink || '').trim();
     lines.push(`Nous vous confirmons votre ${booking.meetingType || 'consultation'} en ligne avec Jeexpert le ${when}.`);
