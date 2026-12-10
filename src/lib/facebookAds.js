@@ -17,7 +17,20 @@ export const FACEBOOK_ADS_FIELDS = Object.freeze({
   note: 'fldX4NV2lBCGIbPsK',
   convertedStudentId: 'fldAMObB7mH3gPS1n',
   convertedBy: 'fldJWf4aLGQbCMjjM',
+  source: 'fld1CnehaSR6Gl2fs',
+  email: 'fldAwsSP5ddj8F46R',
+  prospectionLeadId: 'fldHtthihfNuyTUz2',
 });
+// Leads moved from the old /operations/prospection page.
+export const LOST_SOURCE = 'LOST2026';
+
+// CRM source code. Leads saved before the Source field existed all came from Facebook Ads.
+export const DEFAULT_SOURCE = 'FB01';
+/** Upper-case code, letters/digits/dash only, max 20 chars; empty → FB01. */
+export function normalizeSource(value) {
+  const code = String(value ?? '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20);
+  return code || DEFAULT_SOURCE;
+}
 export const FACEBOOK_CALLS_TABLE = 'tblyIdSmTHoG9aw00';
 export const FACEBOOK_CALL_FIELDS = Object.freeze({
   result: 'fldg3Sq0KnK6lEFeo',
@@ -33,6 +46,8 @@ export const FACEBOOK_CALL_FIELDS = Object.freeze({
   calledAt: 'fldRmSPyIw593JGLz',
   note: 'fldTP2pfANF98nJSL',
   status: 'fldWl9BmIMkokU7PG',
+  channel: 'fldE5F6kkye7DWhBB',
+  prospectionCallId: 'fld7EgmxzwG2C8xzG',
 });
 
 export const DIPLOMAS = Object.freeze(['Bac', 'Bac+2 (BTS)', 'Licence (Bac+3)', 'Master (Bac+5)', 'Doctorat', 'Autre']);
@@ -116,11 +131,12 @@ export function callFromRecord(record) {
     recallDate: f[FACEBOOK_CALL_FIELDS.recallDate] || '', recallTime: f[FACEBOOK_CALL_FIELDS.recallTime] || '',
     recallAssignee: f[FACEBOOK_CALL_FIELDS.recallAssignee] || '',
     note: f[FACEBOOK_CALL_FIELDS.note] || '', status: f[FACEBOOK_CALL_FIELDS.status] || '',
+    channel: f[FACEBOOK_CALL_FIELDS.channel] || '',
   };
 }
 export const leadDisplayName = lead => [lead.firstName, lead.lastName].filter(Boolean).join(' ');
 
-export const emptyFacebookLead = () => ({ phone: '', lastName: '', firstName: '', age: '', city: '' });
+export const emptyFacebookLead = () => ({ source: DEFAULT_SOURCE, phone: '', lastName: '', firstName: '', email: '', age: '', city: '' });
 const clean = value => (typeof value === 'string' ? value : '').trim().replace(/\s+/g, ' ');
 export const phoneKey = value => clean(value).replace(/[^\d+]/g, '').replace(/^00/, '+');
 
@@ -128,7 +144,7 @@ export function normalizeFacebookInput(input = {}) {
   const ageText = clean(String(input.age ?? ''));
   return {
     phone: clean(input.phone), lastName: clean(input.lastName), firstName: clean(input.firstName),
-    age: ageText === '' ? null : Number(ageText), city: clean(input.city),
+    age: ageText === '' ? null : Number(ageText), city: clean(input.city), email: clean(input.email).replace(/\s/g, ''),
   };
 }
 
@@ -137,6 +153,7 @@ export function facebookLeadError(lead) {
   if (!lead.phone || lead.phone.length > 30 || !/^\+?[\d\s().-]+$/.test(lead.phone) || digits.length < 6 || digits.length > 15) return 'Numéro de téléphone invalide.';
   if (!lead.lastName && !lead.firstName) return 'Indiquez au moins le nom ou le prénom.';
   if (lead.lastName.length > 100 || lead.firstName.length > 100 || lead.city.length > 100) return 'Texte trop long.';
+  if (lead.email && (lead.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lead.email))) return 'Adresse email invalide.';
   if (lead.age !== null && (!Number.isInteger(lead.age) || lead.age < 10 || lead.age > 99)) return 'Âge invalide (10 à 99).';
   return '';
 }
@@ -152,6 +169,8 @@ export function facebookLeadFromRecord(record) {
     lastContact: f[F.lastContact] || '', lastContactAt: f[F.lastContactAt] || '',
     diplomas: f[F.diplomas] || [], studyFields: f[F.studyFields] || [], status: f[F.status] || '', note: f[F.note] || '',
     convertedStudentId: f[F.convertedStudentId] || '', convertedBy: f[F.convertedBy] || '',
+    source: normalizeSource(f[F.source]),
+    email: f[F.email] || '',
   };
 }
 

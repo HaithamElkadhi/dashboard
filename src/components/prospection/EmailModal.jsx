@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import Modal from '../Modal.jsx';
 import { Field, ErrorMessage, inputClass, buttonClass, primaryClass, prospectionApi } from './controls.jsx';
 
-export default function EmailModal({ lead, onClose }) {
+// Used by the old Prospection page and by the CRM (endpoint '/api/facebook-ads').
+export default function EmailModal({ lead, onClose, endpoint = '/api/prospection' }) {
   const [senders, setSenders] = useState([]), [fromKey, setFromKey] = useState('');
   const [subject, setSubject] = useState(''), [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false), [loading, setLoading] = useState(true), [sent, setSent] = useState(false), [error, setError] = useState('');
@@ -11,7 +12,7 @@ export default function EmailModal({ lead, onClose }) {
     const controller = new AbortController();
     (async () => {
       try {
-        const response = await fetch('/api/prospection?senders=1', { signal: controller.signal, cache: 'no-store' });
+        const response = await fetch(`${endpoint}?senders=1`, { signal: controller.signal, cache: 'no-store' });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Impossible de charger les expéditeurs.');
         setSenders(result.senders); setFromKey(result.senders[0]?.key || '');
@@ -19,13 +20,22 @@ export default function EmailModal({ lead, onClose }) {
       finally { if (!controller.signal.aborted) setLoading(false); }
     })();
     return () => controller.abort();
-  }, []);
+  }, [endpoint]);
   const change = setter => event => { setter(event.target.value); key.current = crypto.randomUUID(); };
   const close = () => { if (!busy && (sent || !subject && !message || window.confirm('Abandonner cet email non envoyé ?'))) onClose(); };
   const send = async event => {
     event.preventDefault(); if (busy || sent) return;
     setBusy(true); setError('');
-    try { await prospectionApi({ action: 'email', id: lead.id, fromKey, subject, message, key: key.current }); setSent(true); }
+    try {
+      const body = { action: 'email', id: lead.id, fromKey, subject, message, key: key.current };
+      if (endpoint === '/api/prospection') await prospectionApi(body);
+      else {
+        const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Envoi impossible.');
+      }
+      setSent(true);
+    }
     catch (err) { setError(err.message); } finally { setBusy(false); }
   };
   return <Modal title={`Envoyer un email — ${lead.name}`} onClose={close}>

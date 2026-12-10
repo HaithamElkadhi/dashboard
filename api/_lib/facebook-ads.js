@@ -4,7 +4,7 @@ import { emptyState, newTask } from '../../src/components/todo/model.js';
 import { RAPPEL_LIST } from '../../src/lib/teamLists.js';
 import {
   FACEBOOK_ADS_BASE, FACEBOOK_ADS_TABLE, FACEBOOK_ADS_FIELDS as F, FACEBOOK_CALLS_TABLE, FACEBOOK_CALL_FIELDS as C,
-  normalizeFacebookInput, facebookLeadError, facebookLeadFromRecord, phoneKey,
+  normalizeFacebookInput, normalizeSource, facebookLeadError, facebookLeadFromRecord, phoneKey,
   contactError, contactLabel, leadDisplayName, callFromRecord, profileFromInput, profileExtrasError,
 } from '../../src/lib/facebookAds.js';
 
@@ -70,8 +70,10 @@ export default async function facebookAds(req, res, env = process.env) {
     };
     const list = async () => (await listRecords(FACEBOOK_ADS_TABLE)).map(facebookLeadFromRecord);
 
+    const senders = { default: env.RESEND_FROM, contact: env.RESEND_FROM_CONTACT, ecole: env.RESEND_FROM_CONTACT_Ecole || 'Ecole <maitre@jeexpert-study.com>' };
     if (req.method === 'GET') {
       if (new URL(req.url, 'http://internal').searchParams.has('users')) return res.json({ users: await activeUsers(env) });
+      if (new URL(req.url, 'http://internal').searchParams.has('senders')) return res.json({ senders: Object.entries(senders).filter(([, address]) => address).map(([key, address]) => ({ key, address })) });
       const [leads, calls] = await Promise.all([list(), listRecords(FACEBOOK_CALLS_TABLE)]);
       const history = new Map();
       for (const call of calls.map(callFromRecord)) {
@@ -84,8 +86,46 @@ export default async function facebookAds(req, res, env = process.env) {
     }
 
     const body = req.body || {};
-    if (!['create', 'update', 'delete', 'contact', 'converted'].includes(body.action)) throw authError(400, 'Action inconnue.');
+    if (!['create', 'update', 'delete', 'contact', 'converted', 'email', 'import'].includes(body.action)) throw authError(400, 'Action inconnue.');
+    // Excel / CSV import: up to 10 rows per call; numbers already in the CRM are skipped (so a retried batch creates nothing twice).
+    if (body.action === 'import') {
+      if (!Array.isArray(body.rows) || !body.rows.length || body.rows.length > 10) throw authError(400, 'Import invalide : 10 lignes maximum par lot.');
+      const source = normalizeSource(body.source);
+      const rows = body.rows.map(row => {
+        const lead = normalizeFacebookInput(row);
+        const invalid = facebookLeadError(lead);
+        if (invalid) throw authError(400, `${lead.phone || 'Ligne'} : ${invalid}`);
+        return lead;
+      });
+      return await queued(async () => {
+        const known = new Set((await list()).map(item => phoneKey(item.phone)));
+        const now = new Date().toISOString();
+        const fresh = [], skipped = [];
+        for (const lead of rows) {
+          const key = phoneKey(lead.phone);
+          if (known.has(key)) { skipped.push(lead.phone); continue; }
+          known.add(key);
+          fresh.push({ fields: { [F.source]: source, [F.phone]: lead.phone, [F.lastName]: lead.lastName, [F.firstName]: lead.firstName, [F.city]: lead.city, [F.age]: lead.age,
+            ...(lead.email ? { [F.email]: lead.email } : {}), [F.registeredBy]: user.displayName, [F.registeredById]: user.id, [F.createdAt]: now } });
+        }
+        const created = fresh.length ? (await request(FACEBOOK_ADS_TABLE, 'POST', { records: fresh, typecast: false, returnFieldsByFieldId: true })).records : [];
+        return res.json({ leads: created.map(facebookLeadFromRecord), skipped });
+      });
+    }
     if (body.action !== 'create' && !recordId(body.id)) throw authError(400, 'Lead invalide.');
+    if (body.action === 'email') {
+      if (!/^[a-zA-Z0-9-]{8,100}$/.test(body.key || '') || typeof body.subject !== 'string' || !body.subject.trim() || body.subject.length > 200 || /[\r\n]/.test(body.subject)
+        || typeof body.message !== 'string' || !body.message.trim() || body.message.length > 20000) throw authError(400, 'Email invalide.');
+      const from = Object.hasOwn(senders, body.fromKey) && senders[body.fromKey];
+      if (!from) throw authError(400, 'Choisissez un expéditeur configuré.');
+      if (!env.RESEND_API_KEY) throw authError(503, 'Envoi email non configuré.');
+      const lead = facebookLeadFromRecord(await request(`${FACEBOOK_ADS_TABLE}/${body.id}?returnFieldsByFieldId=true`));
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lead.email)) throw authError(400, 'Adresse email du lead manquante ou invalide.');
+      const response = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Idempotency-Key': `crm-${user.id}-${body.key}` },
+        body: JSON.stringify({ from, to: [lead.email], subject: body.subject.trim(), text: body.message.trim() }), signal: AbortSignal.timeout(20000) });
+      if (!response.ok) throw authError(503, 'Envoi non confirmé. Réessayez avec le même message.');
+      return res.json({ success: true });
+    }
     if (body.action === 'delete') {
       await queued(() => request(`${FACEBOOK_ADS_TABLE}/${body.id}`, 'DELETE'));
       return res.json({ id: body.id });
@@ -155,7 +195,9 @@ export default async function facebookAds(req, res, env = process.env) {
       if (existing.some(item => item.id !== body.id && phoneKey(item.phone) === key)) throw authError(409, 'Ce numéro est déjà enregistré.');
       const fields = {
         [F.phone]: lead.phone, [F.lastName]: lead.lastName, [F.firstName]: lead.firstName, [F.city]: lead.city, [F.age]: lead.age,
+        [F.email]: lead.email || null,
       };
+      if (body.action === 'create' || body.lead?.source !== undefined) fields[F.source] = normalizeSource(body.lead?.source);
       if (body.action === 'update') {
         Object.assign(fields, { [F.diplomas]: extras.diplomas, [F.studyFields]: extras.studyFields, [F.note]: extras.note, [F.status]: extras.status || null });
         const result = await request(FACEBOOK_ADS_TABLE, 'PATCH', { records: [{ id: body.id, fields }], typecast: false, returnFieldsByFieldId: true });

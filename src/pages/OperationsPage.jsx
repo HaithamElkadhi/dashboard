@@ -7,16 +7,10 @@ const TOOLS = [
   { to: '/operations/mailing', icon: GraduationCapIcon, title: 'Mailing', desc: 'Modèles personnalisables, pièces jointes, expéditeurs JEEXPERT, CC et historique des envois.' },
   { to: '/operations/documents', icon: GraduationCapIcon, title: 'Documents', desc: 'Visa, Scholarship et Admission : fichiers, ZIP, commentaires et envoi par email.' },
   {
-    to: '/operations/prospection',
+    to: '/operations/crm',
     icon: GraduationCapIcon,
-    title: 'Prospection',
-    desc: 'Leads à rappeler, import Excel et historique des appels.',
-  },
-  {
-    to: '/operations/facebook-ads',
-    icon: GraduationCapIcon,
-    title: 'Facebook Ads Prospection',
-    desc: 'Enregistrer les numéros reçus via Facebook Ads : téléphone, nom, prénom, âge et ville.',
+    title: 'CRM',
+    desc: 'Leads par source (FB01 = Facebook Ads, LOST2026 = ancienne Prospection) : suivi, emails, import Excel et bookings.',
   },
   {
     to: '/operations/integration',

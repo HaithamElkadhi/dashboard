@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { usePageRefreshRegistration } from '../../contexts/PageRefreshContext.jsx';
 import { usePagination } from '../../hooks/usePagination.js';
@@ -8,7 +8,7 @@ import Modal from '../../components/Modal.jsx';
 import ContactModal from '../../components/facebookAds/ContactModal.jsx';
 import { StatusBadge, QualificationBadge } from '../../components/facebookAds/badges.jsx';
 import { CheckGroup, StatusPicker } from '../../components/facebookAds/ProfileFields.jsx';
-import { PencilIcon, TrashIcon, PhoneIcon, PlusIcon, ChartBarIcon, WhatsAppIcon, CalendarIcon, UserIcon } from '../../components/icons.jsx';
+import { PencilIcon, TrashIcon, PhoneIcon, PlusIcon, ChartBarIcon, WhatsAppIcon, CalendarIcon, UserIcon, MailIcon } from '../../components/icons.jsx';
 import QuickBookingModal from '../../components/bookings/QuickBookingModal.jsx';
 import AddLeadModal from '../../components/prospects/AddLeadModal.jsx';
 import { fetchBookings, fetchStudentsForMatching } from '../../lib/airtable.js';
@@ -16,8 +16,10 @@ import { indexStudents, findExistingStudent, bookingsForLead } from '../../lib/f
 import { formatBookingWhen, isInPerson } from '../../lib/bookings/mode.js';
 import FacebookAdsDashboard from '../../components/facebookAds/Dashboard.jsx';
 import { Field, ErrorMessage, inputClass, buttonClass, primaryClass, actionClasses } from '../../components/prospection/controls.jsx';
-import { facebookLeadToLeadForm, emptyFacebookLead, normalizeFacebookInput, facebookLeadError, profileExtrasError, DIPLOMAS, STUDY_FIELDS, STATUSES } from '../../lib/facebookAds.js';
+import { facebookLeadToLeadForm, emptyFacebookLead, LOST_SOURCE, normalizeFacebookInput, facebookLeadError, profileExtrasError, DIPLOMAS, STUDY_FIELDS, STATUSES } from '../../lib/facebookAds.js';
 import WhatsAppCheckModal from '../../components/facebookAds/WhatsAppCheckModal.jsx';
+import ImportModal from '../../components/facebookAds/ImportModal.jsx';
+import EmailModal from '../../components/prospection/EmailModal.jsx';
 
 async function facebookAdsApi(body) {
   const response = await fetch('/api/facebook-ads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -29,15 +31,19 @@ async function facebookAdsApi(body) {
 function LeadFields({ value, onChange, className }) {
   const set = key => event => onChange({ ...value, [key]: event.target.value });
   return <div className={className}>
+    <Field label="Source"><input className={`${inputClass} uppercase`} maxLength={20} placeholder="FB01" value={value.source ?? ''} onChange={set('source')} /></Field>
     <Field label="Téléphone *"><input className={inputClass} type="tel" inputMode="tel" autoComplete="off" placeholder="+216 …" value={value.phone} onChange={set('phone')} required /></Field>
     <Field label="Nom"><input className={inputClass} value={value.lastName} onChange={set('lastName')} /></Field>
     <Field label="Prénom"><input className={inputClass} value={value.firstName} onChange={set('firstName')} /></Field>
+    <Field label="Email"><input className={inputClass} type="email" autoComplete="off" value={value.email ?? ''} onChange={set('email')} /></Field>
     <Field label="Âge"><input className={inputClass} type="number" inputMode="numeric" min="10" max="99" value={value.age} onChange={set('age')} /></Field>
     <Field label="Ville"><input className={inputClass} value={value.city} onChange={set('city')} /></Field>
   </div>;
 }
 
 const NO_STATUS = '__none__';
+const SOURCE_NAMES = { FB01: 'Facebook Ads', [LOST_SOURCE]: 'Ancienne page Prospection' };
+const sourceBadge = source => source === LOST_SOURCE ? 'border-amber-200 bg-amber-50 text-amber-800' : source === 'FB01' ? 'border-blue-200 bg-blue-50 text-blue-800' : 'border-violet-200 bg-violet-50 text-violet-800';
 
 // "Booké" with Online / En présence, and every booking's date in a hover tooltip.
 function BookingCell({ bookings }) {
@@ -108,6 +114,10 @@ export default function FacebookAdsPage() {
   const [contacting, setContacting] = useState(null), [notice, setNotice] = useState('');
   const [booking, setBooking] = useState(null), [booked, setBooked] = useState(null);
   const [converting, setConverting] = useState(null), [converted, setConverted] = useState(null);
+  const [emailFor, setEmailFor] = useState(null), [importing, setImporting] = useState(false);
+  // ?source=LOST2026 (old /operations/prospection links) preselects the source filter.
+  const [params] = useSearchParams();
+  const [sourceFilter, setSourceFilter] = useState(() => params.get('source')?.toUpperCase() || 'all');
 
   const refresh = useCallback(async signal => {
     setLoading(true); setError('');
@@ -147,6 +157,13 @@ export default function FacebookAdsPage() {
     return { existing, bookings: bookingsForLead(lead, bookings, [lead.convertedStudentId, existing?.student.id]) };
   }, [studentIndex, bookings]);
   usePageRefreshRegistration({ lastUpdated, refresh, loading });
+  // ?lead=<id> (links from the Home activity block) opens that lead's history.
+  const requestedLead = params.get('lead');
+  useEffect(() => {
+    if (!requestedLead) return;
+    const lead = leads.find(item => item.id === requestedLead);
+    if (lead) setViewingHistory(lead);
+  }, [requestedLead, leads]);
 
   async function register(event) {
     event.preventDefault();
@@ -185,7 +202,7 @@ export default function FacebookAdsPage() {
       setDeleting(null);
     } catch (err) { setModalError(err.message); } finally { setBusy(false); }
   }
-  const openEdit = lead => { setModalError(''); setEditing({ id: lead.id, form: { phone: lead.phone, lastName: lead.lastName, firstName: lead.firstName, age: lead.age ?? '', city: lead.city,
+  const openEdit = lead => { setModalError(''); setEditing({ id: lead.id, form: { source: lead.source, phone: lead.phone, lastName: lead.lastName, firstName: lead.firstName, email: lead.email || '', age: lead.age ?? '', city: lead.city,
     diplomas: lead.diplomas || [], studyFields: lead.studyFields || [], note: lead.note || '', status: lead.status || '' } }); };
   const setEditField = (key, value) => setEditing(previous => ({ ...previous, form: { ...previous.form, [key]: value } }));
   const label = lead => [lead.firstName, lead.lastName].filter(Boolean).join(' ') || lead.phone;
@@ -196,31 +213,46 @@ export default function FacebookAdsPage() {
   };
 
   // Tabs: all leads first, then one per status, then leads without a status.
+  const sources = useMemo(() => {
+    const counts = new Map();
+    for (const lead of leads) counts.set(lead.source, (counts.get(lead.source) || 0) + 1);
+    return [...counts].sort((a, b) => b[1] - a[1]);
+  }, [leads]);
+  const bySource = useMemo(() => sourceFilter === 'all' ? leads : leads.filter(lead => lead.source === sourceFilter), [leads, sourceFilter]);
   const statusTabs = useMemo(() => {
+    const leads = bySource;
     const count = id => leads.filter(lead => (id === NO_STATUS ? !STATUSES.includes(lead.status) : lead.status === id)).length;
     return [{ id: 'all', label: 'Tous', count: leads.length },
       ...STATUSES.map(id => ({ id, label: id, count: count(id) })),
       { id: NO_STATUS, label: 'Sans statut', count: count(NO_STATUS) }];
-  }, [leads]);
+  }, [bySource]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return leads.filter(lead => (statusTab === 'all' || (statusTab === NO_STATUS ? !STATUSES.includes(lead.status) : lead.status === statusTab))
-      && `${lead.phone} ${lead.lastName} ${lead.firstName} ${lead.city}`.toLowerCase().includes(q));
-  }, [leads, query, statusTab]);
-  const pagination = usePagination(filtered, { resetKey: `${statusTab}|${query}` });
+    return bySource.filter(lead => (statusTab === 'all' || (statusTab === NO_STATUS ? !STATUSES.includes(lead.status) : lead.status === statusTab))
+      && `${lead.source} ${lead.phone} ${lead.email} ${lead.lastName} ${lead.firstName} ${lead.city}`.toLowerCase().includes(q));
+  }, [bySource, query, statusTab]);
+  const pagination = usePagination(filtered, { resetKey: `${sourceFilter}|${statusTab}|${query}` });
 
   return <div className="mx-auto max-w-[1500px] space-y-5 px-4 py-5 sm:px-6">
     <Link to="/operations" className="text-sm text-brand hover:underline">← Operations</Link>
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div><h1 className="text-2xl font-semibold text-text-strong">Facebook Ads Prospection</h1><p className="mt-1 text-sm text-text-muted">Enregistrez les numéros reçus via les publicités Facebook.</p></div>
-      <div className="flex flex-wrap gap-2">
+      <div className="ml-auto flex flex-wrap gap-2">
         <button type="button" aria-expanded={showDashboard} aria-controls="fb-dashboard" className={`${buttonClass} gap-2 ${showDashboard ? 'border-brand text-brand' : ''}`} onClick={() => setShowDashboard(value => !value)}><ChartBarIcon size={18} />{showDashboard ? 'Masquer le tableau de bord' : 'Tableau de bord'}</button>
-        {canWrite && <button type="button" className={`${buttonClass} gap-2`} onClick={() => openBooking(null)}><CalendarIcon size={18} />Booking</button>}
+        {canWrite && <button type="button" className={buttonClass} onClick={() => { setNotice(''); setImporting(true); }}>Importer Excel</button>}
         {canWrite && <button type="button" className={`${primaryClass} gap-2`} onClick={() => { setForm(emptyFacebookLead()); setFormError(''); setAdding(true); }}><PlusIcon size={18} />Ajouter</button>}
       </div>
     </div>
 
     {showDashboard && <div id="fb-dashboard"><FacebookAdsDashboard leads={leads} loading={loading} /></div>}
+
+    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filtrer par source">
+      <span className="text-sm font-medium text-text-muted">Source :</span>
+      {[['all', leads.length], ...sources].map(([id, count]) => <button key={id} type="button" aria-pressed={sourceFilter === id} onClick={() => setSourceFilter(id)}
+        title={SOURCE_NAMES[id] || undefined}
+        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${sourceFilter === id ? 'border-brand bg-brand text-white' : 'border-border bg-surface text-text-strong hover:bg-canvas'}`}>
+        {id === 'all' ? 'Toutes' : id}<span className={sourceFilter === id ? 'text-white/80' : 'text-text-muted'}>{count}</span>
+      </button>)}
+    </div>
 
     <div role="tablist" aria-label="Filtrer par statut" className="flex flex-wrap gap-1 border-b border-border">
       {statusTabs.map(tab => <button key={tab.id} type="button" role="tab" aria-selected={statusTab === tab.id} onClick={() => setStatusTab(tab.id)}
@@ -230,7 +262,7 @@ export default function FacebookAdsPage() {
     </div>
 
     <div className="flex flex-wrap gap-3 rounded-xl border border-border bg-surface p-4">
-      <input aria-label="Rechercher" placeholder="Téléphone, nom, ville…" value={query} onChange={event => setQuery(event.target.value)} className={`${inputClass} sm:max-w-sm`} />
+      <input aria-label="Rechercher" placeholder="Source, téléphone, email, nom, ville…" value={query} onChange={event => setQuery(event.target.value)} className={`${inputClass} sm:max-w-sm`} />
       <button className={buttonClass} disabled={loading} onClick={() => { refresh(); loadMatches(); }}>{loading ? 'Chargement…' : 'Actualiser'}</button>
     </div>
     <ErrorMessage>{error}</ErrorMessage>
@@ -240,13 +272,14 @@ export default function FacebookAdsPage() {
     <p className="text-sm text-text-muted">{filtered.length} leads{loading ? ' · Chargement…' : ''}</p>
     {!loading && !filtered.length ? <p className="rounded-xl border border-border bg-surface p-8 text-center text-text-muted">{!leads.length ? 'Aucun lead pour l’instant.' : query.trim() ? 'Aucun lead ne correspond à la recherche.' : 'Aucun lead dans cet onglet.'}</p> :
       <div className="overflow-x-auto rounded-xl border border-border bg-surface">
-        <table className="w-full min-w-[1100px] text-left text-sm">
+        <table className="w-full min-w-[1180px] text-left text-sm">
           <thead className="bg-canvas text-xs uppercase text-text-muted"><tr>
-            {['Téléphone', 'Nom et prénom', 'Ville', 'Statut / Qualification', 'Booking', 'Historique', 'Ajouté', ...(canWrite ? ['Actions'] : [])].map(label => <th key={label} className="px-4 py-3 font-medium">{label}</th>)}
+            {['Source', 'Téléphone', 'Nom et prénom', 'Ville', 'Statut / Qualification', 'Booking', 'Historique', 'Ajouté par', ...(canWrite ? ['Actions'] : [])].map(label => <th key={label} className="px-4 py-3 font-medium">{label}</th>)}
           </tr></thead>
           <tbody className="divide-y divide-border">
             {pagination.pageItems.map(lead => <tr key={lead.id}>
-              <td className="px-4 py-3 font-medium text-text-strong"><a href={`tel:${lead.phone.replace(/[^\d+]/g, '')}`} className="hover:underline">{lead.phone}</a></td>
+              <td className="px-4 py-3"><span className={`inline-flex rounded-md border px-2 py-0.5 text-xs font-bold tracking-wide ${sourceBadge(lead.source)}`} title={SOURCE_NAMES[lead.source] || lead.source}>{lead.source}</span><p className="mt-1 whitespace-nowrap text-xs text-text-muted">{displayDate(lead.createdAt)}</p></td>
+              <td className="px-4 py-3 font-medium text-text-strong"><a href={`tel:${lead.phone.replace(/[^\d+]/g, '')}`} className="whitespace-nowrap hover:underline">{lead.phone}</a>{lead.email && <p className="max-w-52 truncate text-xs font-normal text-text-muted" title={lead.email}>{lead.email}</p>}</td>
               <td className="px-4 py-3">
                 <p className="font-medium text-text-strong">{[lead.firstName, lead.lastName].filter(Boolean).join(' ') || '—'}</p>
                 {(lead.age != null || lead.diplomas?.length > 0) && <p className="mt-0.5 text-xs text-text-muted">{[lead.age != null && `${lead.age} ans`, ...(lead.diplomas || [])].filter(Boolean).join(' · ')}</p>}
@@ -255,9 +288,11 @@ export default function FacebookAdsPage() {
               <td className="px-4 py-3"><div className="flex flex-col items-start gap-1.5"><StatusBadge status={lead.status} /><QualificationBadge lead={lead} /></div></td>
               <td className="px-4 py-3"><BookingCell bookings={matchOf(lead).bookings} /></td>
               <td className="px-4 py-3"><LastContact history={lead.history} onOpen={() => setViewingHistory(lead)} /></td>
-              <td className="px-4 py-3"><p className="whitespace-nowrap text-text-strong">{lead.registeredBy || '—'}</p><p className="whitespace-nowrap text-xs text-text-muted">{displayDate(lead.createdAt)}</p></td>
+              <td className="px-4 py-3"><p className="whitespace-nowrap text-text-strong">{lead.registeredBy || '—'}</p></td>
               {canWrite && <td className="px-4 py-3"><div className="flex gap-1">
                 <button type="button" className={`${actionClasses.whatsapp} ${rowIcon}`} title="WhatsApp" aria-label={`WhatsApp ${label(lead)}`} onClick={() => setWhatsappFor(lead)}><WhatsAppIcon size={14} /></button>
+                <button type="button" disabled={!lead.email} className={lead.email ? `${actionClasses.edit} ${rowIcon}` : `${buttonClass} ${rowIcon} !bg-canvas !text-text-muted !opacity-100`}
+                  title={lead.email ? `Envoyer un email à ${lead.email}` : 'Pas d’email — ajoutez-le dans Modifier'} aria-label={`Email ${label(lead)}`} onClick={() => setEmailFor(lead)}><MailIcon size={14} /></button>
                 <button type="button" disabled={!!convertBlocked(lead)}
                   className={convertBlocked(lead) ? `${buttonClass} ${rowIcon} !bg-canvas !text-text-muted !opacity-100` : `${actionClasses.activity} ${rowIcon}`}
                   title={convertBlocked(lead) || 'Convertir en lead'}
@@ -297,6 +332,8 @@ export default function FacebookAdsPage() {
           setLeads(previous => previous.map(item => item.id === lead.id ? { ...lead, history: item.history } : item));
         } catch (err) { setError(`Lead créé, mais le statut « converti » n’a pas été enregistré : ${err.message}`); }
       }} />}
+    {emailFor && <EmailModal endpoint="/api/facebook-ads" lead={{ ...emailFor, name: label(emailFor) }} onClose={() => setEmailFor(null)} />}
+    {importing && <ImportModal onClose={() => setImporting(false)} onImported={created => setLeads(previous => [...created.map(lead => ({ ...lead, history: [] })), ...previous])} />}
     {booking && <QuickBookingModal initial={booking} onClose={() => setBooking(null)} onCreated={created => setBooked(created)} />}
     {contacting && <ContactModal lead={contacting} currentUser={user} onClose={() => setContacting(null)} onSaved={({ lead, call, task }) => {
       setLeads(previous => previous.map(item => item.id === lead.id ? { ...lead, history: [call, ...(item.history || [])] } : item));

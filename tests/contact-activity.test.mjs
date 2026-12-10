@@ -35,7 +35,8 @@ test('activity API loads prospection with its token and exposes standalone lead 
     else if (path.includes('appK0Trc6L5MEKcR2')) {
       sawProspection = true;
       assert.equal(init.headers.Authorization, 'Bearer prospection-token');
-      body = { records: [{ id: 'recCall', fields: { 'Full Name': 'Lead Test', 'Lead ID': 'recLead', 'Date et Heure': '2026-10-12T10:00:00Z', 'Canal of Call': 'WhatsApp', 'Called By': 'Agent', Comment: 'Suivi', 'Intérêt': 'Intéressé' } }] };
+      assert.match(path, /tblyIdSmTHoG9aw00/); // CRM call history
+      body = { records: [{ id: 'recCall', fields: { fldRRyhOZc5Yo1gTK: 'Lead Test', fldLCBpXuswOKSnJo: 'recLead', fldRmSPyIw593JGLz: '2026-10-12T10:00:00Z', fldg3Sq0KnK6lEFeo: 'WhatsApp – Intéressé', fldqKYiu8PQGp7jJj: 'Agent', fldTP2pfANF98nJSL: 'Suivi', fldWl9BmIMkokU7PG: 'Intéressé' } }] };
     }
     return { ok: true, json: async () => body };
   };
@@ -45,6 +46,6 @@ test('activity API loads prospection with its token and exposes standalone lead 
     assert.equal(response.code, 200);
     assert.equal(sawProspection, true);
     assert.equal(response.body.prospectionEvents[0].by, 'Agent');
-    assert.equal(response.body.prospectionEvents[0].href, '/operations/prospection?lead=recLead');
+    assert.equal(response.body.prospectionEvents[0].href, '/operations/crm?lead=recLead');
   } finally { globalThis.fetch = original; }
 });

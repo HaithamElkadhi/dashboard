@@ -4,7 +4,7 @@ import { normalizeFacebookInput, facebookLeadError, facebookLeadFromRecord, phon
 
 test('validates phone, name and age', () => {
   const ok = normalizeFacebookInput({ phone: ' +216 22 333 444 ', lastName: ' Ben  Ali ', firstName: '', age: '21', city: 'Sfax' });
-  assert.deepEqual(ok, { phone: '+216 22 333 444', lastName: 'Ben Ali', firstName: '', age: 21, city: 'Sfax' });
+  assert.deepEqual(ok, { phone: '+216 22 333 444', lastName: 'Ben Ali', firstName: '', age: 21, city: 'Sfax', email: '' });
   assert.equal(facebookLeadError(ok), '');
   assert.match(facebookLeadError({ ...ok, phone: 'abc' }), /téléphone/);
   assert.match(facebookLeadError({ ...ok, phone: '123' }), /téléphone/);
@@ -20,7 +20,7 @@ test('phone key ignores formatting for duplicate detection', () => {
 
 test('maps Airtable records by field id', () => {
   const lead = facebookLeadFromRecord({ id: 'recX', createdTime: '2026-01-01T00:00:00.000Z', fields: { [F.phone]: '+21622333444', [F.lastName]: 'Ben Ali', [F.age]: 22 } });
-  assert.deepEqual(lead, { id: 'recX', phone: '+21622333444', lastName: 'Ben Ali', firstName: '', age: 22, city: '', registeredBy: '', registeredById: '', createdAt: '2026-01-01T00:00:00.000Z', lastContact: '', lastContactAt: '', diplomas: [], studyFields: [], status: '', note: '', convertedStudentId: '', convertedBy: '' });
+  assert.deepEqual(lead, { id: 'recX', phone: '+21622333444', lastName: 'Ben Ali', firstName: '', age: 22, city: '', registeredBy: '', registeredById: '', createdAt: '2026-01-01T00:00:00.000Z', lastContact: '', lastContactAt: '', diplomas: [], studyFields: [], status: '', note: '', convertedStudentId: '', convertedBy: '', source: 'FB01', email: '' });
 });
 
 test('contact outcomes follow the joignable / injoignable flow', async () => {
@@ -129,4 +129,14 @@ test('converted leads keep the Students record id, and convert pre-fills the lea
   assert.equal(facebookLeadToLeadForm({ status: 'Hésite' }).interestLevel, 'Moyen');
   assert.equal(facebookLeadToLeadForm({ status: 'Non intéressé' }).interestLevel, 'Faible');
   assert.equal(facebookLeadToLeadForm({}).interestLevel, '');
+});
+
+test('CRM source: FB01 by default, codes are cleaned', async () => {
+  const { normalizeSource, emptyFacebookLead } = await import('../src/lib/facebookAds.js');
+  assert.equal(normalizeSource(''), 'FB01');
+  assert.equal(normalizeSource(undefined), 'FB01');
+  assert.equal(normalizeSource(' ig02 '), 'IG02');
+  assert.equal(normalizeSource('tk 01!'), 'TK01');
+  assert.equal(emptyFacebookLead().source, 'FB01');
+  assert.equal(facebookLeadFromRecord({ id: 'recZ', fields: { [F.source]: 'IG02' } }).source, 'IG02');
 });

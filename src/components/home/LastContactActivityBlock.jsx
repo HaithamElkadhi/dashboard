@@ -24,7 +24,7 @@ export default function LastContactActivityBlock({ prospects, prospectionEvents,
       <div className="flex items-center gap-3">
         <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-navy"><ClockIcon size={20} /></span>
         <div><h2 className="text-base font-semibold text-navy">Last contact activity</h2>
-          <p className="mt-0.5 text-xs text-text-muted">Students and prospection · most recent first</p></div>
+          <p className="mt-0.5 text-xs text-text-muted">Students and CRM · most recent first</p></div>
       </div>
       <label className="flex min-h-11 w-full items-center gap-2 rounded-lg border border-border px-3 text-text-muted sm:w-72">
         <SearchIcon size={16} /><span className="sr-only">Search contact activity</span>

@@ -3,7 +3,8 @@ import { BASE_ID, TABLES, BK } from '../src/lib/config.js';
 import { DOCUMENT_TABLES } from '../src/lib/studentDocuments.js';
 import { EMAIL_HISTORY_TABLE } from '../src/lib/contactActivity.js';
 import { NOTES_TABLE } from '../src/lib/notes.js';
-import { PROSPECTION_BASE, CALLS_TABLE } from '../src/lib/prospection.js';
+import { PROSPECTION_BASE } from '../src/lib/prospection.js';
+import { FACEBOOK_CALLS_TABLE, FACEBOOK_CALL_FIELDS as FC } from '../src/lib/facebookAds.js';
 let queue = Promise.resolve();
 export default async function handler(req, res, env = process.env) {
   res.setHeader('Cache-Control', 'no-store');
@@ -52,12 +53,13 @@ export default async function handler(req, res, env = process.env) {
       for (const r of records) { const f=r.fields; if(f.Student?.length) events.push({key:`note:${r.id}`,kind:'note',at:f['Call Date'] || r.createdTime,studentIds:f.Student,recipient:'',title:f.Title || 'Call note',status:f.Status || 'Open',countsAsContact:!!f['Call Date'],href:`/notes?note=${r.id}`}); }
     });
     const prospectionEvents = [];
-    await source('Prospection', async () => {
-      const records = await list(CALLS_TABLE, ['Full Name', 'Lead ID', 'Date et Heure', 'Canal of Call', 'Intérêt', 'State', 'Comment', 'Called By'], null, false, PROSPECTION_BASE);
+    // CRM call history (Facebook Ads + leads moved from the old Prospection page).
+    await source('CRM', async () => {
+      const records = await list(FACEBOOK_CALLS_TABLE, [FC.name, FC.leadId, FC.calledAt, FC.result, FC.status, FC.note, FC.calledBy], null, true, PROSPECTION_BASE);
       for (const r of records) {
         const f = r.fields;
-        const href = f['Lead ID'] ? `/operations/prospection?lead=${encodeURIComponent(f['Lead ID'])}` : '/operations/prospection';
-        prospectionEvents.push({ key: `prospection:${r.id}`, kind: 'prospection', at: f['Date et Heure'] || r.createdTime || '', studentName: f['Full Name'] || 'Lead', studentHref: href, href, title: [f['Canal of Call'] || 'Appel', f.Comment].filter(Boolean).join(' : '), status: f['Intérêt'] || f.State || '', by: f['Called By'] || '' });
+        const href = f[FC.leadId] ? `/operations/crm?lead=${encodeURIComponent(f[FC.leadId])}` : '/operations/crm';
+        prospectionEvents.push({ key: `prospection:${r.id}`, kind: 'prospection', at: f[FC.calledAt] || r.createdTime || '', studentName: f[FC.name] || 'Lead', studentHref: href, href, title: [f[FC.result] || 'Appel', f[FC.note]].filter(Boolean).join(' : '), status: f[FC.status] || '', by: f[FC.calledBy] || '' });
       }
     });
     res.json({ events, prospectionEvents, warnings });
