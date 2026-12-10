@@ -93,6 +93,7 @@ export default function BookingFormModal({
 }) {
   const [mode, setMode] = useState(null);
   const [created, setCreated] = useState(null); // booking just saved → confirmation step
+  const [confirmBy, setConfirmBy] = useState({ email: true, whatsapp: true });
   const inPerson = mode === BOOKING_MODE_IN_PERSON;
   const [form, setForm] = useState(() => ({ ...emptyForm(statuses, meetingTypes), ...initial }));
   const [saving, setSaving] = useState(false);
@@ -150,8 +151,8 @@ export default function BookingFormModal({
         notes: form.notes,
         prospectRecordIds: form.prospect ? [form.prospect.recordId] : [],
       });
-      if (saved?.id) setCreated(saved);
-      else onClose();
+      if (saved?.id && (confirmBy.email || confirmBy.whatsapp)) setCreated(saved);
+      else onClose(saved);
     } catch (err) {
       setError(err.message || 'Échec de la création');
     } finally {
@@ -199,7 +200,7 @@ export default function BookingFormModal({
         </div>
 
         {created ? (
-          <BookingConfirmStep booking={created} onDone={() => onClose(created)} />
+          <BookingConfirmStep booking={created} channels={confirmBy} onDone={() => onClose(created)} />
         ) : mode === null ? (
           <ModeChoice onPick={setMode} />
         ) : (
@@ -347,6 +348,25 @@ export default function BookingFormModal({
             />
           </Field>
 
+          <fieldset className="rounded-xl border border-border bg-canvas/60 p-3">
+            <legend className="px-1 text-sm font-medium text-text-strong">Envoyer la confirmation à l’étudiant</legend>
+            <div className="flex flex-wrap gap-4 text-sm text-text-strong">
+              <label className="flex items-center gap-2">
+                <input data-write="" type="checkbox" checked={confirmBy.email}
+                  onChange={(e) => setConfirmBy((c) => ({ ...c, email: e.target.checked }))} />
+                Email {form.email.trim() ? <span className="text-text-muted">({form.email.trim()})</span> : <span className="text-text-muted">(à saisir)</span>}
+              </label>
+              <label className="flex items-center gap-2">
+                <input data-write="" type="checkbox" checked={confirmBy.whatsapp}
+                  onChange={(e) => setConfirmBy((c) => ({ ...c, whatsapp: e.target.checked }))} />
+                WhatsApp {form.phone.trim() ? <span className="text-text-muted">({form.phone.trim()})</span> : <span className="text-text-muted">(à saisir)</span>}
+              </label>
+            </div>
+            <p className="mt-1.5 text-xs text-text-muted">
+              L’email part dès la création ; WhatsApp s’ouvre ensuite avec le message prêt.
+            </p>
+          </fieldset>
+
           {error && <p className="text-sm text-red-600">{error}</p>}
 
           <div className="flex justify-end gap-2 pt-2">
@@ -363,7 +383,11 @@ export default function BookingFormModal({
               disabled={saving}
               className="rounded-lg bg-brand px-3 py-2 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-50"
             >
-              {saving ? 'Création…' : 'Créer le booking'}
+              {saving
+                ? 'Création…'
+                : confirmBy.email || confirmBy.whatsapp
+                  ? 'Créer et envoyer la confirmation'
+                  : 'Créer le booking'}
             </button>
           </div>
         </form>

@@ -167,7 +167,18 @@ export function whatsappChatLink(lead) {
 export function whatsappInviteLink(lead) {
   const digits = whatsappDigits(lead.phone);
   const name = leadDisplayName(lead);
-  const message = `Bonjour${name ? ' ' + name : ''}, merci de remplir ce formulaire afin de programmer une réunion d’orientation : ${ORIENTATION_FORM_URL}`;
+  const message = [
+    `Bonjour${name ? ' ' + name : ''},`,
+    '',
+    'Merci pour cet échange ! 😊',
+    '',
+    'Pour la suite, merci de remplir ce formulaire afin de programmer votre réunion d’orientation :',
+    ORIENTATION_FORM_URL,
+    '',
+    `Si vous avez des questions, nous sommes là pour vous : écrivez-nous ici ou appelez-nous au ${JEEXPERT_TUNISIA_PHONE}.`,
+    '',
+    'L’équipe Jeexpert',
+  ].join('\n');
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }
 

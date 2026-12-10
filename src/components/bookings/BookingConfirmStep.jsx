@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   buildBookingEmail,
   bookingWhatsAppLink,
@@ -14,13 +14,21 @@ const inputClass =
  * Shown right after a booking is created: send the confirmation by email
  * (sent at once) and/or open WhatsApp with the message typed in.
  */
-export default function BookingConfirmStep({ booking, onDone }) {
+export default function BookingConfirmStep({ booking, channels = { email: true, whatsapp: true }, onDone }) {
   const [email, setEmail] = useState(booking.email || '');
   const [message, setMessage] = useState(() => bookingWhatsAppText(booking));
   const [emailState, setEmailState] = useState('idle'); // idle | sending | sent
   const [whatsappOpened, setWhatsappOpened] = useState(false);
   const [error, setError] = useState('');
   const whatsappLink = bookingWhatsAppLink(booking, message);
+  // "Créer et envoyer" already asked for the email: send it once, right away.
+  const autoSent = useRef(false);
+  useEffect(() => {
+    if (autoSent.current || !channels.email || !email.trim()) return;
+    autoSent.current = true;
+    sendEmail();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const sendEmail = async () => {
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
@@ -64,7 +72,7 @@ export default function BookingConfirmStep({ booking, onDone }) {
 
       <p className="text-sm font-medium text-text-strong">Envoyer la confirmation à l’étudiant</p>
 
-      <section className="space-y-2 rounded-xl border border-border p-3">
+      {channels.email && <section className="space-y-2 rounded-xl border border-border p-3">
         <div className="flex items-center gap-2 text-sm font-semibold text-text-strong">
           <MailIcon size={16} /> Email
         </div>
@@ -86,9 +94,9 @@ export default function BookingConfirmStep({ booking, onDone }) {
             {emailState === 'sending' ? 'Envoi…' : emailState === 'sent' ? 'Email envoyé ✓' : 'Envoyer l’email'}
           </button>
         </div>
-      </section>
+      </section>}
 
-      <section className="space-y-2 rounded-xl border border-border p-3">
+      {channels.whatsapp && <section className="space-y-2 rounded-xl border border-border p-3">
         <div className="flex items-center gap-2 text-sm font-semibold text-text-strong">
           <WhatsAppIcon size={16} /> WhatsApp {booking.phone ? `· ${booking.phone}` : ''}
         </div>
@@ -113,7 +121,7 @@ export default function BookingConfirmStep({ booking, onDone }) {
           <p className="text-xs text-text-muted">Pas de numéro de téléphone valide sur ce booking.</p>
         )}
         <p className="text-xs text-text-muted">WhatsApp s’ouvre avec le message prêt : appuie sur Envoyer dans WhatsApp.</p>
-      </section>
+      </section>}
 
       {error && <p className="text-sm text-red-600">{error}</p>}
 

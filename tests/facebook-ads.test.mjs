@@ -92,7 +92,10 @@ test('WhatsApp invite only for interested and qualified leads, with the orientat
   assert.ok(!canInviteOnWhatsApp({ ...lead, age: 40 }));
   const url = new URL(whatsappInviteLink({ ...lead, phone: '0039 349 158 8131' }));
   assert.equal(url.origin + url.pathname, 'https://wa.me/393491588131');
-  assert.equal(url.searchParams.get('text'), 'Bonjour Haitham Elkadhi, merci de remplir ce formulaire afin de programmer une réunion d’orientation : https://forms.jeexpert.com/italy');
+  const text = url.searchParams.get('text');
+  assert.match(text, /^Bonjour Haitham Elkadhi,\n\nMerci pour cet échange/);
+  assert.match(text, /\nhttps:\/\/forms\.jeexpert\.com\/italy\n/);
+  assert.match(text, /nous sommes là pour vous/);
 });
 
 test('table WhatsApp opens a plain chat', async () => {

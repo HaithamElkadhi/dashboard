@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import Modal from '../Modal.jsx';
 import { Field, ErrorMessage, inputClass, buttonClass, primaryClass, actionClasses } from '../prospection/controls.jsx';
-import { CONTACT_OUTCOMES, DIPLOMAS, STUDY_FIELDS, contactError, profileFromInput, normalizeFacebookInput, leadDisplayName, canInviteOnWhatsApp, whatsappInviteLink, whatsappMissedCallLink } from '../../lib/facebookAds.js';
+import { CONTACT_OUTCOMES, DIPLOMAS, STUDY_FIELDS, contactError, profileFromInput, leadDisplayName, whatsappMissedCallLink } from '../../lib/facebookAds.js';
 import { WhatsAppIcon } from '../icons.jsx';
 import { CheckGroup, StatusPicker } from './ProfileFields.jsx';
 
@@ -33,9 +33,6 @@ export default function ContactModal({ lead, currentUser, onClose, onSaved }) {
   const talk = detail === 'Disponible pour parler';
   const [profile, setProfile] = useState(() => ({ lastName: lead.lastName, firstName: lead.firstName, age: lead.age ?? '', city: lead.city,
     diplomas: lead.diplomas || [], studyFields: lead.studyFields || [], note: '', status: '' }));
-  // Live from the form: the invitation appears as soon as the lead is interested and qualified.
-  const inviteLead = { ...profile, phone: lead.phone, age: normalizeFacebookInput(profile).age };
-  const invite = talk && canInviteOnWhatsApp(inviteLead);
   const setField = key => event => setProfile(previous => ({ ...previous, [key]: event.target.value }));
 
   useEffect(() => {
@@ -94,10 +91,6 @@ export default function ContactModal({ lead, currentUser, onClose, onSaved }) {
         <CheckGroup legend="Domaine d’étude" options={STUDY_FIELDS} value={profile.studyFields} onChange={studyFields => setProfile(previous => ({ ...previous, studyFields }))} />
         <Field label="Note"><textarea className={`${inputClass} min-h-24`} value={profile.note} onChange={setField('note')} placeholder="Ce qu’il recherche, ses questions…" /></Field>
         <StatusPicker required value={profile.status} onChange={status => setProfile(previous => ({ ...previous, status }))} />
-        {invite && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-white p-3">
-          <p className="text-sm text-emerald-800"><strong>Qualifié et intéressé</strong> : envoyez le formulaire d’orientation.</p>
-          <a href={whatsappInviteLink(inviteLead)} target="_blank" rel="noopener noreferrer" className={`${actionClasses.whatsapp} gap-2`} title={new URL(whatsappInviteLink(inviteLead)).searchParams.get('text')}><WhatsAppIcon size={18} />Inviter sur WhatsApp</a>
-        </div>}
       </div>}
       {reachable === 'Injoignable' && detail && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50/60 p-3">
         <p className="text-sm text-red-800"><strong>Non joignable</strong> : laissez-lui un message WhatsApp pour qu’il vous rappelle.</p>
