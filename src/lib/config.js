@@ -111,6 +111,16 @@ export const PF = {
   // Long-text summaries of the linked records (same fields the /italy form writes)
   academicRecordDescription: 'fldgGMhu1oFDV8YbF',
   languageRecordDescription: 'flduGDlcArGZHrWOA',
+  // Orientation — Italy (same IDs as OF in lib/orientationItaly/orientationMapping.js)
+  orientationDiplomas: 'fldbUmsrW65PSwLHe', // multilineText — JSON array of diploma rows
+  orientationExperience: 'fldFTSU7aaqpa4DEj', // multilineText — JSON array of experiences
+  orientationStudyGoal: 'fld7GspFmw2Wy32So', // multilineText
+  orientationCareerChange: 'fldFIWhPFb9TmP4ou', // singleSelect Yes | Maybe | No
+  orientationInterests: 'fldVSsDx2Q8SkQnLn', // singleLineText
+  orientationDeclaredAge: 'fldOrryVejdyYQaMA', // number — used when Birthday is empty
+  orientationReportLanguage: 'fldo7IlkrWT4ibV17', // singleSelect English | French
+  orientationPromptDate: 'fldQvDrtX6h8aL0dL', // date — last prompt generated
+  orientationReport: 'fldJPLlVKsHR34D3U', // multipleAttachments — PDF report
 };
 
 // Accounts table field IDs (student portal credentials: Universitaly,

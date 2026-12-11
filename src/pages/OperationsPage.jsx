@@ -30,6 +30,12 @@ const TOOLS = [
     title: 'Proposal — Italy',
     desc: 'Build and send study-abroad proposals for Italy, then export as PDF.',
   },
+  {
+    to: '/operations/orientation-italy',
+    icon: GraduationCapIcon,
+    title: 'Orientation — Italy',
+    desc: 'Fill the student file, save it to Airtable and generate the orientation prompt for Claude.',
+  },
 ];
 
 export default function OperationsPage() {

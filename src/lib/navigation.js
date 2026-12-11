@@ -79,4 +79,5 @@ export const PAGE_TITLES = {
   '/operations/admission-documents': 'Admission documents',
   '/operations/integration': 'Integration',
   '/operations/proposal-italy': 'Proposal — Italy',
+  '/operations/orientation-italy': 'Orientation — Italy',
 };

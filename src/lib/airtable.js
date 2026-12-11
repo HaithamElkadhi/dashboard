@@ -28,6 +28,7 @@ import {
   parseLanguageDescription,
 } from './proposalItaly/recordDescriptions.js';
 import { emptyProposalData } from './proposalItaly/initialData.js';
+import { orientationAirtableFields, orientationFromRecord } from './orientationItaly/orientationMapping.js';
 
 // All requests go through the Vite / Vercel proxy at /api/airtable, which
 // injects the Authorization header server-side. Attachment uploads use
@@ -1673,6 +1674,82 @@ export function normalizeProposalRecord(record) {
   };
 }
 
+// ─── Orientation — Italy: same Prospect fields as the Proposal + Orientation fields ──
+
+// Proposal-only keys the Orientation page never shows, so never writes.
+const ORIENTATION_SKIPPED_FIELDS = [
+  'financingPlan',
+  'financialGuarantor',
+  'blockedAccount',
+  'supportFromAbroad',
+  'abroadSupportDetails',
+  'availableBudget',
+  'selectedServices',
+  'servicesNote',
+  'proposalDate',
+  'validUntil',
+];
+
+/** Proposal data + `orientation` (extended diplomas, experience, goals) + uploaded reports. */
+export async function fetchOrientationFromProspect(recordId) {
+  const res = await fetch(
+    `${PROXY_BASE}/${BASE_ID}/${TABLES.prospects}/${recordId}?returnFieldsByFieldId=true`
+  );
+  if (!res.ok) await parseError(res);
+  const record = await res.json();
+  const proposal = normalizeProposalRecord(record);
+  const orientation = orientationFromRecord(record, proposal, PF);
+  return { ...proposal, orientation, orientationReports: asArray(record.fields?.[PF.orientationReport]) };
+}
+
+/** Upsert the Prospect from the Orientation page (find by email when there is no record id). */
+export async function saveOrientationToAirtable(data) {
+  if (!data?.studentName?.trim()) {
+    throw new Error('Student name is required to save to Airtable');
+  }
+  if (!data.prospectRecordId && !data.email?.trim()) {
+    throw new Error('Email is required to save to Airtable');
+  }
+
+  const fields = toProposalProspectFields(data);
+  ORIENTATION_SKIPPED_FIELDS.forEach((key) => delete fields[PF[key]]);
+  Object.assign(fields, orientationAirtableFields(data, PF));
+
+  let prospectRecordId = data.prospectRecordId || null;
+  let created = false;
+  if (!prospectRecordId) prospectRecordId = await findProspectIdByEmail(data.email);
+  if (prospectRecordId) {
+    await updateProspectRecord(prospectRecordId, fields);
+    window.dispatchEvent(new Event('students-changed'));
+  } else {
+    prospectRecordId = await createProspectRecord(fields);
+    created = true;
+  }
+  return { prospectRecordId, created };
+}
+
+/** Records today (Africa/Tunis) as the last orientation prompt date. */
+export async function markOrientationPromptDate(recordId) {
+  if (!recordId) return;
+  await updateProspectRecord(recordId, { [PF.orientationPromptDate]: tunisToday() });
+}
+
+/** Appends a PDF to "Orientation — Report" (max 5 MB); returns the field's attachments. */
+export async function uploadOrientationReport(recordId, file) {
+  if (!recordId) throw new Error('Save the prospect to Airtable first.');
+  if (!file) throw new Error('No file selected');
+  if (file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name || '')) {
+    throw new Error('Please choose a PDF file.');
+  }
+  if (file.size > MAX_INVOICE_BYTES) throw new Error(`“${file.name}” is over 5 MB.`);
+  const uploaded = await airtableWrite(
+    'POST',
+    `${BASE_ID}/${recordId}/${PF.orientationReport}/uploadAttachment`,
+    { contentType: 'application/pdf', file: await fileToBase64(file), filename: file.name || 'orientation.pdf' },
+    { contentHost: true }
+  );
+  return asArray(uploaded?.fields?.[PF.orientationReport]);
+}
 
 // ─── Fiche client (Prospects: personal & contact details) ──────────────────
 

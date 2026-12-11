@@ -30,6 +30,7 @@ import PreparationPage from './pages/operations/PreparationPage.jsx';
 import MailingPage from './pages/operations/MailingPage.jsx';
 import FacebookAdsPage from './pages/operations/FacebookAdsPage.jsx';
 import ProposalItalyPage from './pages/operations/ProposalItalyPage.jsx';
+import OrientationItalyPage from './pages/operations/OrientationItalyPage.jsx';
 import ApplicationPage from './pages/operations/ApplicationPage.jsx';
 import AdmissionDocumentsPage from './pages/operations/AdmissionDocumentsPage.jsx';
 import IntegrationPage from './pages/operations/IntegrationPage.jsx';
@@ -89,6 +90,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
           <Route path="/operations/integration" element={<IntegrationPage />} />
           <Route path="/notes" element={<NotesPage />} />
           <Route path="/operations/proposal-italy" element={<ProposalItalyPage />} />
+          <Route path="/operations/orientation-italy" element={<OrientationItalyPage />} />
           <Route path="*" element={<ComingSoonPage title="Page introuvable" />} />
         </Route>
       </Routes></AuthProvider>
