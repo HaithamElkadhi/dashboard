@@ -8,7 +8,7 @@ test('validates phone, name and age', () => {
   assert.equal(facebookLeadError(ok), '');
   assert.match(facebookLeadError({ ...ok, phone: 'abc' }), /téléphone/);
   assert.match(facebookLeadError({ ...ok, phone: '123' }), /téléphone/);
-  assert.match(facebookLeadError({ ...ok, lastName: '', firstName: '' }), /nom/);
+  assert.equal(facebookLeadError({ ...ok, lastName: '', firstName: '' }), ''); // name is optional
   assert.match(facebookLeadError({ ...ok, age: 5 }), /Âge/);
   assert.match(facebookLeadError({ ...ok, age: 21.5 }), /Âge/);
   assert.equal(facebookLeadError({ ...ok, age: null, city: '' }), '');

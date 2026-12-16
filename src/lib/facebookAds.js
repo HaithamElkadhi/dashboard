@@ -151,7 +151,6 @@ export function normalizeFacebookInput(input = {}) {
 export function facebookLeadError(lead) {
   const digits = lead.phone.replace(/\D/g, '');
   if (!lead.phone || lead.phone.length > 30 || !/^\+?[\d\s().-]+$/.test(lead.phone) || digits.length < 6 || digits.length > 15) return 'Numéro de téléphone invalide.';
-  if (!lead.lastName && !lead.firstName) return 'Indiquez au moins le nom ou le prénom.';
   if (lead.lastName.length > 100 || lead.firstName.length > 100 || lead.city.length > 100) return 'Texte trop long.';
   if (lead.email && (lead.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lead.email))) return 'Adresse email invalide.';
   if (lead.age !== null && (!Number.isInteger(lead.age) || lead.age < 10 || lead.age > 99)) return 'Âge invalide (10 à 99).';

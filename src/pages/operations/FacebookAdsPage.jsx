@@ -103,6 +103,16 @@ function LastContact({ history, onOpen }) {
   </div>;
 }
 
+// Latest contact attempt of a lead (ISO string), or '' if never contacted.
+const lastActivityAt = lead => lead.history?.[0]?.at || lead.lastContactAt || '';
+// Start of today / this week (Monday) / this month, in local time.
+function rangeStart(range) {
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  if (range === 'week') start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  if (range === 'month') start.setDate(1);
+  return start;
+}
+
 const displayDate = value => value ? new Date(value).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '—';
 
 export default function FacebookAdsPage() {
@@ -110,6 +120,8 @@ export default function FacebookAdsPage() {
   const [leads, setLeads] = useState([]), [loading, setLoading] = useState(true), [error, setError] = useState(''), [lastUpdated, setLastUpdated] = useState(null);
   const [form, setForm] = useState(emptyFacebookLead), [saving, setSaving] = useState(false), [formError, setFormError] = useState(''), [adding, setAdding] = useState(false), [showDashboard, setShowDashboard] = useState(false), [viewingHistory, setViewingHistory] = useState(null), [whatsappFor, setWhatsappFor] = useState(null);
   const [query, setQuery] = useState(''), [statusTab, setStatusTab] = useState('all');
+  const [bookedFilter, setBookedFilter] = useState('all'), [convertedFilter, setConvertedFilter] = useState('all');
+  const [sortBy, setSortBy] = useState('created'), [activityRange, setActivityRange] = useState('all');
   const [editing, setEditing] = useState(null), [deleting, setDeleting] = useState(null), [busy, setBusy] = useState(false), [modalError, setModalError] = useState('');
   const [contacting, setContacting] = useState(null), [notice, setNotice] = useState('');
   const [booking, setBooking] = useState(null), [booked, setBooked] = useState(null);
@@ -226,12 +238,38 @@ export default function FacebookAdsPage() {
       ...STATUSES.map(id => ({ id, label: id, count: count(id) })),
       { id: NO_STATUS, label: 'Sans statut', count: count(NO_STATUS) }];
   }, [bySource]);
+  // Booked = has at least one booking; converted = converted from here, or already in Students.
+  const flags = useMemo(() => new Map(leads.map(lead => {
+    const match = matchOf(lead);
+    return [lead.id, { booked: match.bookings.length > 0, converted: !!(lead.convertedStudentId || match.existing) }];
+  })), [leads, matchOf]);
+  const tabLeads = useMemo(() => bySource.filter(lead => statusTab === 'all' || (statusTab === NO_STATUS ? !STATUSES.includes(lead.status) : lead.status === statusTab)), [bySource, statusTab]);
+  const tabMetrics = useMemo(() => ({
+    total: tabLeads.length,
+    booked: tabLeads.filter(lead => flags.get(lead.id)?.booked).length,
+    converted: tabLeads.filter(lead => flags.get(lead.id)?.converted).length,
+  }), [tabLeads, flags]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return bySource.filter(lead => (statusTab === 'all' || (statusTab === NO_STATUS ? !STATUSES.includes(lead.status) : lead.status === statusTab))
-      && `${lead.source} ${lead.phone} ${lead.email} ${lead.lastName} ${lead.firstName} ${lead.city}`.toLowerCase().includes(q));
-  }, [bySource, query, statusTab]);
-  const pagination = usePagination(filtered, { resetKey: `${sourceFilter}|${statusTab}|${query}` });
+    // Phone matching ignores spaces and separators: "88888 8888", "888888888" and "88-888-8888" all match.
+    const stripPhone = value => String(value || '').replace(/[\s().-]/g, '');
+    const qPhone = /\d/.test(q) ? stripPhone(q) : '';
+    const keep = (filter, value) => filter === 'all' || (filter === 'yes') === !!value;
+    const since = activityRange === 'all' || activityRange === 'none' ? null : rangeStart(activityRange);
+    const inRange = lead => {
+      const at = lastActivityAt(lead);
+      if (activityRange === 'none') return !at;
+      return !since || (!!at && new Date(at) >= since);
+    };
+    const rows = tabLeads.filter(lead => keep(bookedFilter, flags.get(lead.id)?.booked) && keep(convertedFilter, flags.get(lead.id)?.converted) && inRange(lead)
+      && (`${lead.source} ${lead.phone} ${lead.email} ${lead.lastName} ${lead.firstName} ${lead.city}`.toLowerCase().includes(q)
+        || (qPhone && stripPhone(lead.phone).includes(qPhone))));
+    // Most recent activity first; leads never contacted go last, newest added first.
+    if (sortBy === 'activity') rows.sort((a, b) => lastActivityAt(b).localeCompare(lastActivityAt(a)) || (b.createdAt || '').localeCompare(a.createdAt || ''));
+    return rows;
+  }, [tabLeads, flags, query, bookedFilter, convertedFilter, sortBy, activityRange]);
+  const pagination = usePagination(filtered, { resetKey: `${sourceFilter}|${statusTab}|${query}|${bookedFilter}|${convertedFilter}|${sortBy}|${activityRange}` });
+  const percent = count => tabMetrics.total ? ` · ${Math.round((count / tabMetrics.total) * 100)} %` : '';
 
   return <div className="mx-auto max-w-[1500px] space-y-5 px-4 py-5 sm:px-6">
     <Link to="/operations" className="text-sm text-brand hover:underline">← Operations</Link>
@@ -261,8 +299,28 @@ export default function FacebookAdsPage() {
       </button>)}
     </div>
 
+    <dl className="grid grid-cols-3 gap-3 sm:max-w-xl" aria-label="Indicateurs de l’onglet">
+      {[['Leads', tabMetrics.total, '', 'text-text-strong'], ['Bookés', tabMetrics.booked, percent(tabMetrics.booked), 'text-emerald-700'], ['Convertis', tabMetrics.converted, percent(tabMetrics.converted), 'text-brand']].map(([name, value, share, color]) =>
+        <div key={name} className="rounded-xl border border-border bg-surface px-3 py-2">
+          <dt className="text-xs font-medium text-text-muted">{name}</dt>
+          <dd className={`text-lg font-semibold ${color}`}>{value}<span className="text-xs font-normal text-text-muted">{share}</span></dd>
+        </div>)}
+    </dl>
+
     <div className="flex flex-wrap gap-3 rounded-xl border border-border bg-surface p-4">
       <input aria-label="Rechercher" placeholder="Source, téléphone, email, nom, ville…" value={query} onChange={event => setQuery(event.target.value)} className={`${inputClass} sm:max-w-sm`} />
+      <select aria-label="Filtrer par booking" value={bookedFilter} onChange={event => setBookedFilter(event.target.value)} className={`${inputClass} sm:w-44`}>
+        <option value="all">Booking : tous</option><option value="yes">Booké</option><option value="no">Non booké</option>
+      </select>
+      <select aria-label="Filtrer par conversion" value={convertedFilter} onChange={event => setConvertedFilter(event.target.value)} className={`${inputClass} sm:w-44`}>
+        <option value="all">Conversion : tous</option><option value="yes">Converti</option><option value="no">Non converti</option>
+      </select>
+      <select aria-label="Filtrer par activité" value={activityRange} onChange={event => setActivityRange(event.target.value)} className={`${inputClass} sm:w-48`}>
+        <option value="all">Activité : toutes</option><option value="today">Aujourd’hui</option><option value="week">Cette semaine</option><option value="month">Ce mois</option><option value="none">Jamais contacté</option>
+      </select>
+      <select aria-label="Trier" value={sortBy} onChange={event => setSortBy(event.target.value)} className={`${inputClass} sm:w-52`}>
+        <option value="created">Tri : ajout récent</option><option value="activity">Tri : activité récente</option>
+      </select>
       <button className={buttonClass} disabled={loading} onClick={() => { refresh(); loadMatches(); }}>{loading ? 'Chargement…' : 'Actualiser'}</button>
     </div>
     <ErrorMessage>{error}</ErrorMessage>
@@ -270,7 +328,7 @@ export default function FacebookAdsPage() {
     {converted && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{converted.name} ajouté comme lead dans Students.{converted.id && <> <Link to={`/prospects?open=${converted.id}`} className="font-medium underline">Voir la fiche</Link></>}</p>}
     {booked && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Booking créé pour {booked.studentName || 'ce lead'}. <Link to={`/bookings?booking=${booked.id}`} className="font-medium underline">Voir le booking</Link></p>}
     <p className="text-sm text-text-muted">{filtered.length} leads{loading ? ' · Chargement…' : ''}</p>
-    {!loading && !filtered.length ? <p className="rounded-xl border border-border bg-surface p-8 text-center text-text-muted">{!leads.length ? 'Aucun lead pour l’instant.' : query.trim() ? 'Aucun lead ne correspond à la recherche.' : 'Aucun lead dans cet onglet.'}</p> :
+    {!loading && !filtered.length ? <p className="rounded-xl border border-border bg-surface p-8 text-center text-text-muted">{!leads.length ? 'Aucun lead pour l’instant.' : query.trim() || bookedFilter !== 'all' || convertedFilter !== 'all' || activityRange !== 'all' ? 'Aucun lead ne correspond à la recherche ou aux filtres.' : 'Aucun lead dans cet onglet.'}</p> :
       <div className="overflow-x-auto rounded-xl border border-border bg-surface">
         <table className="w-full min-w-[1180px] text-left text-sm">
           <thead className="bg-canvas text-xs uppercase text-text-muted"><tr>
