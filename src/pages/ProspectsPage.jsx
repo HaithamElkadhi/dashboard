@@ -406,6 +406,9 @@ export default function ProspectsPage() {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
+    // Phone search ignores spaces and separators: "22 333 444" finds "+216 22333444".
+    const stripPhone = (value) => String(value || '').replace(/[\s().+-]/g, '');
+    const qPhone = /\d/.test(q) ? stripPhone(q) : '';
     return sortByDateAdded(prospects.filter((p) => {
       if (!inTab(p, activeTab)) return false;
       if (isCandidateView && Object.entries(studyFilters).some(([key, value]) => value && !p[key]?.includes(value))) return false;
@@ -430,7 +433,8 @@ export default function ProspectsPage() {
       if (!q) return true;
       return (
         p.fullName.toLowerCase().includes(q) ||
-        p.prospectId.toLowerCase().includes(q)
+        p.prospectId.toLowerCase().includes(q) ||
+        (qPhone.length >= 3 && [p.phone, p.whatsappNumber].some((phone) => stripPhone(phone).includes(qPhone)))
       );
     }));
   }, [prospects, activeTab, isLostTab, lostReasonFilter, situationFilter, intakeFilter, admissionFilter, query, isCandidateView, studyFilters]);
@@ -548,7 +552,7 @@ export default function ProspectsPage() {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Rechercher par nom ou ID prospect…"
+              placeholder="Rechercher par nom, ID prospect ou téléphone…"
               className="w-full rounded-xl border border-border bg-surface py-2.5 pl-9 pr-3 text-sm text-text-strong outline-none transition placeholder:text-text-muted focus:border-border-strong"
             />
           </div>
