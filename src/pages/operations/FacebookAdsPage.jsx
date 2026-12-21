@@ -130,7 +130,7 @@ export default function FacebookAdsPage() {
   const [booking, setBooking] = useState(null), [booked, setBooked] = useState(null);
   const [converting, setConverting] = useState(null), [converted, setConverted] = useState(null);
   const [emailFor, setEmailFor] = useState(null), [importing, setImporting] = useState(false);
-  const [campaigns, setCampaigns] = useState([]), [showCampaigns, setShowCampaigns] = useState(false), [sessionOpen, setSessionOpen] = useState(false);
+  const [campaigns, setCampaigns] = useState([]), [view, setView] = useState('leads'); // 'leads' | 'campaigns' | 'session'
   // Manual assignment (admin): selected lead ids, the "Assigné à" filter and the target agent.
   const [selected, setSelected] = useState(() => new Set()), [assignedFilter, setAssignedFilter] = useState('all'), [assignTo, setAssignTo] = useState(''), [assigning, setAssigning] = useState(false);
   // ?source=LOST2026 (old /operations/prospection links) preselects the source filter.
@@ -300,8 +300,13 @@ export default function FacebookAdsPage() {
   // Agents seen on leads, for the "Assigné à" filter.
   const assignees = useMemo(() => [...new Map(leads.filter(lead => lead.assignedToId).map(lead => [lead.assignedToId, lead.assignedTo || lead.assignedToId]))].sort((a, b) => a[1].localeCompare(b[1], 'fr')), [leads]);
   // Assignment targets: agents of the running campaign of the selected source.
-  const sourceCampaign = useMemo(() => sourceFilter === 'all' ? null : campaigns.find(campaign => isRunning(campaign) && campaign.source === sourceFilter), [campaigns, sourceFilter]);
-  useEffect(() => { setSelected(new Set()); setAssignTo(''); }, [sourceFilter]);
+  // Running campaigns of the selected leads' sources: one campaign = its agents can be chosen.
+  const selectionCampaigns = useMemo(() => {
+    const sources = new Set(leads.filter(lead => selected.has(lead.id)).map(lead => lead.source));
+    return campaigns.filter(campaign => isRunning(campaign) && sources.has(campaign.source));
+  }, [leads, selected, campaigns]);
+  const selectionUncovered = useMemo(() => leads.some(lead => selected.has(lead.id) && !campaigns.some(campaign => isRunning(campaign) && campaign.source === lead.source)), [leads, selected, campaigns]);
+  const selectionCampaign = selectionCampaigns.length === 1 && !selectionUncovered ? selectionCampaigns[0] : null;
   const visibleIds = filtered.map(lead => lead.id);
   const allSelected = visibleIds.length > 0 && visibleIds.every(id => selected.has(id));
   const toggleSelected = id => setSelected(previous => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next; });
@@ -310,8 +315,8 @@ export default function FacebookAdsPage() {
     setAssigning(true); setError(''); setNotice('');
     try {
       const { assigned } = await smartProspectionApi({ action: 'assign', leadIds: [...selected], agentId });
-      const agent = agentId && sourceCampaign?.agents.find(item => item.id === agentId);
-      setNotice(agent ? `${assigned} client(s) assigné(s) à ${agent.name}.` : `${assigned} client(s) désassigné(s).`);
+      const agent = agentId && selectionCampaign?.agents.find(item => item.id === agentId);
+      setNotice(agentId === '*' ? `${assigned} client(s) répartis entre les agents.` : agent ? `${assigned} client(s) assigné(s) à ${agent.name}.` : `${assigned} client(s) désassigné(s).`);
       setSelected(new Set());
       refresh();
     } catch (err) { setError(err.message); } finally { setAssigning(false); }
@@ -323,20 +328,24 @@ export default function FacebookAdsPage() {
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="ml-auto flex flex-wrap gap-2">
         <button type="button" aria-expanded={showDashboard} aria-controls="fb-dashboard" className={`${buttonClass} gap-2 ${showDashboard ? 'border-brand text-brand' : ''}`} onClick={() => setShowDashboard(value => !value)}><ChartBarIcon size={18} />{showDashboard ? 'Masquer le tableau de bord' : 'Tableau de bord'}</button>
-        {user?.isAdmin && <button type="button" aria-expanded={showCampaigns} aria-controls="sp-campaigns" className={`${buttonClass} ${showCampaigns ? 'border-brand text-brand' : ''}`} onClick={() => setShowCampaigns(value => !value)}>Campagnes</button>}
-        {canWrite && myCampaign && <button type="button" className={`${primaryClass} gap-2`} onClick={() => { setNotice(''); setSessionOpen(true); }}><PhoneIcon size={18} />Smart Prospection</button>}
         {canWrite && <button type="button" className={buttonClass} onClick={() => { setNotice(''); setImporting(true); }}>Importer Excel</button>}
         {canWrite && <button type="button" className={`${primaryClass} gap-2`} onClick={() => { setForm(emptyFacebookLead()); setFormError(''); setAdding(true); }}><PlusIcon size={18} />Ajouter</button>}
       </div>
     </div>
 
-    {sessionOpen && myCampaign ? <SmartSession campaign={myCampaign} leads={leads} booked={bookedIds} bookedToday={bookedTodayByAgent.get(user.id) || 0} currentUser={user}
+    {(user?.isAdmin || (canWrite && myCampaign)) && <div role="tablist" aria-label="Vue du CRM" className="flex flex-wrap gap-1 rounded-xl bg-canvas p-1">
+      {[['leads', 'Leads', true], ['campaigns', `Campagnes${campaigns.length ? ` (${campaigns.length})` : ''}`, user?.isAdmin], ['session', 'Ma prospection ▶', canWrite && myCampaign]]
+        .filter(([, , shown]) => shown).map(([id, text]) => <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => { setNotice(''); setView(id); }}
+          className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${view === id ? 'bg-surface text-brand shadow-sm' : 'text-text-muted hover:text-text-strong'}`}>{text}</button>)}
+    </div>}
+
+    {view === 'session' && myCampaign ? <SmartSession campaign={myCampaign} leads={leads} booked={bookedIds} bookedToday={bookedTodayByAgent.get(user.id) || 0} currentUser={user}
       notice={booked && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Booking créé pour {booked.studentName || 'ce lead'}. <Link to={`/bookings?booking=${booked.id}`} className="font-medium underline">Voir le booking</Link></p>}
       onRefresh={refreshSession}
       onLeadSaved={({ lead, call }) => setLeads(previous => previous.map(item => item.id === lead.id ? { ...lead, history: [call, ...(item.history || [])] } : item))}
-      onBook={openBooking} onWhatsApp={setWhatsappFor} onClose={() => setSessionOpen(false)} /> : <>
-    {showCampaigns && user?.isAdmin && <CampaignsPanel campaigns={campaigns} leads={leads} sources={sources} booked={bookedIds} bookedTodayByAgent={bookedTodayByAgent}
-      onChanged={() => { loadCampaigns(); refresh(); }} />}
+      onBook={openBooking} onWhatsApp={setWhatsappFor} onClose={() => setView('leads')} />
+    : view === 'campaigns' && user?.isAdmin ? <CampaignsPanel campaigns={campaigns} leads={leads} sources={sources} booked={bookedIds} bookedTodayByAgent={bookedTodayByAgent}
+      onChanged={() => { loadCampaigns(); refresh(); }} /> : <>
     {showDashboard && <div id="fb-dashboard"><FacebookAdsDashboard leads={leads} loading={loading} /></div>}
 
     <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filtrer par source">
@@ -390,13 +399,15 @@ export default function FacebookAdsPage() {
     <p className="text-sm text-text-muted">{filtered.length} leads{loading ? ' · Chargement…' : ''}</p>
     {user?.isAdmin && selected.size > 0 && <div role="region" aria-label="Assignation" className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-brand/30 bg-brand/5 p-3">
       <span className="text-sm font-semibold text-text-strong">{selected.size} sélectionné(s)</span>
-      {sourceCampaign ? <>
+      {selectionCampaign ? <>
+        <span className="text-sm text-text-muted">→ campagne « {selectionCampaign.name} »</span>
         <select aria-label="Agent" value={assignTo} onChange={event => setAssignTo(event.target.value)} className={`${inputClass} sm:w-48`}>
           <option value="">Choisir un agent…</option>
-          {sourceCampaign.agents.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+          {selectionCampaign.agents.map(agent => <option key={agent.id} value={agent.id}>{agent.name} ({leads.filter(lead => lead.campaignId === selectionCampaign.id && lead.assignedToId === agent.id).length})</option>)}
         </select>
         <button type="button" className={primaryClass} disabled={!assignTo || assigning} onClick={() => assignSelected(assignTo)}>{assigning ? 'Assignation…' : 'Assigner'}</button>
-      </> : <span className="text-sm text-text-muted">Choisissez une source qui a une campagne en cours pour assigner.</span>}
+        <button type="button" className={buttonClass} disabled={assigning} onClick={() => assignSelected('*')}>Répartir équitablement</button>
+      </> : <span className="text-sm text-text-muted">{selectionCampaigns.length > 1 ? 'Ces clients sont dans plusieurs campagnes : assignez-les depuis l’onglet Campagnes.' : 'Aucune campagne en cours pour ces clients : créez-en une dans l’onglet Campagnes.'}</span>}
       <button type="button" className={buttonClass} disabled={assigning} onClick={() => assignSelected(null)}>Retirer l’assignation</button>
       <button type="button" className={`${buttonClass} ml-auto`} onClick={() => setSelected(new Set())}>Désélectionner</button>
     </div>}
