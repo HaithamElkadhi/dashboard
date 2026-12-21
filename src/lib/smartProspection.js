@@ -95,7 +95,8 @@ export function buildQueue(leads, { agent, now, nowMs, booked = new Set() }) {
       items.push({ lead, kind: 'new', sort: lead.createdAt || '' });
     } else if (latest.reachable === 'Injoignable') {
       if (nowMs - Date.parse(latest.at) > RETRY_AFTER_MS) items.push({ lead, kind: 'retry', attempt: unreachableCount(lead) + 1, sort: latest.at });
-    } else if (lead.status === 'Intéressé' || lead.status === 'Hésite') {
+    } else if ((lead.status === 'Intéressé' || lead.status === 'Hésite') && tunisDay(latest.at) < now.slice(0, 10)) {
+      // Follow-ups wait until the day after the last call, so a saved call never comes straight back.
       items.push({ lead, kind: 'followup', sort: latest.at || '' });
     }
   }

@@ -20,6 +20,9 @@ import { facebookLeadToLeadForm, emptyFacebookLead, LOST_SOURCE, normalizeFacebo
 import WhatsAppCheckModal from '../../components/facebookAds/WhatsAppCheckModal.jsx';
 import ImportModal from '../../components/facebookAds/ImportModal.jsx';
 import EmailModal from '../../components/prospection/EmailModal.jsx';
+import CampaignsPanel from '../../components/smartProspection/CampaignsPanel.jsx';
+import SmartSession from '../../components/smartProspection/SmartSession.jsx';
+import { tunisDay } from '../../lib/smartProspection.js';
 
 async function facebookAdsApi(body) {
   const response = await fetch('/api/facebook-ads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -127,6 +130,7 @@ export default function FacebookAdsPage() {
   const [booking, setBooking] = useState(null), [booked, setBooked] = useState(null);
   const [converting, setConverting] = useState(null), [converted, setConverted] = useState(null);
   const [emailFor, setEmailFor] = useState(null), [importing, setImporting] = useState(false);
+  const [campaigns, setCampaigns] = useState([]), [showCampaigns, setShowCampaigns] = useState(false), [sessionOpen, setSessionOpen] = useState(false);
   // ?source=LOST2026 (old /operations/prospection links) preselects the source filter.
   const [params] = useSearchParams();
   const [sourceFilter, setSourceFilter] = useState(() => params.get('source')?.toUpperCase() || 'all');
@@ -141,6 +145,14 @@ export default function FacebookAdsPage() {
     finally { if (!signal?.aborted) setLoading(false); }
   }, []);
   useEffect(() => { const controller = new AbortController(); refresh(controller.signal); return () => controller.abort(); }, [refresh]);
+  // Smart Prospection campaigns (admin-configured; agents see their own active one).
+  const loadCampaigns = useCallback(async () => {
+    try {
+      const response = await fetch('/api/smart-prospection'); const result = await response.json();
+      if (response.ok) setCampaigns(result.campaigns);
+    } catch { /* the CRM still works without campaigns */ }
+  }, []);
+  useEffect(() => { loadCampaigns(); }, [loadCampaigns]);
 
   // Bookings and Students, to show who is booked and who already exists as a student.
   const [bookings, setBookings] = useState([]), [students, setStudents] = useState([]);
@@ -243,6 +255,18 @@ export default function FacebookAdsPage() {
     const match = matchOf(lead);
     return [lead.id, { booked: match.bookings.length > 0, converted: !!(lead.convertedStudentId || match.existing) }];
   })), [leads, matchOf]);
+  const myCampaign = useMemo(() => campaigns.find(campaign => campaign.status === 'Active' && campaign.agents.some(agent => agent.id === user?.id)), [campaigns, user]);
+  const bookedIds = useMemo(() => new Set([...flags].filter(([, flag]) => flag.booked).map(([id]) => id)), [flags]);
+  // Bookings created today (Tunis) on each agent's assigned leads.
+  const bookedTodayByAgent = useMemo(() => {
+    const today = tunisDay(new Date().toISOString()), counts = new Map();
+    for (const lead of leads) {
+      if (!lead.assignedToId) continue;
+      const count = matchOf(lead).bookings.filter(b => b.createdTime && tunisDay(b.createdTime) === today).length;
+      if (count) counts.set(lead.assignedToId, (counts.get(lead.assignedToId) || 0) + count);
+    }
+    return counts;
+  }, [leads, matchOf]);
   const tabLeads = useMemo(() => bySource.filter(lead => statusTab === 'all' || (statusTab === NO_STATUS ? !STATUSES.includes(lead.status) : lead.status === statusTab)), [bySource, statusTab]);
   const tabMetrics = useMemo(() => ({
     total: tabLeads.length,
@@ -276,11 +300,18 @@ export default function FacebookAdsPage() {
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="ml-auto flex flex-wrap gap-2">
         <button type="button" aria-expanded={showDashboard} aria-controls="fb-dashboard" className={`${buttonClass} gap-2 ${showDashboard ? 'border-brand text-brand' : ''}`} onClick={() => setShowDashboard(value => !value)}><ChartBarIcon size={18} />{showDashboard ? 'Masquer le tableau de bord' : 'Tableau de bord'}</button>
+        {user?.isAdmin && <button type="button" aria-expanded={showCampaigns} aria-controls="sp-campaigns" className={`${buttonClass} ${showCampaigns ? 'border-brand text-brand' : ''}`} onClick={() => setShowCampaigns(value => !value)}>Campagnes</button>}
+        {canWrite && myCampaign && <button type="button" className={`${primaryClass} gap-2`} onClick={() => { setNotice(''); setSessionOpen(true); }}><PhoneIcon size={18} />Smart Prospection</button>}
         {canWrite && <button type="button" className={buttonClass} onClick={() => { setNotice(''); setImporting(true); }}>Importer Excel</button>}
         {canWrite && <button type="button" className={`${primaryClass} gap-2`} onClick={() => { setForm(emptyFacebookLead()); setFormError(''); setAdding(true); }}><PlusIcon size={18} />Ajouter</button>}
       </div>
     </div>
 
+    {sessionOpen && myCampaign ? <SmartSession campaign={myCampaign} leads={leads} booked={bookedIds} bookedToday={bookedTodayByAgent.get(user.id) || 0} currentUser={user}
+      onLeadSaved={({ lead, call }) => setLeads(previous => previous.map(item => item.id === lead.id ? { ...lead, history: [call, ...(item.history || [])] } : item))}
+      onBook={openBooking} onWhatsApp={setWhatsappFor} onClose={() => setSessionOpen(false)} /> : <>
+    {showCampaigns && user?.isAdmin && <CampaignsPanel campaigns={campaigns} leads={leads} sources={sources} booked={bookedIds} bookedTodayByAgent={bookedTodayByAgent}
+      onChanged={() => { loadCampaigns(); refresh(); }} />}
     {showDashboard && <div id="fb-dashboard"><FacebookAdsDashboard leads={leads} loading={loading} /></div>}
 
     <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filtrer par source">
@@ -366,6 +397,7 @@ export default function FacebookAdsPage() {
         </table>
       </div>}
     {filtered.length > 0 && <Pagination {...pagination} onPageChange={pagination.setPage} onPageSizeChange={pagination.setPageSize} />}
+    </>}
     {whatsappFor && <WhatsAppCheckModal lead={whatsappFor} canWrite={canWrite} onClose={() => setWhatsappFor(null)}
       onSaved={lead => setLeads(previous => previous.map(item => item.id === lead.id ? { ...lead, history: item.history } : item))} />}
     {viewingHistory && <Modal title="Historique des contacts" subtitle={`${label(viewingHistory)} · ${viewingHistory.phone}`} onClose={() => setViewingHistory(null)}>

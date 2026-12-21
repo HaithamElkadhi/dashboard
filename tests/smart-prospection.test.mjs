@@ -145,3 +145,8 @@ test('pickAssignee picks least loaded agent', async () => {
   assert.deepEqual(picked.agent, BILEL);
   assert.equal(load.get(BILEL.id), 2);
 });
+
+test('a follow-up called today waits until tomorrow', () => {
+  const calledToday = lead('recToday', { status: 'Hésite', history: [call({ status: 'Hésite', at: hoursAgo(1) })] });
+  assert.deepEqual(queueOf([calledToday]), []);
+});

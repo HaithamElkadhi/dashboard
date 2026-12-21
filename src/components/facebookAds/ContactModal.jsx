@@ -21,7 +21,7 @@ async function loadUsers() {
   return usersCache;
 }
 
-export default function ContactModal({ lead, currentUser, onClose, onSaved }) {
+export default function ContactModal({ lead, currentUser, defaultAssigneeId, onClose, onSaved }) {
   const [reachable, setReachable] = useState(null);
   const [detail, setDetail] = useState(null);
   const [recallDate, setRecallDate] = useState(tomorrow);
@@ -43,10 +43,11 @@ export default function ContactModal({ lead, currentUser, onClose, onSaved }) {
       setUsers(list);
       // Default: the person who registered the number, else whoever is contacting.
       const registrant = list.find(user => user.id === lead.registeredById) || list.find(user => user.displayName === lead.registeredBy);
-      setAssignee(previous => previous || registrant?.id || currentUser?.id || '');
+      const preferred = defaultAssigneeId && list.find(user => user.id === defaultAssigneeId);
+      setAssignee(previous => previous || preferred?.id || registrant?.id || currentUser?.id || '');
     }).catch(err => active && setError(err.message));
     return () => { active = false; };
-  }, [recall, users.length, lead, currentUser]);
+  }, [recall, users.length, lead, currentUser, defaultAssigneeId]);
 
   const chooseReachable = value => { setReachable(value); setDetail(null); setError(''); };
 
