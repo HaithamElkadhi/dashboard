@@ -12,7 +12,7 @@ export async function smartProspectionApi(body) {
 
 const statusClass = status => status === 'Active' ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
   : status === 'En pause' ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-border bg-canvas text-text-muted';
-const emptyForm = source => ({ name: '', source: source || '', agents: [], goalCalls: 40, goalInterested: 5, start: new Date().toLocaleDateString('sv-SE'), end: '', status: 'Active' });
+const emptyForm = source => ({ name: '', source: source || '', agents: [], goalCalls: 40, goalInterested: 5, start: new Date().toLocaleDateString('sv-SE'), end: '', status: 'Active', mode: 'auto', includeRecalls: true });
 
 function CampaignForm({ initial, campaigns, sources, users, onClose, onSaved }) {
   const [form, setForm] = useState(initial);
@@ -47,6 +47,11 @@ function CampaignForm({ initial, campaigns, sources, users, onClose, onSaved }) 
         <Field label="Statut"><select className={inputClass} value={form.status} onChange={set('status')}>
           {CAMPAIGN_STATUSES.map(status => <option key={status} value={status}>{status}</option>)}
         </select></Field>
+        <Field label="Répartition"><select className={inputClass} value={form.mode} onChange={set('mode')}>
+          <option value="auto">Automatique (leads répartis entre les agents)</option>
+          <option value="manual">Manuelle (j’assigne les clients moi-même)</option>
+        </select></Field>
+        <label className="flex items-center gap-2 self-end pb-2.5 text-sm"><input type="checkbox" checked={form.includeRecalls} onChange={event => setForm(previous => ({ ...previous, includeRecalls: event.target.checked }))} />Inclure les rappels dans la file</label>
       </div>
       <fieldset className="space-y-2">
         <legend className="text-sm font-medium text-text-strong">Agents *</legend>
@@ -57,7 +62,9 @@ function CampaignForm({ initial, campaigns, sources, users, onClose, onSaved }) 
           </label>)}
         </div>
       </fieldset>
-      <p className="text-xs text-text-muted">Quand la campagne est active, les leads ouverts de la source sont répartis équitablement entre les agents. Un agent retiré voit ses leads ouverts confiés aux autres.</p>
+      <p className="text-xs text-text-muted">{form.mode === 'manual'
+        ? 'Répartition manuelle : rien n’est réparti automatiquement. Assignez les clients depuis la liste du CRM (cases à cocher, filtre sur la source). Un agent retiré voit ses leads désassignés.'
+        : 'Quand la campagne est active, les leads ouverts de la source sont répartis équitablement entre les agents. Un agent retiré voit ses leads ouverts confiés aux autres.'}</p>
       <ErrorMessage>{error}</ErrorMessage>
       <div className="flex justify-end gap-2"><button type="button" className={buttonClass} disabled={busy} onClick={onClose}>Annuler</button><button type="submit" className={primaryClass} disabled={busy}>{busy ? 'Enregistrement…' : 'Enregistrer'}</button></div>
     </form>
@@ -101,7 +108,7 @@ export default function CampaignsPanel({ campaigns, leads, sources, booked, book
       const agentNames = new Set(campaign.agents.map(agent => agent.name));
       for (const agent of campaign.agents) {
         const stats = dayStats(calls, { agentId: agent.id, day: today, bookedToday: bookedTodayByAgent.get(agent.id) || 0 });
-        result.set(`${campaign.id}|${agent.id}`, { ...stats, remaining: buildQueue(sourceLeads, { agent, now, nowMs, booked, agentNames }).length });
+        result.set(`${campaign.id}|${agent.id}`, { ...stats, remaining: buildQueue(sourceLeads, { agent, now, nowMs, booked, agentNames, includeRecalls: campaign.includeRecalls }).length });
       }
     }
     return result;
@@ -123,6 +130,8 @@ export default function CampaignsPanel({ campaigns, leads, sources, booked, book
         <h3 className="font-semibold text-text-strong">{campaign.name}</h3>
         <span className="rounded-md border border-violet-200 bg-violet-50 px-2 py-0.5 text-xs font-bold text-violet-800">{campaign.source}</span>
         <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${statusClass(campaign.status)}`}>{campaign.status}</span>
+        {campaign.mode === 'manual' && <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-800">Manuelle</span>}
+        {!campaign.includeRecalls && <span className="rounded-full border border-border bg-canvas px-2 py-0.5 text-xs font-semibold text-text-muted">Sans rappels</span>}
         <span className="text-xs text-text-muted">Objectif : {campaign.goalCalls} appels{campaign.goalInterested ? ` · ${campaign.goalInterested} intéressés` : ''} / jour / agent</span>
         <button type="button" className={`${buttonClass} ml-auto !min-h-8 !py-1 text-xs`} onClick={() => { setNotice(''); setEditing({ ...campaign }); }}>Modifier</button>
       </div>

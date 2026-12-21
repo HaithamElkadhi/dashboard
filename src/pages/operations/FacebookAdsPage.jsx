@@ -20,7 +20,7 @@ import { facebookLeadToLeadForm, emptyFacebookLead, LOST_SOURCE, normalizeFacebo
 import WhatsAppCheckModal from '../../components/facebookAds/WhatsAppCheckModal.jsx';
 import ImportModal from '../../components/facebookAds/ImportModal.jsx';
 import EmailModal from '../../components/prospection/EmailModal.jsx';
-import CampaignsPanel from '../../components/smartProspection/CampaignsPanel.jsx';
+import CampaignsPanel, { smartProspectionApi } from '../../components/smartProspection/CampaignsPanel.jsx';
 import SmartSession from '../../components/smartProspection/SmartSession.jsx';
 import { tunisDay, isRunning } from '../../lib/smartProspection.js';
 
@@ -131,6 +131,8 @@ export default function FacebookAdsPage() {
   const [converting, setConverting] = useState(null), [converted, setConverted] = useState(null);
   const [emailFor, setEmailFor] = useState(null), [importing, setImporting] = useState(false);
   const [campaigns, setCampaigns] = useState([]), [showCampaigns, setShowCampaigns] = useState(false), [sessionOpen, setSessionOpen] = useState(false);
+  // Manual assignment (admin): selected lead ids, the "Assigné à" filter and the target agent.
+  const [selected, setSelected] = useState(() => new Set()), [assignedFilter, setAssignedFilter] = useState('all'), [assignTo, setAssignTo] = useState(''), [assigning, setAssigning] = useState(false);
   // ?source=LOST2026 (old /operations/prospection links) preselects the source filter.
   const [params] = useSearchParams();
   const [sourceFilter, setSourceFilter] = useState(() => params.get('source')?.toUpperCase() || 'all');
@@ -286,14 +288,34 @@ export default function FacebookAdsPage() {
       if (activityRange === 'none') return !at;
       return !since || (!!at && new Date(at) >= since);
     };
-    const rows = tabLeads.filter(lead => keep(bookedFilter, flags.get(lead.id)?.booked) && keep(convertedFilter, flags.get(lead.id)?.converted) && inRange(lead)
+    const assignedOk = lead => assignedFilter === 'all' || (assignedFilter === 'none' ? !lead.assignedToId : lead.assignedToId === assignedFilter);
+    const rows = tabLeads.filter(lead => assignedOk(lead) && keep(bookedFilter, flags.get(lead.id)?.booked) && keep(convertedFilter, flags.get(lead.id)?.converted) && inRange(lead)
       && (`${lead.source} ${lead.phone} ${lead.email} ${lead.lastName} ${lead.firstName} ${lead.city}`.toLowerCase().includes(q)
         || (qPhone && stripPhone(lead.phone).includes(qPhone))));
     // Most recent activity first; leads never contacted go last, newest added first.
     if (sortBy === 'activity') rows.sort((a, b) => lastActivityAt(b).localeCompare(lastActivityAt(a)) || (b.createdAt || '').localeCompare(a.createdAt || ''));
     return rows;
-  }, [tabLeads, flags, query, bookedFilter, convertedFilter, sortBy, activityRange]);
-  const pagination = usePagination(filtered, { resetKey: `${sourceFilter}|${statusTab}|${query}|${bookedFilter}|${convertedFilter}|${sortBy}|${activityRange}` });
+  }, [tabLeads, flags, query, bookedFilter, convertedFilter, sortBy, activityRange, assignedFilter]);
+  const pagination = usePagination(filtered, { resetKey: `${sourceFilter}|${statusTab}|${query}|${bookedFilter}|${convertedFilter}|${sortBy}|${activityRange}|${assignedFilter}` });
+  // Agents seen on leads, for the "Assigné à" filter.
+  const assignees = useMemo(() => [...new Map(leads.filter(lead => lead.assignedToId).map(lead => [lead.assignedToId, lead.assignedTo || lead.assignedToId]))].sort((a, b) => a[1].localeCompare(b[1], 'fr')), [leads]);
+  // Assignment targets: agents of the running campaign of the selected source.
+  const sourceCampaign = useMemo(() => sourceFilter === 'all' ? null : campaigns.find(campaign => isRunning(campaign) && campaign.source === sourceFilter), [campaigns, sourceFilter]);
+  useEffect(() => { setSelected(new Set()); setAssignTo(''); }, [sourceFilter]);
+  const visibleIds = filtered.map(lead => lead.id);
+  const allSelected = visibleIds.length > 0 && visibleIds.every(id => selected.has(id));
+  const toggleSelected = id => setSelected(previous => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  async function assignSelected(agentId) {
+    if (assigning || !selected.size) return;
+    setAssigning(true); setError(''); setNotice('');
+    try {
+      const { assigned } = await smartProspectionApi({ action: 'assign', leadIds: [...selected], agentId });
+      const agent = agentId && sourceCampaign?.agents.find(item => item.id === agentId);
+      setNotice(agent ? `${assigned} client(s) assigné(s) à ${agent.name}.` : `${assigned} client(s) désassigné(s).`);
+      setSelected(new Set());
+      refresh();
+    } catch (err) { setError(err.message); } finally { setAssigning(false); }
+  }
   const percent = count => tabMetrics.total ? ` · ${Math.round((count / tabMetrics.total) * 100)} %` : '';
 
   return <div className="mx-auto max-w-[1500px] space-y-5 px-4 py-5 sm:px-6">
@@ -349,6 +371,10 @@ export default function FacebookAdsPage() {
       <select aria-label="Filtrer par conversion" value={convertedFilter} onChange={event => setConvertedFilter(event.target.value)} className={`${inputClass} sm:w-44`}>
         <option value="all">Conversion : tous</option><option value="yes">Converti</option><option value="no">Non converti</option>
       </select>
+ {user?.isAdmin && <select aria-label="Filtrer par agent assigné" value={assignedFilter} onChange={event => setAssignedFilter(event.target.value)} className={`${inputClass} sm:w-48`}>
+        <option value="all">Assigné à : tous</option><option value="none">Non assignés</option>
+        {assignees.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </select>}
       <select aria-label="Filtrer par activité" value={activityRange} onChange={event => setActivityRange(event.target.value)} className={`${inputClass} sm:w-48`}>
         <option value="all">Activité : toutes</option><option value="today">Aujourd’hui</option><option value="week">Cette semaine</option><option value="month">Ce mois</option><option value="none">Jamais contacté</option>
       </select>
@@ -362,18 +388,34 @@ export default function FacebookAdsPage() {
     {converted && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{converted.name} ajouté comme lead dans Students.{converted.id && <> <Link to={`/prospects?open=${converted.id}`} className="font-medium underline">Voir la fiche</Link></>}</p>}
     {booked && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Booking créé pour {booked.studentName || 'ce lead'}. <Link to={`/bookings?booking=${booked.id}`} className="font-medium underline">Voir le booking</Link></p>}
     <p className="text-sm text-text-muted">{filtered.length} leads{loading ? ' · Chargement…' : ''}</p>
+    {user?.isAdmin && selected.size > 0 && <div role="region" aria-label="Assignation" className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-brand/30 bg-brand/5 p-3">
+      <span className="text-sm font-semibold text-text-strong">{selected.size} sélectionné(s)</span>
+      {sourceCampaign ? <>
+        <select aria-label="Agent" value={assignTo} onChange={event => setAssignTo(event.target.value)} className={`${inputClass} sm:w-48`}>
+          <option value="">Choisir un agent…</option>
+          {sourceCampaign.agents.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+        </select>
+        <button type="button" className={primaryClass} disabled={!assignTo || assigning} onClick={() => assignSelected(assignTo)}>{assigning ? 'Assignation…' : 'Assigner'}</button>
+      </> : <span className="text-sm text-text-muted">Choisissez une source qui a une campagne en cours pour assigner.</span>}
+      <button type="button" className={buttonClass} disabled={assigning} onClick={() => assignSelected(null)}>Retirer l’assignation</button>
+      <button type="button" className={`${buttonClass} ml-auto`} onClick={() => setSelected(new Set())}>Désélectionner</button>
+    </div>}
     {!loading && !filtered.length ? <p className="rounded-xl border border-border bg-surface p-8 text-center text-text-muted">{!leads.length ? 'Aucun lead pour l’instant.' : query.trim() || bookedFilter !== 'all' || convertedFilter !== 'all' || activityRange !== 'all' ? 'Aucun lead ne correspond à la recherche ou aux filtres.' : 'Aucun lead dans cet onglet.'}</p> :
       <div className="overflow-x-auto rounded-xl border border-border bg-surface">
         <table className="w-full min-w-[1180px] text-left text-sm">
           <thead className="bg-canvas text-xs uppercase text-text-muted"><tr>
+            {user?.isAdmin && <th className="px-3 py-3"><input type="checkbox" aria-label="Tout sélectionner (leads filtrés)" checked={allSelected}
+              onChange={() => setSelected(allSelected ? new Set() : new Set(visibleIds))} /></th>}
             {['Source', 'Téléphone', 'Nom et prénom', 'Ville', 'Statut / Qualification', 'Booking', 'Historique', 'Ajouté par', ...(canWrite ? ['Actions'] : [])].map(label => <th key={label} className="px-4 py-3 font-medium">{label}</th>)}
           </tr></thead>
           <tbody className="divide-y divide-border">
-            {pagination.pageItems.map(lead => <tr key={lead.id}>
+            {pagination.pageItems.map(lead => <tr key={lead.id} className={selected.has(lead.id) ? 'bg-brand/5' : undefined}>
+              {user?.isAdmin && <td className="px-3 py-3"><input type="checkbox" aria-label={`Sélectionner ${label(lead)}`} checked={selected.has(lead.id)} onChange={() => toggleSelected(lead.id)} /></td>}
               <td className="px-4 py-3"><span className={`inline-flex rounded-md border px-2 py-0.5 text-xs font-bold tracking-wide ${sourceBadge(lead.source)}`} title={SOURCE_NAMES[lead.source] || lead.source}>{lead.source}</span><p className="mt-1 whitespace-nowrap text-xs text-text-muted">{displayDate(lead.createdAt)}</p></td>
               <td className="px-4 py-3 font-medium text-text-strong"><a href={`tel:${lead.phone.replace(/[^\d+]/g, '')}`} className="whitespace-nowrap hover:underline">{lead.phone}</a>{lead.email && <p className="max-w-52 truncate text-xs font-normal text-text-muted" title={lead.email}>{lead.email}</p>}</td>
               <td className="px-4 py-3">
                 <p className="font-medium text-text-strong">{[lead.firstName, lead.lastName].filter(Boolean).join(' ') || '—'}</p>
+                {lead.assignedTo && <p className="mt-0.5 text-xs font-medium text-violet-700">→ {lead.assignedTo}</p>}
                 {(lead.age != null || lead.diplomas?.length > 0) && <p className="mt-0.5 text-xs text-text-muted">{[lead.age != null && `${lead.age} ans`, ...(lead.diplomas || [])].filter(Boolean).join(' · ')}</p>}
               </td>
               <td className="px-4 py-3">{lead.city || '—'}</td>

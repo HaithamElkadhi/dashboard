@@ -30,8 +30,8 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
   useEffect(() => { const timer = setInterval(() => onRefresh(), 180000); return () => clearInterval(timer); }, [onRefresh]);
   const agentNames = useMemo(() => new Set(campaign.agents.map(item => item.name)), [campaign.agents]);
   const [skipped, setSkipped] = useState([]), [contacting, setContacting] = useState(null), [finished, setFinished] = useState(false), [notice, setNotice] = useState('');
-  const queue = useMemo(() => buildQueue(leads.filter(lead => lead.source === campaign.source), { agent, now: tunisNow(), nowMs: Date.now(), booked, agentNames }),
-    [leads, campaign.source, agent, booked, agentNames, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const queue = useMemo(() => buildQueue(leads.filter(lead => lead.source === campaign.source), { agent, now: tunisNow(), nowMs: Date.now(), booked, agentNames, includeRecalls: campaign.includeRecalls }),
+    [leads, campaign.source, campaign.includeRecalls, agent, booked, agentNames, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   // Skipped leads go to the end of this session's queue.
   const ordered = useMemo(() => [...queue.filter(item => !skipped.includes(item.lead.id)), ...skipped.map(id => queue.find(item => item.lead.id === id)).filter(Boolean)], [queue, skipped]);
   const current = ordered[0];
