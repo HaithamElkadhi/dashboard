@@ -1,0 +1,118 @@
+import { requireUser, checkOrigin, authError, sendAuthError } from './auth.js';
+import {
+  FACEBOOK_ADS_BASE, FACEBOOK_ADS_TABLE, FACEBOOK_ADS_FIELDS as F, FACEBOOK_CALLS_TABLE,
+  facebookLeadFromRecord, callFromRecord, normalizeSource,
+} from '../../src/lib/facebookAds.js';
+import { CAMPAIGNS_TABLE, CAMPAIGN_FIELDS as K, campaignFromRecord, campaignError, isOpenLead, distribute } from '../../src/lib/smartProspection.js';
+
+const recordId = value => /^rec[A-Za-z0-9]{14}$/.test(value || '');
+const cleanAgents = agents => (Array.isArray(agents) ? agents : [])
+  .filter(agent => recordId(agent?.id)).map(agent => ({ id: agent.id, name: String(agent.name || '').trim().slice(0, 100) }))
+  .filter((agent, index, list) => list.findIndex(other => other.id === agent.id) === index);
+const day = value => (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '');
+
+function campaignInput(input = {}) {
+  return {
+    name: String(input.name || '').trim().slice(0, 100), source: normalizeSource(input.source), agents: cleanAgents(input.agents),
+    goalCalls: Number(input.goalCalls), goalInterested: Number(input.goalInterested || 0),
+    start: day(input.start), end: day(input.end), status: input.status,
+  };
+}
+const campaignFields = campaign => ({
+  [K.name]: campaign.name, [K.source]: campaign.source, [K.agents]: JSON.stringify(campaign.agents),
+  [K.goalCalls]: campaign.goalCalls, [K.goalInterested]: campaign.goalInterested,
+  [K.start]: campaign.start || null, [K.end]: campaign.end || null, [K.status]: campaign.status,
+});
+
+export default async function smartProspection(req, res, env = process.env) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!['GET', 'POST'].includes(req.method)) return res.status(405).json({ error: 'Method not allowed.' });
+  try {
+    const { user } = await requireUser(req, env);
+    if (req.method === 'POST') {
+      checkOrigin(req, env);
+      if (!user.isAdmin) throw authError(403, 'Accès réservé aux administrateurs.');
+    }
+    const token = env.AIRTABLE_PROSPECTION_TOKEN || env.AIRTABLE_API_KEY;
+    if (!token) throw authError(503, 'Connexion Airtable non configurée.');
+    const request = async (path, method = 'GET', body) => {
+      const response = await fetch(`https://api.airtable.com/v0/${FACEBOOK_ADS_BASE}/${path}`, {
+        method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(20000),
+      });
+      if (!response.ok) throw authError(503, response.status === 403 ? 'Le token Airtable doit avoir accès à la base Prospection.' : 'Airtable indisponible. Réessayez.');
+      return response.json();
+    };
+    const listRecords = async table => {
+      const records = []; let offset;
+      do {
+        const query = new URLSearchParams({ pageSize: '100', returnFieldsByFieldId: 'true' });
+        if (offset) query.set('offset', offset);
+        const page = await request(`${table}?${query}`);
+        records.push(...page.records); offset = page.offset;
+      } while (offset);
+      return records;
+    };
+    const campaigns = async () => (await listRecords(CAMPAIGNS_TABLE)).map(campaignFromRecord);
+    if (req.method === 'GET') return res.json({ campaigns: await campaigns() });
+
+    // Leads with their call history (newest first), as the CRM page sees them.
+    const leadsWithHistory = async () => {
+      const [leadRecords, callRecords] = await Promise.all([listRecords(FACEBOOK_ADS_TABLE), listRecords(FACEBOOK_CALLS_TABLE)]);
+      const history = new Map();
+      for (const call of callRecords.map(callFromRecord)) {
+        if (!history.has(call.leadId)) history.set(call.leadId, []);
+        history.get(call.leadId).push(call);
+      }
+      for (const entries of history.values()) entries.sort((a, b) => b.at.localeCompare(a.at));
+      return leadRecords.map(facebookLeadFromRecord).map(lead => ({ ...lead, history: history.get(lead.id) || [] }));
+    };
+    const assign = async (assignments, campaign) => {
+      const records = [...assignments].map(([id, agent]) => ({ id, fields: { [F.assignedToId]: agent.id, [F.assignedTo]: agent.name, [F.campaignId]: campaign.id } }));
+      for (let index = 0; index < records.length; index += 10)
+        await request(FACEBOOK_ADS_TABLE, 'PATCH', { typecast: false, records: records.slice(index, index + 10) });
+      return records.length;
+    };
+    const share = (leadIds, agents, leads, campaign) => {
+      try {
+        const load = new Map(agents.map(agent => [agent.id, leads.filter(lead => lead.campaignId === campaign.id && lead.assignedToId === agent.id && !leadIds.includes(lead.id)).length]));
+        return distribute(leadIds, agents, load);
+      } catch (error) { throw authError(400, error.message); }
+    };
+    // Active campaign: every open lead of its source that is not yet with one of its agents.
+    const rebalance = async campaign => {
+      if (campaign.status !== 'Active') return 0;
+      const leads = (await leadsWithHistory()).filter(lead => lead.source === campaign.source && isOpenLead(lead));
+      const agentIds = new Set(campaign.agents.map(agent => agent.id));
+      const pending = leads.filter(lead => lead.campaignId !== campaign.id || !agentIds.has(lead.assignedToId)).map(lead => lead.id);
+      if (!pending.length) return 0;
+      return assign(share(pending, campaign.agents, leads, campaign), campaign);
+    };
+
+    const body = req.body || {};
+    if (!['create', 'update', 'reassign'].includes(body.action)) throw authError(400, 'Action inconnue.');
+    const existing = await campaigns();
+    if (body.action === 'reassign') {
+      const campaign = existing.find(item => item.id === body.id);
+      if (!campaign) throw authError(404, 'Campagne introuvable.');
+      const others = campaign.agents.filter(agent => agent.id !== body.fromAgentId);
+      if (!others.length) throw authError(400, 'Aucun agent pour recevoir les leads.');
+      const leads = await leadsWithHistory();
+      const moving = leads.filter(lead => lead.campaignId === campaign.id && lead.assignedToId === body.fromAgentId && isOpenLead(lead)
+        && (!body.onlyNew || !lead.history.length)).map(lead => lead.id);
+      return res.json({ moved: await assign(share(moving, others, leads, campaign), campaign) });
+    }
+
+    const input = campaignInput(body.campaign);
+    if (body.action === 'update' && !existing.some(item => item.id === body.id)) throw authError(404, 'Campagne introuvable.');
+    const invalid = campaignError({ ...input, id: body.action === 'update' ? body.id : undefined }, { campaigns: existing });
+    if (invalid) throw authError(400, invalid);
+    const saved = body.action === 'create'
+      ? await request(CAMPAIGNS_TABLE, 'POST', { typecast: false, returnFieldsByFieldId: true, records: [{ fields: { ...campaignFields(input), [K.createdBy]: user.displayName } }] })
+      : await request(CAMPAIGNS_TABLE, 'PATCH', { typecast: false, returnFieldsByFieldId: true, records: [{ id: body.id, fields: campaignFields(input) }] });
+    const campaign = campaignFromRecord(saved.records[0]);
+    return res.json({ campaign, assigned: await rebalance(campaign) });
+  } catch (error) {
+    return sendAuthError(res, error);
+  }
+}

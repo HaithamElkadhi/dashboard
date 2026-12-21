@@ -1,0 +1,110 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import handler from '../api/_lib/smart-prospection.js';
+import { CAMPAIGNS_TABLE, CAMPAIGN_FIELDS as K } from '../src/lib/smartProspection.js';
+import { FACEBOOK_ADS_TABLE, FACEBOOK_ADS_FIELDS as F, FACEBOOK_CALLS_TABLE, FACEBOOK_CALL_FIELDS as C } from '../src/lib/facebookAds.js';
+
+const originalFetch = globalThis.fetch;
+test.afterEach(() => { globalThis.fetch = originalFetch; });
+const env = { AIRTABLE_API_KEY: 'test', APP_ORIGIN: 'https://dashboard.example', NODE_ENV: 'production' };
+const response = () => ({ code: 200, setHeader() {}, status(code) { this.code = code; return this; }, json(body) { this.body = body; } });
+const request = (body, method = 'POST') => ({ method, url: '/api/smart-prospection', headers: { host: 'dashboard.example', origin: env.APP_ORIGIN, cookie: 'jeexpert_session=' + 'ab'.repeat(32) }, body });
+
+const AMEL = { id: 'recAmelAAAAAAAAAA', name: 'Amel' };
+const BILEL = { id: 'recBilelAAAAAAAAA', name: 'Bilel' };
+const campaignRecord = (id, extra = {}) => ({ id, fields: { [K.name]: 'FB01', [K.source]: 'FB01', [K.agents]: JSON.stringify([AMEL, BILEL]), [K.goalCalls]: 40, [K.status]: 'Active', ...extra } });
+const leadRecord = (id, extra = {}) => ({ id, fields: { [F.phone]: '+21622333444', [F.source]: 'FB01', ...extra } });
+
+function mock({ role = 'Admin', campaigns = [], leads = [], calls = [] } = {}) {
+  const writes = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const path = String(url);
+    if (path.includes('tblJ85bJE0loqwNvU')) return { ok: true, json: async () => ({ records: [{ id: 'recSession', fields: { user: ['recActor'], expires_at: new Date(Date.now() + 60000).toISOString() } }] }) };
+    if (path.endsWith('/recActor')) return { ok: true, json: async () => ({ id: 'recActor', fields: { username: 'boss', display_name: 'Boss', is_active: true, role } }) };
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    if (init.method && init.method !== 'GET') {
+      writes.push({ path, method: init.method, body });
+      return { ok: true, json: async () => ({ records: body.records.map((record, index) => ({ id: record.id || `recNew${index}AAAAAAAA`, fields: record.fields })) }) };
+    }
+    if (path.includes(CAMPAIGNS_TABLE)) return { ok: true, json: async () => ({ records: campaigns }) };
+    if (path.includes(FACEBOOK_CALLS_TABLE)) return { ok: true, json: async () => ({ records: calls }) };
+    if (path.includes(FACEBOOK_ADS_TABLE)) return { ok: true, json: async () => ({ records: leads }) };
+    return { ok: false, status: 404 };
+  };
+  return writes;
+}
+const leadPatches = writes => writes.filter(write => write.path.includes(FACEBOOK_ADS_TABLE)).flatMap(write => write.body.records);
+const newCampaign = { name: 'FB01 – Janvier', source: 'FB01', agents: [AMEL, BILEL], goalCalls: 40, goalInterested: 5, status: 'Active' };
+
+test('any signed-in user can read campaigns', async () => {
+  mock({ role: 'Editor', campaigns: [campaignRecord('recCampAAAAAAAAAA')] });
+  const res = response(); await handler(request(null, 'GET'), res, env);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.campaigns[0].agents.length, 2);
+});
+
+test('non-admin cannot write campaigns', async () => {
+  const writes = mock({ role: 'Editor' });
+  const res = response(); await handler(request({ action: 'create', campaign: newCampaign }), res, env);
+  assert.equal(res.code, 403); assert.equal(writes.length, 0);
+});
+
+test('unknown action is rejected', async () => {
+  mock();
+  const res = response(); await handler(request({ action: 'explode' }), res, env);
+  assert.equal(res.code, 400);
+});
+
+test('a second active campaign on the same source is refused', async () => {
+  const writes = mock({ campaigns: [campaignRecord('recCampAAAAAAAAAA')] });
+  const res = response(); await handler(request({ action: 'create', campaign: newCampaign }), res, env);
+  assert.equal(res.code, 400); assert.match(res.body.error, /active/i); assert.equal(writes.length, 0);
+});
+
+test('creating an active campaign splits the open leads of its source', async () => {
+  const leads = [
+    leadRecord('recL1AAAAAAAAAAAA'), leadRecord('recL2AAAAAAAAAAAA'), leadRecord('recL3AAAAAAAAAAAA'),
+    leadRecord('recNoAAAAAAAAAAAA', { [F.status]: 'Non intéressé' }),
+    leadRecord('recOtherSrcAAAAAA', { [F.source]: 'LOST2026' }),
+  ];
+  const writes = mock({ leads });
+  const res = response(); await handler(request({ action: 'create', campaign: newCampaign }), res, env);
+  assert.equal(res.code, 200, res.body?.error);
+  assert.equal(res.body.assigned, 3);
+  const patches = leadPatches(writes);
+  assert.deepEqual(patches.map(record => record.id).sort(), ['recL1AAAAAAAAAAAA', 'recL2AAAAAAAAAAAA', 'recL3AAAAAAAAAAAA']);
+  assert.ok(patches.every(record => record.fields[F.campaignId] === res.body.campaign.id));
+  const counts = patches.reduce((map, record) => map.set(record.fields[F.assignedToId], (map.get(record.fields[F.assignedToId]) || 0) + 1), new Map());
+  assert.deepEqual([...counts.values()].sort(), [1, 2]);
+});
+
+test('removing an agent hands their open leads to the others', async () => {
+  const camp = 'recCampAAAAAAAAAA';
+  const leads = [
+    leadRecord('recL1AAAAAAAAAAAA', { [F.campaignId]: camp, [F.assignedToId]: AMEL.id, [F.assignedTo]: 'Amel' }),
+    leadRecord('recL2AAAAAAAAAAAA', { [F.campaignId]: camp, [F.assignedToId]: BILEL.id, [F.assignedTo]: 'Bilel' }),
+  ];
+  const writes = mock({ campaigns: [campaignRecord(camp)], leads });
+  const res = response(); await handler(request({ action: 'update', id: camp, campaign: { ...newCampaign, agents: [AMEL] } }), res, env);
+  assert.equal(res.code, 200, res.body?.error);
+  assert.deepEqual(leadPatches(writes).map(record => [record.id, record.fields[F.assignedToId]]), [['recL2AAAAAAAAAAAA', AMEL.id]]);
+});
+
+test('reassign moves only never-called leads when asked', async () => {
+  const camp = 'recCampAAAAAAAAAA';
+  const mine = { [F.campaignId]: camp, [F.assignedToId]: AMEL.id, [F.assignedTo]: 'Amel' };
+  const leads = [leadRecord('recNewAAAAAAAAAAA', mine), leadRecord('recCalledAAAAAAAA', mine)];
+  const calls = [{ id: 'recCallAAAAAAAAAA', fields: { [C.leadId]: 'recCalledAAAAAAAA', [C.reachable]: 'Joignable', [C.detail]: 'Disponible pour parler', [C.calledAt]: '2026-12-20T10:00:00.000Z' } }];
+  const writes = mock({ campaigns: [campaignRecord(camp)], leads, calls });
+  const res = response(); await handler(request({ action: 'reassign', id: camp, fromAgentId: AMEL.id, onlyNew: true }), res, env);
+  assert.equal(res.code, 200, res.body?.error);
+  assert.equal(res.body.moved, 1);
+  assert.deepEqual(leadPatches(writes).map(record => [record.id, record.fields[F.assignedToId]]), [['recNewAAAAAAAAAAA', BILEL.id]]);
+});
+
+test('reassign with no other agent is refused', async () => {
+  const camp = 'recCampAAAAAAAAAA';
+  const writes = mock({ campaigns: [campaignRecord(camp, { [K.agents]: JSON.stringify([AMEL]) })], leads: [leadRecord('recL1AAAAAAAAAAAA', { [F.campaignId]: camp, [F.assignedToId]: AMEL.id })] });
+  const res = response(); await handler(request({ action: 'reassign', id: camp, fromAgentId: AMEL.id }), res, env);
+  assert.equal(res.code, 400); assert.match(res.body.error, /Aucun agent/); assert.equal(writes.length, 0);
+});
