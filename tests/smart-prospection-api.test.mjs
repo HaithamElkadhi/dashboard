@@ -23,6 +23,10 @@ function mock({ role = 'Admin', campaigns = [], leads = [], calls = [] } = {}) {
     if (path.includes('tblJ85bJE0loqwNvU')) return { ok: true, json: async () => ({ records: [{ id: 'recSession', fields: { user: ['recActor'], expires_at: new Date(Date.now() + 60000).toISOString() } }] }) };
     if (path.endsWith('/recActor')) return { ok: true, json: async () => ({ id: 'recActor', fields: { username: 'boss', display_name: 'Boss', is_active: true, role } }) };
     const body = init.body ? JSON.parse(init.body) : undefined;
+    if (init.method === 'DELETE') {
+      writes.push({ path, method: 'DELETE' });
+      return { ok: true, json: async () => ({ deleted: true, id: path.split('/').pop() }) };
+    }
     if (init.method && init.method !== 'GET') {
       writes.push({ path, method: init.method, body });
       return { ok: true, json: async () => ({ records: body.records.map((record, index) => ({ id: record.id || `recNew${index}AAAAAAAA`, fields: record.fields })) }) };
@@ -218,4 +222,42 @@ test('non-admin cannot assign', async () => {
   const writes = mock({ role: 'Editor', leads: [leadRecord('recL1AAAAAAAAAAAA')] });
   const res = response(); await handler(request({ action: 'assign', leadIds: ['recL1AAAAAAAAAAAA'], agentId: null }), res, env);
   assert.equal(res.code, 403); assert.equal(writes.length, 0);
+});
+
+test('deleting a campaign unassigns its leads then removes it', async () => {
+  const camp = 'recCampAAAAAAAAAA';
+  const leads = [
+    leadRecord('recL1AAAAAAAAAAAA', { [F.campaignId]: camp, [F.assignedToId]: AMEL.id }),
+    leadRecord('recL2AAAAAAAAAAAA', { [F.campaignId]: camp, [F.assignedToId]: BILEL.id, [F.status]: 'Non intéressé' }),
+    leadRecord('recL3AAAAAAAAAAAA', { [F.campaignId]: 'recOtherAAAAAAAAA', [F.assignedToId]: AMEL.id }),
+  ];
+  const writes = mock({ campaigns: [campaignRecord(camp)], leads });
+  const res = response(); await handler(request({ action: 'delete', id: camp }), res, env);
+  assert.equal(res.code, 200, res.body?.error);
+  assert.equal(res.body.unassigned, 2);
+  assert.deepEqual(leadPatches(writes).map(record => record.id).sort(), ['recL1AAAAAAAAAAAA', 'recL2AAAAAAAAAAAA']);
+  assert.ok(leadPatches(writes).every(record => record.fields[F.assignedToId] === null && record.fields[F.campaignId] === null));
+  const deletion = writes.at(-1);
+  assert.equal(deletion.method, 'DELETE');
+  assert.ok(deletion.path.endsWith(`${CAMPAIGNS_TABLE}/${camp}`));
+});
+
+test('non-admin cannot delete a campaign', async () => {
+  const writes = mock({ role: 'Editor', campaigns: [campaignRecord('recCampAAAAAAAAAA')] });
+  const res = response(); await handler(request({ action: 'delete', id: 'recCampAAAAAAAAAA' }), res, env);
+  assert.equal(res.code, 403); assert.equal(writes.length, 0);
+});
+
+test('spreading chosen leads evenly between the campaign agents', async () => {
+  const camp = 'recCampAAAAAAAAAA';
+  const leads = [
+    leadRecord('recOwnedAAAAAAAAA', { [F.campaignId]: camp, [F.assignedToId]: AMEL.id }),
+    leadRecord('recL1AAAAAAAAAAAA'), leadRecord('recL2AAAAAAAAAAAA'), leadRecord('recL3AAAAAAAAAAAA'),
+  ];
+  const writes = mock({ campaigns: [campaignRecord(camp, { [K.mode]: 'Manuelle' })], leads });
+  const res = response(); await handler(request({ action: 'assign', leadIds: ['recL1AAAAAAAAAAAA', 'recL2AAAAAAAAAAAA', 'recL3AAAAAAAAAAAA'], agentId: '*' }), res, env);
+  assert.equal(res.code, 200, res.body?.error);
+  assert.equal(res.body.assigned, 3);
+  const counts = leadPatches(writes).reduce((map, record) => map.set(record.fields[F.assignedToId], (map.get(record.fields[F.assignedToId]) || 0) + 1), new Map());
+  assert.equal(counts.get(BILEL.id), 2); assert.equal(counts.get(AMEL.id), 1);
 });
