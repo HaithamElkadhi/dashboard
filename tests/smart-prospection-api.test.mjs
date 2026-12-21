@@ -170,3 +170,52 @@ test('moving a lead to a source without campaign clears its assignment', async (
   assert.equal(patched[F.assignedToId], null);
   assert.equal(patched[F.campaignId], null);
 });
+
+test('a manual campaign assigns nothing on save and stores its options', async () => {
+  const writes = mock({ leads: [leadRecord('recL1AAAAAAAAAAAA')] });
+  const res = response(); await handler(request({ action: 'create', campaign: { ...newCampaign, mode: 'manual', includeRecalls: false } }), res, env);
+  assert.equal(res.code, 200, res.body?.error);
+  assert.equal(res.body.assigned, 0);
+  assert.equal(leadPatches(writes).length, 0);
+  const saved = writes.find(write => write.path.includes(CAMPAIGNS_TABLE)).body.records[0].fields;
+  assert.equal(saved[K.mode], 'Manuelle');
+  assert.equal(saved[K.noRecalls], true);
+});
+
+test('removing an agent from a manual campaign unassigns their open leads', async () => {
+  const camp = 'recCampAAAAAAAAAA';
+  const leads = [leadRecord('recL1AAAAAAAAAAAA', { [F.campaignId]: camp, [F.assignedToId]: BILEL.id, [F.assignedTo]: 'Bilel' })];
+  const writes = mock({ campaigns: [campaignRecord(camp, { [K.mode]: 'Manuelle' })], leads });
+  const res = response(); await handler(request({ action: 'update', id: camp, campaign: { ...newCampaign, mode: 'manual', agents: [AMEL] } }), res, env);
+  assert.equal(res.code, 200, res.body?.error);
+  assert.deepEqual(leadPatches(writes).map(record => [record.id, record.fields[F.assignedToId]]), [['recL1AAAAAAAAAAAA', null]]);
+});
+
+test('admin assigns chosen leads to an agent of the running campaign', async () => {
+  const camp = 'recCampAAAAAAAAAA';
+  const writes = mock({ campaigns: [campaignRecord(camp, { [K.mode]: 'Manuelle' })], leads: [leadRecord('recL1AAAAAAAAAAAA'), leadRecord('recL2AAAAAAAAAAAA')] });
+  const res = response(); await handler(request({ action: 'assign', leadIds: ['recL1AAAAAAAAAAAA', 'recL2AAAAAAAAAAAA'], agentId: BILEL.id }), res, env);
+  assert.equal(res.code, 200, res.body?.error);
+  assert.equal(res.body.assigned, 2);
+  assert.ok(leadPatches(writes).every(record => record.fields[F.assignedToId] === BILEL.id && record.fields[F.assignedTo] === 'Bilel' && record.fields[F.campaignId] === camp));
+});
+
+test('assigning to someone outside the campaign is refused', async () => {
+  const writes = mock({ campaigns: [campaignRecord('recCampAAAAAAAAAA', { [K.agents]: JSON.stringify([AMEL]) })], leads: [leadRecord('recL1AAAAAAAAAAAA')] });
+  const res = response(); await handler(request({ action: 'assign', leadIds: ['recL1AAAAAAAAAAAA'], agentId: BILEL.id }), res, env);
+  assert.equal(res.code, 400); assert.equal(writes.length, 0);
+});
+
+test('unassigning clears the agent and campaign', async () => {
+  const writes = mock({ leads: [leadRecord('recL1AAAAAAAAAAAA', { [F.assignedToId]: AMEL.id, [F.campaignId]: 'recCampAAAAAAAAAA' })] });
+  const res = response(); await handler(request({ action: 'assign', leadIds: ['recL1AAAAAAAAAAAA'], agentId: null }), res, env);
+  assert.equal(res.code, 200, res.body?.error);
+  const [patch] = leadPatches(writes);
+  assert.equal(patch.fields[F.assignedToId], null); assert.equal(patch.fields[F.campaignId], null);
+});
+
+test('non-admin cannot assign', async () => {
+  const writes = mock({ role: 'Editor', leads: [leadRecord('recL1AAAAAAAAAAAA')] });
+  const res = response(); await handler(request({ action: 'assign', leadIds: ['recL1AAAAAAAAAAAA'], agentId: null }), res, env);
+  assert.equal(res.code, 403); assert.equal(writes.length, 0);
+});

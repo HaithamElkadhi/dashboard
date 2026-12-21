@@ -11,6 +11,8 @@ export const CAMPAIGN_FIELDS = Object.freeze({
   end: 'fldhsUmD09vG0rySo',
   status: 'fldxuFBRs3UfEtFB5',
   createdBy: 'fld1HPk1WxQIaTb2T',
+  mode: 'fld5HqruPV2nfzncP', // 'Automatique' (or empty) / 'Manuelle'
+  noRecalls: 'fldopqMVP3jAYyQUW', // checked = recalls stay out of the queue
 });
 export const CAMPAIGN_STATUSES = Object.freeze(['Active', 'En pause', 'Terminée']);
 
@@ -44,6 +46,7 @@ export function campaignFromRecord(record) {
     id: record.id, name: f[K.name] || '', source: f[K.source] || '', agents: parseAgents(f[K.agents]),
     goalCalls: Number.isFinite(f[K.goalCalls]) ? f[K.goalCalls] : 0, goalInterested: Number.isFinite(f[K.goalInterested]) ? f[K.goalInterested] : 0,
     start: f[K.start] || '', end: f[K.end] || '', status: f[K.status] || '', createdBy: f[K.createdBy] || '',
+    mode: f[K.mode] === 'Manuelle' ? 'manual' : 'auto', includeRecalls: f[K.noRecalls] !== true,
   };
 }
 /** '' when the campaign can be saved; otherwise the message to show. */
@@ -90,11 +93,13 @@ const KIND_ORDER = { recall: 0, followup: 1, retry: 2, new: 3 };
 /** The agent's call queue, in the order the calls should be made. `lead.history` is newest first. */
 // `agentNames`: names of the campaign's agents. A recall assigned to anyone else (a non-agent,
 // a former agent) stays with the lead's owner, so a due recall never falls out of every queue.
-export function buildQueue(leads, { agent, now, nowMs, booked = new Set(), agentNames }) {
+// `includeRecalls: false`: leads with a pending recall stay out (the recall lives in the Rappel to-do).
+export function buildQueue(leads, { agent, now, nowMs, booked = new Set(), agentNames, includeRecalls = true }) {
   const items = [];
   for (const lead of leads) {
     if (!isOpenLead(lead) || booked.has(lead.id)) continue;
     const recall = pendingRecall(lead);
+    if (recall && !includeRecalls) continue;
     const recallToAgent = recall?.recallAssignee && (!agentNames || agentNames.has(recall.recallAssignee));
     const owner = recallToAgent ? recall.recallAssignee === agent.name : lead.assignedToId === agent.id;
     if (!owner) continue;
@@ -128,7 +133,7 @@ export function dayStats(calls, { agentId, day, bookedToday = 0 }) {
 
 /** Agent for a new lead of `source`: least loaded agent of its Active campaign, or null. Updates `load`. */
 export function pickAssignee(campaigns, source, load, today = tunisDay(new Date().toISOString())) {
-  const campaign = campaigns.find(item => isRunning(item, today) && item.source === source && item.agents.length);
+  const campaign = campaigns.find(item => isRunning(item, today) && item.mode !== 'manual' && item.source === source && item.agents.length);
   if (!campaign) return null;
   const agent = distribute(['new'], campaign.agents, load).get('new');
   return { campaign, agent };
@@ -137,3 +142,14 @@ export function pickAssignee(campaigns, source, load, today = tunisDay(new Date(
 /** Active, and today (Tunis 'YYYY-MM-DD') within its optional start / end dates. */
 export const isRunning = (campaign, today = tunisDay(new Date().toISOString())) =>
   campaign.status === 'Active' && (!campaign.start || campaign.start <= today) && (!campaign.end || today <= campaign.end);
+
+/** Manual assignment: '' when every lead's source has a running campaign with this agent (null agent = unassign). */
+export function assignError(leads, agentId, campaigns, today = tunisDay(new Date().toISOString())) {
+  if (!agentId) return '';
+  for (const lead of leads) {
+    const campaign = campaigns.find(item => isRunning(item, today) && item.source === lead.source);
+    if (!campaign) return `Aucune campagne en cours pour la source ${lead.source}.`;
+    if (!campaign.agents.some(agent => agent.id === agentId)) return `Cet agent ne fait pas partie de la campagne « ${campaign.name || campaign.source} ».`;
+  }
+  return '';
+}

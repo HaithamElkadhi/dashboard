@@ -3,7 +3,7 @@ import {
   FACEBOOK_ADS_BASE, FACEBOOK_ADS_TABLE, FACEBOOK_ADS_FIELDS as F, FACEBOOK_CALLS_TABLE,
   facebookLeadFromRecord, callFromRecord, normalizeSource,
 } from '../../src/lib/facebookAds.js';
-import { CAMPAIGNS_TABLE, CAMPAIGN_FIELDS as K, campaignFromRecord, campaignError, isOpenLead, distribute } from '../../src/lib/smartProspection.js';
+import { CAMPAIGNS_TABLE, CAMPAIGN_FIELDS as K, campaignFromRecord, campaignError, isOpenLead, distribute, assignError, isRunning } from '../../src/lib/smartProspection.js';
 
 const recordId = value => /^rec[A-Za-z0-9]{14}$/.test(value || '');
 const cleanAgents = agents => (Array.isArray(agents) ? agents : [])
@@ -16,12 +16,14 @@ function campaignInput(input = {}) {
     name: String(input.name || '').trim().slice(0, 100), source: normalizeSource(input.source), agents: cleanAgents(input.agents),
     goalCalls: Number(input.goalCalls), goalInterested: Number(input.goalInterested || 0),
     start: day(input.start), end: day(input.end), status: input.status,
+    mode: input.mode === 'manual' ? 'manual' : 'auto', includeRecalls: input.includeRecalls !== false,
   };
 }
 const campaignFields = campaign => ({
   [K.name]: campaign.name, [K.source]: campaign.source, [K.agents]: JSON.stringify(campaign.agents),
   [K.goalCalls]: campaign.goalCalls, [K.goalInterested]: campaign.goalInterested,
   [K.start]: campaign.start || null, [K.end]: campaign.end || null, [K.status]: campaign.status,
+  [K.mode]: campaign.mode === 'manual' ? 'Manuelle' : 'Automatique', [K.noRecalls]: !campaign.includeRecalls,
 });
 
 export default async function smartProspection(req, res, env = process.env) {
@@ -67,8 +69,11 @@ export default async function smartProspection(req, res, env = process.env) {
       for (const entries of history.values()) entries.sort((a, b) => b.at.localeCompare(a.at));
       return leadRecords.map(facebookLeadFromRecord).map(lead => ({ ...lead, history: history.get(lead.id) || [] }));
     };
+    // agent null = unassign (clears agent and campaign).
     const assign = async (assignments, campaign) => {
-      const records = [...assignments].map(([id, agent]) => ({ id, fields: { [F.assignedToId]: agent.id, [F.assignedTo]: agent.name, [F.campaignId]: campaign.id } }));
+      const records = [...assignments].map(([id, agent]) => ({ id, fields: agent
+        ? { [F.assignedToId]: agent.id, [F.assignedTo]: agent.name, [F.campaignId]: campaign.id }
+        : { [F.assignedToId]: null, [F.assignedTo]: null, [F.campaignId]: null } }));
       for (let index = 0; index < records.length; index += 10)
         await request(FACEBOOK_ADS_TABLE, 'PATCH', { typecast: false, records: records.slice(index, index + 10) });
       return records.length;
@@ -82,6 +87,13 @@ export default async function smartProspection(req, res, env = process.env) {
     // Active campaign: every open lead of its source that is not yet with one of its agents.
     const rebalance = async campaign => {
       if (campaign.status !== 'Active') return 0;
+      if (campaign.mode === 'manual') {
+        // Manual: nothing is dealt out; leads of a removed agent go back to "unassigned".
+        const agentIds = new Set(campaign.agents.map(agent => agent.id));
+        const orphans = (await leadsWithHistory()).filter(lead => lead.campaignId === campaign.id && lead.assignedToId && !agentIds.has(lead.assignedToId) && isOpenLead(lead));
+        await assign(new Map(orphans.map(lead => [lead.id, null])), campaign);
+        return 0;
+      }
       const leads = (await leadsWithHistory()).filter(lead => lead.source === campaign.source && isOpenLead(lead));
       const agentIds = new Set(campaign.agents.map(agent => agent.id));
       const pending = leads.filter(lead => lead.campaignId !== campaign.id || !agentIds.has(lead.assignedToId));
@@ -98,8 +110,33 @@ export default async function smartProspection(req, res, env = process.env) {
     };
 
     const body = req.body || {};
-    if (!['create', 'update', 'reassign'].includes(body.action)) throw authError(400, 'Action inconnue.');
+    if (!['create', 'update', 'reassign', 'assign'].includes(body.action)) throw authError(400, 'Action inconnue.');
     const existing = await campaigns();
+    // Manual assignment of chosen leads (agentId null = unassign).
+    if (body.action === 'assign') {
+      const ids = Array.isArray(body.leadIds) ? [...new Set(body.leadIds)].filter(recordId) : [];
+      if (!ids.length || ids.length > 500) throw authError(400, 'Sélectionnez entre 1 et 500 leads.');
+      const wanted = new Set(ids);
+      const leads = (await listRecords(FACEBOOK_ADS_TABLE)).map(facebookLeadFromRecord).filter(lead => wanted.has(lead.id));
+      if (leads.length !== ids.length) throw authError(404, 'Certains leads sont introuvables.');
+      const agentId = body.agentId || null;
+      const invalid = assignError(leads, agentId, existing);
+      if (invalid) throw authError(400, invalid);
+      if (!agentId) return res.json({ assigned: await assign(new Map(leads.map(lead => [lead.id, null])), {}) });
+      // Grouped by campaign so the writes go out in batches of 10.
+      const groups = new Map();
+      for (const lead of leads) {
+        const campaign = existing.find(item => isRunning(item) && item.source === lead.source);
+        if (!groups.has(campaign.id)) groups.set(campaign.id, { campaign, ids: [] });
+        groups.get(campaign.id).ids.push(lead.id);
+      }
+      let assigned = 0;
+      for (const { campaign, ids: groupIds } of groups.values()) {
+        const agent = campaign.agents.find(item => item.id === agentId);
+        assigned += await assign(new Map(groupIds.map(id => [id, agent])), campaign);
+      }
+      return res.json({ assigned });
+    }
     if (body.action === 'reassign') {
       const campaign = existing.find(item => item.id === body.id);
       if (!campaign) throw authError(404, 'Campagne introuvable.');

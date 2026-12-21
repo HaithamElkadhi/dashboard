@@ -98,7 +98,7 @@ test('distribute with no agents throws', () => {
 
 test('campaignFromRecord parses agents JSON', () => {
   const campaign = campaignFromRecord({ id: 'recCamp', fields: { [K.name]: 'FB01 – Janvier', [K.source]: 'FB01', [K.agents]: JSON.stringify([AMEL]), [K.goalCalls]: 40, [K.status]: 'Active' } });
-  assert.deepEqual(campaign, { id: 'recCamp', name: 'FB01 – Janvier', source: 'FB01', agents: [AMEL], goalCalls: 40, goalInterested: 0, start: '', end: '', status: 'Active', createdBy: '' });
+  assert.deepEqual(campaign, { id: 'recCamp', name: 'FB01 – Janvier', source: 'FB01', agents: [AMEL], goalCalls: 40, goalInterested: 0, start: '', end: '', status: 'Active', createdBy: '', mode: 'auto', includeRecalls: true });
   assert.deepEqual(campaignFromRecord({ id: 'x', fields: { [K.agents]: 'not json' } }).agents, []);
 });
 
@@ -187,4 +187,35 @@ test('isRunning checks status and dates', async () => {
   assert.equal(isRunning(campaign, '2027-01-01'), false);
   assert.equal(isRunning({ ...campaign, status: 'En pause' }, '2026-12-21'), false);
   assert.equal(isRunning({ status: 'Active', start: '', end: '' }, '2026-12-21'), true);
+});
+
+test('campaignFromRecord reads manual mode and recall option', () => {
+  const campaign = campaignFromRecord({ id: 'recCamp', fields: { [K.mode]: 'Manuelle', [K.noRecalls]: true } });
+  assert.equal(campaign.mode, 'manual');
+  assert.equal(campaign.includeRecalls, false);
+});
+
+test('without recalls, a lead with a pending recall leaves the queue', () => {
+  const leads = [
+    lead('recRecall', { history: [call({ detail: 'Rappeler', recallDate: '2026-12-21', recallTime: '09:00', recallAssignee: 'Amel' })] }),
+    lead('recNew'),
+  ];
+  const queue = buildQueue(leads, { agent: AMEL, now: NOW, nowMs: NOW_MS, booked: new Set(), includeRecalls: false });
+  assert.deepEqual(queue.map(item => item.lead.id), ['recNew']);
+});
+
+test('pickAssignee skips manual campaigns', async () => {
+  const { pickAssignee } = await import('../src/lib/smartProspection.js');
+  const manual = { id: 'recCamp', source: 'FB01', status: 'Active', agents: [AMEL], mode: 'manual' };
+  assert.equal(pickAssignee([manual], 'FB01', new Map(), '2026-12-21'), null);
+});
+
+test('assignError checks the agent belongs to the running campaign of each lead source', async () => {
+  const { assignError } = await import('../src/lib/smartProspection.js');
+  const campaigns = [{ id: 'recCamp', source: 'FB01', status: 'Active', agents: [AMEL], start: '', end: '' }];
+  const leads = [{ id: 'recA', source: 'FB01' }, { id: 'recB', source: 'LOST2026' }];
+  assert.equal(assignError([leads[0]], AMEL.id, campaigns, '2026-12-21'), '');
+  assert.match(assignError([leads[0]], BILEL.id, campaigns, '2026-12-21'), /agent/i);
+  assert.match(assignError(leads, AMEL.id, campaigns, '2026-12-21'), /LOST2026/);
+  assert.equal(assignError(leads, null, campaigns, '2026-12-21'), '');
 });
