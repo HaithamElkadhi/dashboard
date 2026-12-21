@@ -93,11 +93,20 @@ export default function CampaignsPanel({ campaigns, leads, sources, booked, book
   }, []);
   const calls = useMemo(() => leads.flatMap(lead => lead.history || []), [leads]);
   const today = tunisDay(new Date().toISOString());
-  const progress = (campaign, agent) => {
-    const stats = dayStats(calls, { agentId: agent.id, day: today, bookedToday: bookedTodayByAgent.get(agent.id) || 0 });
-    const remaining = buildQueue(leads.filter(lead => lead.source === campaign.source), { agent, now: tunisNow(), nowMs: Date.now(), booked }).length;
-    return { ...stats, remaining };
-  };
+  // Per agent of each active campaign: today's counters and what is left in their queue.
+  const progressMap = useMemo(() => {
+    const result = new Map(), now = tunisNow(), nowMs = Date.now();
+    for (const campaign of campaigns.filter(item => item.status === 'Active')) {
+      const sourceLeads = leads.filter(lead => lead.source === campaign.source);
+      const agentNames = new Set(campaign.agents.map(agent => agent.name));
+      for (const agent of campaign.agents) {
+        const stats = dayStats(calls, { agentId: agent.id, day: today, bookedToday: bookedTodayByAgent.get(agent.id) || 0 });
+        result.set(`${campaign.id}|${agent.id}`, { ...stats, remaining: buildQueue(sourceLeads, { agent, now, nowMs, booked, agentNames }).length });
+      }
+    }
+    return result;
+  }, [campaigns, leads, calls, today, bookedTodayByAgent, booked]);
+  const progress = (campaign, agent) => progressMap.get(`${campaign.id}|${agent.id}`);
   const saved = message => { setNotice(message); setEditing(null); setReassigning(null); onChanged(); };
 
   return <section id="sp-campaigns" className="space-y-4 rounded-xl border border-border bg-surface p-4">
@@ -124,7 +133,7 @@ export default function CampaignsPanel({ campaigns, leads, sources, booked, book
             {campaign.agents.map(agent => { const p = progress(campaign, agent); return <tr key={agent.id}>
               <td className="px-2 py-2 font-medium text-text-strong">{agent.name}</td>
               <td className="px-2 py-2"><span className={p.calls >= campaign.goalCalls ? 'font-semibold text-emerald-700' : ''}>{p.calls} / {campaign.goalCalls}</span>
-                <div className="mt-1 h-1.5 w-28 rounded-full bg-canvas"><div className="h-1.5 rounded-full bg-brand" style={{ width: `${Math.min(100, (p.calls / campaign.goalCalls) * 100)}%` }} /></div></td>
+                <div className="mt-1 h-1.5 w-28 rounded-full bg-canvas"><div className="h-1.5 rounded-full bg-brand" style={{ width: `${campaign.goalCalls ? Math.min(100, (p.calls / campaign.goalCalls) * 100) : 0}%` }} /></div></td>
               <td className="px-2 py-2">{p.reached}</td>
               <td className="px-2 py-2">{p.interested}{campaign.goalInterested ? ` / ${campaign.goalInterested}` : ''}</td>
               <td className="px-2 py-2">{p.booked}</td>

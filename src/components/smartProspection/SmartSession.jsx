@@ -21,25 +21,30 @@ function Counter({ label, value, goal }) {
   </div>;
 }
 
-export default function SmartSession({ campaign, leads, booked, bookedToday, currentUser, onLeadSaved, onBook, onWhatsApp, onClose }) {
+export default function SmartSession({ campaign, leads, booked, bookedToday, currentUser, notice: pageNotice, onRefresh, onLeadSaved, onBook, onWhatsApp, onClose }) {
   const agent = useMemo(() => ({ id: currentUser.id, name: currentUser.displayName }), [currentUser]);
   const [tick, setTick] = useState(0);
   // Recalls become due as time passes: recompute the queue every minute.
   useEffect(() => { const timer = setInterval(() => setTick(value => value + 1), 60000); return () => clearInterval(timer); }, []);
+  // Other people's writes (recalls for me, imports, reassignments): reload every 3 minutes.
+  useEffect(() => { const timer = setInterval(() => onRefresh(), 180000); return () => clearInterval(timer); }, [onRefresh]);
+  const agentNames = useMemo(() => new Set(campaign.agents.map(item => item.name)), [campaign.agents]);
   const [skipped, setSkipped] = useState([]), [contacting, setContacting] = useState(null), [finished, setFinished] = useState(false), [notice, setNotice] = useState('');
-  const queue = useMemo(() => buildQueue(leads.filter(lead => lead.source === campaign.source), { agent, now: tunisNow(), nowMs: Date.now(), booked }),
-    [leads, campaign.source, agent, booked, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const queue = useMemo(() => buildQueue(leads.filter(lead => lead.source === campaign.source), { agent, now: tunisNow(), nowMs: Date.now(), booked, agentNames }),
+    [leads, campaign.source, agent, booked, agentNames, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   // Skipped leads go to the end of this session's queue.
   const ordered = useMemo(() => [...queue.filter(item => !skipped.includes(item.lead.id)), ...skipped.map(id => queue.find(item => item.lead.id === id)).filter(Boolean)], [queue, skipped]);
   const current = ordered[0];
-  const stats = dayStats(leads.flatMap(lead => lead.history || []), { agentId: agent.id, day: tunisDay(new Date().toISOString()), bookedToday });
-  const percent = Math.min(100, Math.round((stats.calls / campaign.goalCalls) * 100));
+  const stats = useMemo(() => dayStats(leads.flatMap(lead => lead.history || []), { agentId: agent.id, day: tunisDay(new Date().toISOString()), bookedToday }),
+    [leads, agent.id, bookedToday, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const percent = campaign.goalCalls ? Math.min(100, Math.round((stats.calls / campaign.goalCalls) * 100)) : 0;
 
   const bar = <div className="space-y-2 rounded-xl border border-border bg-canvas p-3">
     <div className="flex flex-wrap items-center gap-2">
       <h2 className="text-lg font-semibold text-text-strong">Smart Prospection · {campaign.name}</h2>
       <span className="rounded-md border border-violet-200 bg-violet-50 px-2 py-0.5 text-xs font-bold text-violet-800">{campaign.source}</span>
       <div className="ml-auto flex gap-2">
+        <button type="button" className={buttonClass} onClick={onRefresh}>Actualiser</button>
         {!finished && <button type="button" className={buttonClass} onClick={() => setFinished(true)}>Terminer</button>}
         <button type="button" className={buttonClass} onClick={onClose}>Retour au CRM</button>
       </div>
@@ -54,6 +59,7 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
     <div className="h-2 rounded-full bg-surface" role="progressbar" aria-valuenow={stats.calls} aria-valuemin={0} aria-valuemax={campaign.goalCalls} aria-label="Appels du jour">
       <div className={`h-2 rounded-full ${percent >= 100 ? 'bg-emerald-600' : 'bg-brand'}`} style={{ width: `${percent}%` }} />
     </div>
+    {pageNotice}
   </div>;
 
   if (finished || !current) return <div className="space-y-4">

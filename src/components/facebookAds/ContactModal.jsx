@@ -43,7 +43,8 @@ export default function ContactModal({ lead, currentUser, defaultAssigneeId, onC
       setUsers(list);
       // Default: the person who registered the number, else whoever is contacting.
       const registrant = list.find(user => user.id === lead.registeredById) || list.find(user => user.displayName === lead.registeredBy);
-      const preferred = defaultAssigneeId && list.find(user => user.id === defaultAssigneeId);
+      // Smart Prospection: the caller in a session, else the lead's campaign agent.
+      const preferred = list.find(user => user.id === defaultAssigneeId) || list.find(user => user.id === lead.assignedToId);
       setAssignee(previous => previous || preferred?.id || registrant?.id || currentUser?.id || '');
     }).catch(err => active && setError(err.message));
     return () => { active = false; };

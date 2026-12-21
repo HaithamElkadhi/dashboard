@@ -22,7 +22,7 @@ import ImportModal from '../../components/facebookAds/ImportModal.jsx';
 import EmailModal from '../../components/prospection/EmailModal.jsx';
 import CampaignsPanel from '../../components/smartProspection/CampaignsPanel.jsx';
 import SmartSession from '../../components/smartProspection/SmartSession.jsx';
-import { tunisDay } from '../../lib/smartProspection.js';
+import { tunisDay, isRunning } from '../../lib/smartProspection.js';
 
 async function facebookAdsApi(body) {
   const response = await fetch('/api/facebook-ads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -168,6 +168,7 @@ export default function FacebookAdsPage() {
     window.addEventListener('students-changed', reload);
     return () => { window.removeEventListener('bookings-changed', reload); window.removeEventListener('students-changed', reload); };
   }, [loadMatches]);
+  const refreshSession = useCallback(() => { refresh(); loadCampaigns(); loadMatches(); }, [refresh, loadCampaigns, loadMatches]);
   const studentIndex = useMemo(() => indexStudents(students), [students]);
   // Why "Convertir en lead" is unavailable, or '' when it can be used.
   const convertBlocked = lead => {
@@ -255,7 +256,7 @@ export default function FacebookAdsPage() {
     const match = matchOf(lead);
     return [lead.id, { booked: match.bookings.length > 0, converted: !!(lead.convertedStudentId || match.existing) }];
   })), [leads, matchOf]);
-  const myCampaign = useMemo(() => campaigns.find(campaign => campaign.status === 'Active' && campaign.agents.some(agent => agent.id === user?.id)), [campaigns, user]);
+  const myCampaign = useMemo(() => campaigns.find(campaign => isRunning(campaign) && campaign.agents.some(agent => agent.id === user?.id)), [campaigns, user]);
   const bookedIds = useMemo(() => new Set([...flags].filter(([, flag]) => flag.booked).map(([id]) => id)), [flags]);
   // Bookings created today (Tunis) on each agent's assigned leads.
   const bookedTodayByAgent = useMemo(() => {
@@ -308,6 +309,8 @@ export default function FacebookAdsPage() {
     </div>
 
     {sessionOpen && myCampaign ? <SmartSession campaign={myCampaign} leads={leads} booked={bookedIds} bookedToday={bookedTodayByAgent.get(user.id) || 0} currentUser={user}
+      notice={booked && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Booking créé pour {booked.studentName || 'ce lead'}. <Link to={`/bookings?booking=${booked.id}`} className="font-medium underline">Voir le booking</Link></p>}
+      onRefresh={refreshSession}
       onLeadSaved={({ lead, call }) => setLeads(previous => previous.map(item => item.id === lead.id ? { ...lead, history: [call, ...(item.history || [])] } : item))}
       onBook={openBooking} onWhatsApp={setWhatsappFor} onClose={() => setSessionOpen(false)} /> : <>
     {showCampaigns && user?.isAdmin && <CampaignsPanel campaigns={campaigns} leads={leads} sources={sources} booked={bookedIds} bookedTodayByAgent={bookedTodayByAgent}

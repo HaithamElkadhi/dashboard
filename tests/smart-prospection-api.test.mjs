@@ -140,3 +140,33 @@ test('a recorded call keeps the caller id and the lead campaign', async () => {
   assert.equal(saved[C.calledById], 'recActor');
   assert.equal(saved[C.campaignId], 'recCampAAAAAAAAAA');
 });
+
+test('a new campaign keeps leads already with one of its agents', async () => {
+  const leads = [leadRecord('recL1AAAAAAAAAAAA', { [F.campaignId]: 'recOldCampAAAAAAA', [F.assignedToId]: BILEL.id, [F.assignedTo]: 'Bilel' })];
+  const writes = mock({ campaigns: [campaignRecord('recOldCampAAAAAAA', { [K.status]: 'Terminée' })], leads });
+  const res = response(); await handler(request({ action: 'create', campaign: newCampaign }), res, env);
+  assert.equal(res.code, 200, res.body?.error);
+  const [patch] = leadPatches(writes);
+  assert.equal(patch.fields[F.assignedToId], BILEL.id);
+  assert.equal(patch.fields[F.campaignId], res.body.campaign.id);
+});
+
+test('changing a lead source re-runs the assignment', async () => {
+  const leads = [leadRecord('recL1AAAAAAAAAAAA', { [F.source]: 'FB01' })];
+  const writes = mock({ role: 'Editor', campaigns: [campaignRecord('recCampAAAAAAAAAA', { [K.source]: 'FB02' })], leads });
+  const res = response(); await crmHandler(crmRequest({ action: 'update', id: 'recL1AAAAAAAAAAAA', lead: { phone: '+21622333444', source: 'FB02' } }), res, env);
+  assert.equal(res.code, 200, res.body?.error);
+  const patched = writes.find(write => write.method === 'PATCH' && write.path.includes(FACEBOOK_ADS_TABLE)).body.records[0].fields;
+  assert.equal(patched[F.campaignId], 'recCampAAAAAAAAAA');
+  assert.ok([AMEL.id, BILEL.id].includes(patched[F.assignedToId]));
+});
+
+test('moving a lead to a source without campaign clears its assignment', async () => {
+  const leads = [leadRecord('recL1AAAAAAAAAAAA', { [F.source]: 'FB01', [F.campaignId]: 'recCampAAAAAAAAAA', [F.assignedToId]: AMEL.id })];
+  const writes = mock({ role: 'Editor', campaigns: [campaignRecord('recCampAAAAAAAAAA')], leads });
+  const res = response(); await crmHandler(crmRequest({ action: 'update', id: 'recL1AAAAAAAAAAAA', lead: { phone: '+21622333444', source: 'LOST2026' } }), res, env);
+  assert.equal(res.code, 200, res.body?.error);
+  const patched = writes.find(write => write.method === 'PATCH' && write.path.includes(FACEBOOK_ADS_TABLE)).body.records[0].fields;
+  assert.equal(patched[F.assignedToId], null);
+  assert.equal(patched[F.campaignId], null);
+});

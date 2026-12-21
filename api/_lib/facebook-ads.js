@@ -213,6 +213,10 @@ export default async function facebookAds(req, res, env = process.env) {
       };
       if (body.action === 'create' || body.lead?.source !== undefined) fields[F.source] = normalizeSource(body.lead?.source);
       if (body.action === 'update') {
+        // A lead moved to another source leaves its campaign and joins the new source's one, if any.
+        const previous = existing.find(item => item.id === body.id);
+        if (fields[F.source] && fields[F.source] !== previous.source)
+          Object.assign(fields, { [F.assignedToId]: null, [F.assignedTo]: null, [F.campaignId]: null }, (await assigner(existing.filter(item => item.id !== body.id)))(fields[F.source]));
         Object.assign(fields, { [F.diplomas]: extras.diplomas, [F.studyFields]: extras.studyFields, [F.note]: extras.note, [F.status]: extras.status || null });
         const result = await request(FACEBOOK_ADS_TABLE, 'PATCH', { records: [{ id: body.id, fields }], typecast: false, returnFieldsByFieldId: true });
         return res.json({ lead: facebookLeadFromRecord(result.records[0]) });

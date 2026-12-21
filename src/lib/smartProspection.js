@@ -15,9 +15,11 @@ export const CAMPAIGN_FIELDS = Object.freeze({
 export const CAMPAIGN_STATUSES = Object.freeze(['Active', 'En pause', 'Terminée']);
 
 const TZ = 'Africa/Tunis';
-const parts = date => Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+// One formatter for the module: building an Intl.DateTimeFormat per call is slow on large call lists.
+const FORMAT = new Intl.DateTimeFormat('en-GB', {
   timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-}).formatToParts(date).map(part => [part.type, part.value]));
+});
+const parts = date => Object.fromEntries(FORMAT.formatToParts(date).map(part => [part.type, part.value]));
 /** Tunis calendar day ('YYYY-MM-DD') of an ISO timestamp. */
 export function tunisDay(iso) {
   const p = parts(new Date(iso));
@@ -60,8 +62,13 @@ export function campaignError(campaign, { campaigns = [] } = {}) {
 
 const MAX_UNREACHABLE = 3;
 const RETRY_AFTER_MS = 4 * 3600e3;
-const unreachableCount = lead => (lead.history || []).filter(call => call.reachable === 'Injoignable').length;
-/** Still worth calling: not refused, not converted, not 3 times unreachable. */
+// Consecutive unreachable attempts since the last time the lead was reached (history is newest first).
+function unreachableCount(lead) {
+  let count = 0;
+  for (const call of lead.history || []) { if (call.reachable !== 'Injoignable') break; count += 1; }
+  return count;
+}
+/** Still worth calling: not refused, not converted, not 3 times unreachable in a row. */
 export const isOpenLead = lead => lead.status !== 'Non intéressé' && !lead.convertedStudentId && unreachableCount(lead) < MAX_UNREACHABLE;
 
 /** Gives each lead to the least-loaded agent (ties: order of `agents`); updates `load`. */
@@ -81,12 +88,15 @@ const pendingRecall = lead => { const latest = lead.history?.[0]; return latest?
 const KIND_ORDER = { recall: 0, followup: 1, retry: 2, new: 3 };
 
 /** The agent's call queue, in the order the calls should be made. `lead.history` is newest first. */
-export function buildQueue(leads, { agent, now, nowMs, booked = new Set() }) {
+// `agentNames`: names of the campaign's agents. A recall assigned to anyone else (a non-agent,
+// a former agent) stays with the lead's owner, so a due recall never falls out of every queue.
+export function buildQueue(leads, { agent, now, nowMs, booked = new Set(), agentNames }) {
   const items = [];
   for (const lead of leads) {
     if (!isOpenLead(lead) || booked.has(lead.id)) continue;
     const recall = pendingRecall(lead);
-    const owner = recall?.recallAssignee ? recall.recallAssignee === agent.name : lead.assignedToId === agent.id;
+    const recallToAgent = recall?.recallAssignee && (!agentNames || agentNames.has(recall.recallAssignee));
+    const owner = recallToAgent ? recall.recallAssignee === agent.name : lead.assignedToId === agent.id;
     if (!owner) continue;
     const latest = lead.history?.[0];
     if (recall) {
@@ -117,9 +127,13 @@ export function dayStats(calls, { agentId, day, bookedToday = 0 }) {
 }
 
 /** Agent for a new lead of `source`: least loaded agent of its Active campaign, or null. Updates `load`. */
-export function pickAssignee(campaigns, source, load) {
-  const campaign = campaigns.find(item => item.status === 'Active' && item.source === source && item.agents.length);
+export function pickAssignee(campaigns, source, load, today = tunisDay(new Date().toISOString())) {
+  const campaign = campaigns.find(item => isRunning(item, today) && item.source === source && item.agents.length);
   if (!campaign) return null;
   const agent = distribute(['new'], campaign.agents, load).get('new');
   return { campaign, agent };
 }
+
+/** Active, and today (Tunis 'YYYY-MM-DD') within its optional start / end dates. */
+export const isRunning = (campaign, today = tunisDay(new Date().toISOString())) =>
+  campaign.status === 'Active' && (!campaign.start || campaign.start <= today) && (!campaign.end || today <= campaign.end);

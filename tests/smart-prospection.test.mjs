@@ -150,3 +150,41 @@ test('a follow-up called today waits until tomorrow', () => {
   const calledToday = lead('recToday', { status: 'Hésite', history: [call({ status: 'Hésite', at: hoursAgo(1) })] });
   assert.deepEqual(queueOf([calledToday]), []);
 });
+
+test('a recall assigned to a non-agent falls back to the lead owner', () => {
+  const leads = [lead('recL', { history: [call({ detail: 'Rappeler', recallDate: '2026-12-21', recallTime: '08:00', recallAssignee: 'Boss' })] })];
+  const agentNames = new Set(['Amel', 'Bilel']);
+  assert.equal(buildQueue(leads, { agent: AMEL, now: NOW, nowMs: NOW_MS, booked: new Set(), agentNames }).length, 1);
+  assert.equal(buildQueue(leads, { agent: BILEL, now: NOW, nowMs: NOW_MS, booked: new Set(), agentNames }).length, 0);
+});
+
+test('unreachable attempts reset after a real conversation', () => {
+  const history = [
+    call({ reachable: 'Injoignable', detail: 'Sonne', at: hoursAgo(30) }),
+    call({ status: 'Intéressé', at: hoursAgo(60) }),
+    call({ reachable: 'Injoignable', detail: 'Sonne', at: hoursAgo(90) }),
+    call({ reachable: 'Injoignable', detail: 'Sonne', at: hoursAgo(120) }),
+  ];
+  const interested = lead('recI', { status: 'Intéressé', history });
+  assert.equal(isOpenLead(interested), true);
+  const queue = queueOf([interested]);
+  assert.equal(queue[0].kind, 'retry');
+  assert.equal(queue[0].attempt, 2);
+});
+
+test('pickAssignee ignores campaigns outside their dates', async () => {
+  const { pickAssignee } = await import('../src/lib/smartProspection.js');
+  const ended = { id: 'recCamp', source: 'FB01', status: 'Active', agents: [AMEL], start: '2026-11-01', end: '2026-11-30' };
+  assert.equal(pickAssignee([ended], 'FB01', new Map(), '2026-12-21'), null);
+  assert.equal(pickAssignee([{ ...ended, start: '2026-12-25', end: '' }], 'FB01', new Map(), '2026-12-21'), null);
+  assert.ok(pickAssignee([{ ...ended, end: '' }], 'FB01', new Map(), '2026-12-21'));
+});
+
+test('isRunning checks status and dates', async () => {
+  const { isRunning } = await import('../src/lib/smartProspection.js');
+  const campaign = { status: 'Active', start: '2026-12-01', end: '2026-12-31' };
+  assert.equal(isRunning(campaign, '2026-12-21'), true);
+  assert.equal(isRunning(campaign, '2027-01-01'), false);
+  assert.equal(isRunning({ ...campaign, status: 'En pause' }, '2026-12-21'), false);
+  assert.equal(isRunning({ status: 'Active', start: '', end: '' }, '2026-12-21'), true);
+});

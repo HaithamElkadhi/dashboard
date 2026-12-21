@@ -84,9 +84,17 @@ export default async function smartProspection(req, res, env = process.env) {
       if (campaign.status !== 'Active') return 0;
       const leads = (await leadsWithHistory()).filter(lead => lead.source === campaign.source && isOpenLead(lead));
       const agentIds = new Set(campaign.agents.map(agent => agent.id));
-      const pending = leads.filter(lead => lead.campaignId !== campaign.id || !agentIds.has(lead.assignedToId)).map(lead => lead.id);
+      const pending = leads.filter(lead => lead.campaignId !== campaign.id || !agentIds.has(lead.assignedToId));
       if (!pending.length) return 0;
-      return assign(share(pending, campaign.agents, leads, campaign), campaign);
+      // A lead already with one of the campaign's agents keeps that agent (only its campaign changes).
+      const assignments = new Map();
+      for (const lead of pending) if (agentIds.has(lead.assignedToId)) assignments.set(lead.id, campaign.agents.find(agent => agent.id === lead.assignedToId));
+      const rest = pending.filter(lead => !assignments.has(lead.id)).map(lead => lead.id);
+      if (rest.length) {
+        const load = new Map(campaign.agents.map(agent => [agent.id, leads.filter(lead => lead.assignedToId === agent.id && !rest.includes(lead.id)).length]));
+        for (const [id, agent] of distribute(rest, campaign.agents, load)) assignments.set(id, agent);
+      }
+      return assign(assignments, campaign);
     };
 
     const body = req.body || {};
