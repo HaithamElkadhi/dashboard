@@ -7,6 +7,7 @@ import {
   normalizeFacebookInput, normalizeSource, facebookLeadError, facebookLeadFromRecord, phoneKey,
   contactError, contactLabel, leadDisplayName, callFromRecord, profileFromInput, profileExtrasError,
 } from '../../src/lib/facebookAds.js';
+import { CAMPAIGNS_TABLE, campaignFromRecord, isOpenLead, pickAssignee } from '../../src/lib/smartProspection.js';
 
 const recordId = value => /^rec[A-Za-z0-9]{14}$/.test(value || '');
 
@@ -69,6 +70,16 @@ export default async function facebookAds(req, res, env = process.env) {
       return records;
     };
     const list = async () => (await listRecords(FACEBOOK_ADS_TABLE)).map(facebookLeadFromRecord);
+    // Smart Prospection: new leads of a source with an Active campaign go to its least loaded agent.
+    const assigner = async leads => {
+      const campaigns = (await listRecords(CAMPAIGNS_TABLE)).map(campaignFromRecord);
+      const load = new Map();
+      for (const lead of leads) if (lead.assignedToId && isOpenLead(lead)) load.set(lead.assignedToId, (load.get(lead.assignedToId) || 0) + 1);
+      return source => {
+        const picked = pickAssignee(campaigns, source, load);
+        return picked ? { [F.assignedToId]: picked.agent.id, [F.assignedTo]: picked.agent.name, [F.campaignId]: picked.campaign.id } : {};
+      };
+    };
 
     const senders = { default: env.RESEND_FROM, contact: env.RESEND_FROM_CONTACT, ecole: env.RESEND_FROM_CONTACT_Ecole || 'Ecole <maitre@jeexpert-study.com>' };
     if (req.method === 'GET') {
@@ -98,7 +109,9 @@ export default async function facebookAds(req, res, env = process.env) {
         return lead;
       });
       return await queued(async () => {
-        const known = new Set((await list()).map(item => phoneKey(item.phone)));
+        const current = await list();
+        const known = new Set(current.map(item => phoneKey(item.phone)));
+        const assignmentFor = await assigner(current);
         const now = new Date().toISOString();
         const fresh = [], skipped = [];
         for (const lead of rows) {
@@ -106,7 +119,7 @@ export default async function facebookAds(req, res, env = process.env) {
           if (known.has(key)) { skipped.push(lead.phone); continue; }
           known.add(key);
           fresh.push({ fields: { [F.source]: source, [F.phone]: lead.phone, [F.lastName]: lead.lastName, [F.firstName]: lead.firstName, [F.city]: lead.city, [F.age]: lead.age,
-            ...(lead.email ? { [F.email]: lead.email } : {}), [F.registeredBy]: user.displayName, [F.registeredById]: user.id, [F.createdAt]: now } });
+            ...(lead.email ? { [F.email]: lead.email } : {}), [F.registeredBy]: user.displayName, [F.registeredById]: user.id, [F.createdAt]: now, ...assignmentFor(source) } });
         }
         const created = fresh.length ? (await request(FACEBOOK_ADS_TABLE, 'POST', { records: fresh, typecast: false, returnFieldsByFieldId: true })).records : [];
         return res.json({ leads: created.map(facebookLeadFromRecord), skipped });
@@ -162,7 +175,8 @@ export default async function facebookAds(req, res, env = process.env) {
       const now = new Date().toISOString();
       const saved = await queued(() => request(FACEBOOK_CALLS_TABLE, 'POST', { typecast: false, returnFieldsByFieldId: true, records: [{ fields: {
         [C.result]: label, [C.reachable]: outcome.reachable, [C.detail]: outcome.detail, [C.leadId]: lead.id,
-        [C.phone]: lead.phone, [C.name]: name, [C.calledBy]: user.displayName, [C.calledAt]: now,
+        [C.phone]: lead.phone, [C.name]: name, [C.calledBy]: user.displayName, [C.calledAt]: now, [C.calledById]: user.id,
+        ...(lead.campaignId ? { [C.campaignId]: lead.campaignId } : {}),
         ...(profile ? { [C.status]: profile.status, [C.note]: profile.note } : {}),
         ...(recall ? { [C.recallDate]: outcome.recallDate, [C.recallTime]: outcome.recallTime, [C.recallAssignee]: assigneeName } : {}),
       } }] }));
@@ -206,6 +220,7 @@ export default async function facebookAds(req, res, env = process.env) {
       fields[F.registeredBy] = user.displayName;
       fields[F.registeredById] = user.id;
       fields[F.createdAt] = new Date().toISOString();
+      Object.assign(fields, (await assigner(existing))(fields[F.source]));
       const result = await request(FACEBOOK_ADS_TABLE, 'POST', { records: [{ fields }], typecast: false, returnFieldsByFieldId: true });
       return res.json({ lead: facebookLeadFromRecord(result.records[0]) });
     });

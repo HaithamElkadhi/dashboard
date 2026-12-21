@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import handler from '../api/_lib/smart-prospection.js';
+import crmHandler from '../api/_lib/facebook-ads.js';
 import { CAMPAIGNS_TABLE, CAMPAIGN_FIELDS as K } from '../src/lib/smartProspection.js';
 import { FACEBOOK_ADS_TABLE, FACEBOOK_ADS_FIELDS as F, FACEBOOK_CALLS_TABLE, FACEBOOK_CALL_FIELDS as C } from '../src/lib/facebookAds.js';
 
@@ -28,6 +29,8 @@ function mock({ role = 'Admin', campaigns = [], leads = [], calls = [] } = {}) {
     }
     if (path.includes(CAMPAIGNS_TABLE)) return { ok: true, json: async () => ({ records: campaigns }) };
     if (path.includes(FACEBOOK_CALLS_TABLE)) return { ok: true, json: async () => ({ records: calls }) };
+    const single = path.match(new RegExp(`${FACEBOOK_ADS_TABLE}/(rec[A-Za-z0-9]+)`));
+    if (single) return { ok: true, json: async () => leads.find(record => record.id === single[1]) };
     if (path.includes(FACEBOOK_ADS_TABLE)) return { ok: true, json: async () => ({ records: leads }) };
     return { ok: false, status: 404 };
   };
@@ -107,4 +110,33 @@ test('reassign with no other agent is refused', async () => {
   const writes = mock({ campaigns: [campaignRecord(camp, { [K.agents]: JSON.stringify([AMEL]) })], leads: [leadRecord('recL1AAAAAAAAAAAA', { [F.campaignId]: camp, [F.assignedToId]: AMEL.id })] });
   const res = response(); await handler(request({ action: 'reassign', id: camp, fromAgentId: AMEL.id }), res, env);
   assert.equal(res.code, 400); assert.match(res.body.error, /Aucun agent/); assert.equal(writes.length, 0);
+});
+
+const crmRequest = body => ({ ...request(body), url: '/api/facebook-ads' });
+
+test('imported leads of a source with an active campaign get an agent', async () => {
+  const writes = mock({ role: 'Editor', campaigns: [campaignRecord('recCampAAAAAAAAAA')],
+    leads: [leadRecord('recL1AAAAAAAAAAAA', { [F.phone]: '+21611111111', [F.campaignId]: 'recCampAAAAAAAAAA', [F.assignedToId]: AMEL.id })] });
+  const res = response(); await crmHandler(crmRequest({ action: 'import', source: 'FB01', rows: [{ phone: '+216 22 333 444', lastName: 'Ben Ali' }] }), res, env);
+  assert.equal(res.code, 200, res.body?.error);
+  const created = writes.find(write => write.method === 'POST' && write.path.includes(FACEBOOK_ADS_TABLE)).body.records[0].fields;
+  assert.equal(created[F.assignedToId], BILEL.id);
+  assert.equal(created[F.campaignId], 'recCampAAAAAAAAAA');
+});
+
+test('imported leads of a paused campaign stay unassigned', async () => {
+  const writes = mock({ role: 'Editor', campaigns: [campaignRecord('recCampAAAAAAAAAA', { [K.status]: 'En pause' })] });
+  const res = response(); await crmHandler(crmRequest({ action: 'import', source: 'FB01', rows: [{ phone: '+216 22 333 444' }] }), res, env);
+  assert.equal(res.code, 200, res.body?.error);
+  const created = writes.find(write => write.method === 'POST' && write.path.includes(FACEBOOK_ADS_TABLE)).body.records[0].fields;
+  assert.equal(created[F.assignedToId], undefined);
+});
+
+test('a recorded call keeps the caller id and the lead campaign', async () => {
+  const writes = mock({ role: 'Editor', leads: [leadRecord('recL1AAAAAAAAAAAA', { [F.campaignId]: 'recCampAAAAAAAAAA', [F.assignedToId]: AMEL.id })] });
+  const res = response(); await crmHandler(crmRequest({ action: 'contact', id: 'recL1AAAAAAAAAAAA', reachable: 'Injoignable', detail: 'Sonne' }), res, env);
+  assert.equal(res.code, 200, res.body?.error);
+  const saved = writes.find(write => write.path.includes(FACEBOOK_CALLS_TABLE)).body.records[0].fields;
+  assert.equal(saved[C.calledById], 'recActor');
+  assert.equal(saved[C.campaignId], 'recCampAAAAAAAAAA');
 });

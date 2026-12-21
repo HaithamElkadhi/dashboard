@@ -128,3 +128,20 @@ test('calls carry caller id and campaign', () => {
   assert.equal(mapped.calledById, AMEL.id);
   assert.equal(mapped.campaignId, 'recCamp');
 });
+
+test('pickAssignee ignores paused campaigns', async () => {
+  const { pickAssignee } = await import('../src/lib/smartProspection.js');
+  const paused = { id: 'recCamp', source: 'FB01', status: 'En pause', agents: [AMEL, BILEL] };
+  assert.equal(pickAssignee([paused], 'FB01', new Map()), null);
+  assert.equal(pickAssignee([{ ...paused, status: 'Active' }], 'LOST2026', new Map()), null);
+});
+
+test('pickAssignee picks least loaded agent', async () => {
+  const { pickAssignee } = await import('../src/lib/smartProspection.js');
+  const active = { id: 'recCamp', source: 'FB01', status: 'Active', agents: [AMEL, BILEL] };
+  const load = new Map([[AMEL.id, 3], [BILEL.id, 1]]);
+  const picked = pickAssignee([active], 'FB01', load);
+  assert.equal(picked.campaign.id, 'recCamp');
+  assert.deepEqual(picked.agent, BILEL);
+  assert.equal(load.get(BILEL.id), 2);
+});

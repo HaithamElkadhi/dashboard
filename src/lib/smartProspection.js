@@ -114,3 +114,11 @@ export function dayStats(calls, { agentId, day, bookedToday = 0 }) {
     booked: bookedToday,
   };
 }
+
+/** Agent for a new lead of `source`: least loaded agent of its Active campaign, or null. Updates `load`. */
+export function pickAssignee(campaigns, source, load) {
+  const campaign = campaigns.find(item => item.status === 'Active' && item.source === source && item.agents.length);
+  if (!campaign) return null;
+  const agent = distribute(['new'], campaign.agents, load).get('new');
+  return { campaign, agent };
+}
