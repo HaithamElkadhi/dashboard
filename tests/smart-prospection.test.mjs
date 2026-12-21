@@ -1,0 +1,130 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  tunisDay, tunisNow, campaignFromRecord, campaignError, isOpenLead, distribute, buildQueue, dayStats,
+  CAMPAIGN_FIELDS as K,
+} from '../src/lib/smartProspection.js';
+import { callFromRecord, FACEBOOK_CALL_FIELDS as C } from '../src/lib/facebookAds.js';
+
+const AMEL = { id: 'recAmelAAAAAAAAAA', name: 'Amel' };
+const BILEL = { id: 'recBilelAAAAAAAAA', name: 'Bilel' };
+// "now" = 2026-12-21 10:00 in Tunis (UTC+1) = 09:00 UTC.
+const NOW = '2026-12-21T10:00';
+const NOW_MS = Date.parse('2026-12-21T09:00:00.000Z');
+const hoursAgo = h => new Date(NOW_MS - h * 3600e3).toISOString();
+const lead = (id, extra = {}) => ({ id, assignedToId: AMEL.id, assignedTo: AMEL.name, status: '', convertedStudentId: '', createdAt: '2026-12-01T00:00:00.000Z', history: [], ...extra });
+const call = (extra = {}) => ({ reachable: 'Joignable', detail: 'Disponible pour parler', at: hoursAgo(24), recallDate: '', recallTime: '', recallAssignee: '', status: '', ...extra });
+const queueOf = (leads, agent = AMEL, booked = new Set()) => buildQueue(leads, { agent, now: NOW, nowMs: NOW_MS, booked });
+
+test('tunisDay crosses midnight', () => {
+  assert.equal(tunisDay('2026-12-21T23:30:00.000Z'), '2026-12-22');
+  assert.equal(tunisDay('2026-12-21T10:00:00.000Z'), '2026-12-21');
+});
+
+test('tunisNow formats local time', () => {
+  assert.equal(tunisNow(new Date(NOW_MS)), NOW);
+});
+
+test('queue order: recall, follow-up, retry, new', () => {
+  const leads = [
+    lead('recNew'),
+    lead('recRetry', { history: [call({ reachable: 'Injoignable', detail: 'Sonne', at: hoursAgo(5) })] }),
+    lead('recHesite', { status: 'Hésite', history: [call({ status: 'Hésite' })] }),
+    lead('recRecall', { history: [call({ detail: 'Rappeler', recallDate: '2026-12-21', recallTime: '09:00', recallAssignee: 'Amel' })] }),
+  ];
+  const queue = queueOf(leads);
+  assert.deepEqual(queue.map(item => item.kind), ['recall', 'followup', 'retry', 'new']);
+  assert.deepEqual(queue.map(item => item.lead.id), ['recRecall', 'recHesite', 'recRetry', 'recNew']);
+  assert.equal(queue[2].attempt, 2);
+  assert.equal(queue[0].recallAt, '2026-12-21T09:00');
+});
+
+test('recall goes to recall assignee only', () => {
+  const leads = [lead('recL', { history: [call({ detail: 'Rappeler', recallDate: '2026-12-21', recallTime: '08:00', recallAssignee: 'Bilel' })] })];
+  assert.equal(queueOf(leads, AMEL).length, 0);
+  const forBilel = queueOf(leads, BILEL);
+  assert.equal(forBilel.length, 1);
+  assert.equal(forBilel[0].kind, 'recall');
+});
+
+test('future recall and exclusions', () => {
+  const leads = [
+    lead('recFuture', { history: [call({ detail: 'Rappeler', recallDate: '2026-12-21', recallTime: '15:00', recallAssignee: 'Amel' })] }),
+    lead('recNon', { status: 'Non intéressé' }),
+    lead('recConverted', { convertedStudentId: 'recStudentAAAAAAA' }),
+    lead('recBooked'),
+    lead('recDead', { history: [1, 2, 3].map(h => call({ reachable: 'Injoignable', detail: 'Sonne', at: hoursAgo(10 * h) })) }),
+    lead('recTooSoon', { history: [call({ reachable: 'Injoignable', detail: 'Ne sonne pas', at: hoursAgo(2) })] }),
+    lead('recOther', { assignedToId: BILEL.id, assignedTo: 'Bilel' }),
+  ];
+  assert.deepEqual(queueOf(leads, AMEL, new Set(['recBooked'])), []);
+});
+
+test('interested without recall stays in queue', () => {
+  const queue = queueOf([lead('recI', { status: 'Intéressé', history: [call({ status: 'Intéressé' })] })]);
+  assert.equal(queue.length, 1);
+  assert.equal(queue[0].kind, 'followup');
+});
+
+test('oldest overdue recall first', () => {
+  const recall = (id, time) => lead(id, { history: [call({ detail: 'Rappeler', recallDate: '2026-12-21', recallTime: time, recallAssignee: 'Amel' })] });
+  assert.deepEqual(queueOf([recall('recLate', '09:30'), recall('recEarly', '08:00')]).map(item => item.lead.id), ['recEarly', 'recLate']);
+});
+
+test('new leads newest first', () => {
+  const leads = [lead('recOld', { createdAt: '2026-12-01T00:00:00.000Z' }), lead('recYoung', { createdAt: '2026-12-20T00:00:00.000Z' })];
+  assert.deepEqual(queueOf(leads).map(item => item.lead.id), ['recYoung', 'recOld']);
+});
+
+test('isOpenLead', () => {
+  assert.equal(isOpenLead(lead('a')), true);
+  assert.equal(isOpenLead(lead('a', { status: 'Non intéressé' })), false);
+  assert.equal(isOpenLead(lead('a', { convertedStudentId: 'recS' })), false);
+  assert.equal(isOpenLead(lead('a', { history: [1, 2, 3].map(() => call({ reachable: 'Injoignable', detail: 'Sonne' })) })), false);
+});
+
+test('distribute balances load', () => {
+  const load = new Map([[AMEL.id, 2], [BILEL.id, 0]]);
+  const result = distribute(['r1', 'r2', 'r3', 'r4', 'r5'], [AMEL, BILEL], load);
+  assert.equal(result.size, 5);
+  const counts = [...result.values()].reduce((map, agent) => map.set(agent.id, (map.get(agent.id) || 0) + 1), new Map());
+  assert.ok(counts.get(BILEL.id) >= 3 && counts.get(BILEL.id) <= 4);
+  assert.ok(Math.abs(load.get(AMEL.id) - load.get(BILEL.id)) <= 1);
+});
+
+test('distribute with no agents throws', () => {
+  assert.throws(() => distribute(['r1'], [], new Map()), /Aucun agent/);
+});
+
+test('campaignFromRecord parses agents JSON', () => {
+  const campaign = campaignFromRecord({ id: 'recCamp', fields: { [K.name]: 'FB01 – Janvier', [K.source]: 'FB01', [K.agents]: JSON.stringify([AMEL]), [K.goalCalls]: 40, [K.status]: 'Active' } });
+  assert.deepEqual(campaign, { id: 'recCamp', name: 'FB01 – Janvier', source: 'FB01', agents: [AMEL], goalCalls: 40, goalInterested: 0, start: '', end: '', status: 'Active', createdBy: '' });
+  assert.deepEqual(campaignFromRecord({ id: 'x', fields: { [K.agents]: 'not json' } }).agents, []);
+});
+
+test('campaignError', () => {
+  const ok = { name: 'FB01 – Janvier', source: 'FB01', agents: [AMEL], goalCalls: 40, goalInterested: 5, status: 'Active' };
+  assert.equal(campaignError(ok, { campaigns: [] }), '');
+  assert.match(campaignError({ ...ok, agents: [] }, { campaigns: [] }), /agent/i);
+  assert.match(campaignError({ ...ok, goalCalls: 0 }, { campaigns: [] }), /objectif/i);
+  assert.match(campaignError({ ...ok, name: ' ' }, { campaigns: [] }), /nom/i);
+  assert.match(campaignError(ok, { campaigns: [{ ...ok, id: 'recOther' }] }), /active/i);
+  assert.equal(campaignError({ ...ok, id: 'recSame' }, { campaigns: [{ ...ok, id: 'recSame' }] }), '');
+  assert.equal(campaignError({ ...ok, status: 'En pause' }, { campaigns: [{ ...ok, id: 'recOther' }] }), '');
+});
+
+test('dayStats counts only that agent on that Tunis day', () => {
+  const calls = [
+    call({ calledById: AMEL.id, at: '2026-12-21T08:00:00.000Z', status: 'Intéressé' }),
+    call({ calledById: AMEL.id, at: '2026-12-21T09:00:00.000Z', reachable: 'Injoignable', detail: 'Sonne' }),
+    call({ calledById: AMEL.id, at: '2026-12-20T22:30:00.000Z' }), // 23:30 on the 20th in Tunis
+    call({ calledById: BILEL.id, at: '2026-12-21T08:00:00.000Z' }),
+  ];
+  assert.deepEqual(dayStats(calls, { agentId: AMEL.id, day: '2026-12-21', bookedToday: 1 }), { calls: 2, reached: 1, interested: 1, booked: 1 });
+});
+
+test('calls carry caller id and campaign', () => {
+  const mapped = callFromRecord({ id: 'recC', fields: { [C.calledById]: AMEL.id, [C.campaignId]: 'recCamp' } });
+  assert.equal(mapped.calledById, AMEL.id);
+  assert.equal(mapped.campaignId, 'recCamp');
+});

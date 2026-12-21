@@ -13,3 +13,104 @@ export const CAMPAIGN_FIELDS = Object.freeze({
   createdBy: 'fld1HPk1WxQIaTb2T',
 });
 export const CAMPAIGN_STATUSES = Object.freeze(['Active', 'En pause', 'Terminée']);
+
+const TZ = 'Africa/Tunis';
+const parts = date => Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+  timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+}).formatToParts(date).map(part => [part.type, part.value]));
+/** Tunis calendar day ('YYYY-MM-DD') of an ISO timestamp. */
+export function tunisDay(iso) {
+  const p = parts(new Date(iso));
+  return `${p.year}-${p.month}-${p.day}`;
+}
+/** Tunis local date-time 'YYYY-MM-DDTHH:MM' (comparable with a recall date + time). */
+export function tunisNow(date = new Date()) {
+  const p = parts(date);
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
+
+function parseAgents(value) {
+  try {
+    const list = JSON.parse(value || '[]');
+    return Array.isArray(list) ? list.filter(agent => agent && typeof agent.id === 'string').map(({ id, name }) => ({ id, name: String(name || '') })) : [];
+  } catch { return []; }
+}
+export function campaignFromRecord(record) {
+  const f = record.fields || {};
+  const K = CAMPAIGN_FIELDS;
+  return {
+    id: record.id, name: f[K.name] || '', source: f[K.source] || '', agents: parseAgents(f[K.agents]),
+    goalCalls: Number.isFinite(f[K.goalCalls]) ? f[K.goalCalls] : 0, goalInterested: Number.isFinite(f[K.goalInterested]) ? f[K.goalInterested] : 0,
+    start: f[K.start] || '', end: f[K.end] || '', status: f[K.status] || '', createdBy: f[K.createdBy] || '',
+  };
+}
+/** '' when the campaign can be saved; otherwise the message to show. */
+export function campaignError(campaign, { campaigns = [] } = {}) {
+  const { id, name, source, agents, goalCalls, goalInterested = 0, status } = campaign || {};
+  if (!String(name || '').trim()) return 'Donnez un nom à la campagne.';
+  if (!String(source || '').trim()) return 'Choisissez une source.';
+  if (!Array.isArray(agents) || !agents.length) return 'Choisissez au moins un agent.';
+  if (!Number.isInteger(goalCalls) || goalCalls < 1) return 'L’objectif d’appels doit être un nombre entier ≥ 1.';
+  if (!Number.isInteger(goalInterested) || goalInterested < 0) return 'L’objectif d’intéressés doit être un nombre entier ≥ 0.';
+  if (!CAMPAIGN_STATUSES.includes(status)) return 'Statut de campagne invalide.';
+  if (status === 'Active' && campaigns.some(other => other.id !== id && other.status === 'Active' && other.source === source))
+    return 'Une autre campagne est déjà active sur cette source.';
+  return '';
+}
+
+const MAX_UNREACHABLE = 3;
+const RETRY_AFTER_MS = 4 * 3600e3;
+const unreachableCount = lead => (lead.history || []).filter(call => call.reachable === 'Injoignable').length;
+/** Still worth calling: not refused, not converted, not 3 times unreachable. */
+export const isOpenLead = lead => lead.status !== 'Non intéressé' && !lead.convertedStudentId && unreachableCount(lead) < MAX_UNREACHABLE;
+
+/** Gives each lead to the least-loaded agent (ties: order of `agents`); updates `load`. */
+export function distribute(leadIds, agents, load) {
+  if (!agents.length) throw new Error('Aucun agent pour recevoir les leads.');
+  const result = new Map();
+  for (const leadId of leadIds) {
+    const agent = agents.reduce((best, candidate) => ((load.get(candidate.id) || 0) < (load.get(best.id) || 0) ? candidate : best));
+    result.set(leadId, agent);
+    load.set(agent.id, (load.get(agent.id) || 0) + 1);
+  }
+  return result;
+}
+
+const recallAt = call => `${call.recallDate}T${call.recallTime || '00:00'}`;
+const pendingRecall = lead => { const latest = lead.history?.[0]; return latest?.detail === 'Rappeler' && latest.recallDate ? latest : null; };
+const KIND_ORDER = { recall: 0, followup: 1, retry: 2, new: 3 };
+
+/** The agent's call queue, in the order the calls should be made. `lead.history` is newest first. */
+export function buildQueue(leads, { agent, now, nowMs, booked = new Set() }) {
+  const items = [];
+  for (const lead of leads) {
+    if (!isOpenLead(lead) || booked.has(lead.id)) continue;
+    const recall = pendingRecall(lead);
+    const owner = recall?.recallAssignee ? recall.recallAssignee === agent.name : lead.assignedToId === agent.id;
+    if (!owner) continue;
+    const latest = lead.history?.[0];
+    if (recall) {
+      if (recallAt(recall) <= now) items.push({ lead, kind: 'recall', recallAt: recallAt(recall), sort: recallAt(recall) });
+    } else if (!latest) {
+      items.push({ lead, kind: 'new', sort: lead.createdAt || '' });
+    } else if (latest.reachable === 'Injoignable') {
+      if (nowMs - Date.parse(latest.at) > RETRY_AFTER_MS) items.push({ lead, kind: 'retry', attempt: unreachableCount(lead) + 1, sort: latest.at });
+    } else if (lead.status === 'Intéressé' || lead.status === 'Hésite') {
+      items.push({ lead, kind: 'followup', sort: latest.at || '' });
+    }
+  }
+  // Oldest first, except new leads: newest first.
+  items.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || (a.kind === 'new' ? b.sort.localeCompare(a.sort) : a.sort.localeCompare(b.sort)));
+  return items.map(({ sort, ...item }) => item);
+}
+
+/** Today's counters for one agent. */
+export function dayStats(calls, { agentId, day, bookedToday = 0 }) {
+  const mine = calls.filter(call => call.calledById === agentId && call.at && tunisDay(call.at) === day);
+  return {
+    calls: mine.length,
+    reached: mine.filter(call => call.reachable === 'Joignable').length,
+    interested: mine.filter(call => call.status === 'Intéressé').length,
+    booked: bookedToday,
+  };
+}

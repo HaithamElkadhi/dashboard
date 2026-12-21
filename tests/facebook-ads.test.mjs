@@ -20,7 +20,7 @@ test('phone key ignores formatting for duplicate detection', () => {
 
 test('maps Airtable records by field id', () => {
   const lead = facebookLeadFromRecord({ id: 'recX', createdTime: '2026-01-01T00:00:00.000Z', fields: { [F.phone]: '+21622333444', [F.lastName]: 'Ben Ali', [F.age]: 22 } });
-  assert.deepEqual(lead, { id: 'recX', phone: '+21622333444', lastName: 'Ben Ali', firstName: '', age: 22, city: '', registeredBy: '', registeredById: '', createdAt: '2026-01-01T00:00:00.000Z', lastContact: '', lastContactAt: '', diplomas: [], studyFields: [], status: '', note: '', convertedStudentId: '', convertedBy: '', source: 'FB01', email: '' });
+  assert.deepEqual(lead, { id: 'recX', phone: '+21622333444', lastName: 'Ben Ali', firstName: '', age: 22, city: '', registeredBy: '', registeredById: '', createdAt: '2026-01-01T00:00:00.000Z', lastContact: '', lastContactAt: '', diplomas: [], studyFields: [], status: '', note: '', convertedStudentId: '', convertedBy: '', source: 'FB01', email: '', assignedToId: '', assignedTo: '', campaignId: '' });
 });
 
 test('contact outcomes follow the joignable / injoignable flow', async () => {

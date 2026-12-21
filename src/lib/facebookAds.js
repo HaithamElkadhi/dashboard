@@ -137,6 +137,7 @@ export function callFromRecord(record) {
     recallAssignee: f[FACEBOOK_CALL_FIELDS.recallAssignee] || '',
     note: f[FACEBOOK_CALL_FIELDS.note] || '', status: f[FACEBOOK_CALL_FIELDS.status] || '',
     channel: f[FACEBOOK_CALL_FIELDS.channel] || '',
+    calledById: f[FACEBOOK_CALL_FIELDS.calledById] || '', campaignId: f[FACEBOOK_CALL_FIELDS.campaignId] || '',
   };
 }
 export const leadDisplayName = lead => [lead.firstName, lead.lastName].filter(Boolean).join(' ');
@@ -175,6 +176,7 @@ export function facebookLeadFromRecord(record) {
     convertedStudentId: f[F.convertedStudentId] || '', convertedBy: f[F.convertedBy] || '',
     source: normalizeSource(f[F.source]),
     email: f[F.email] || '',
+    assignedToId: f[F.assignedToId] || '', assignedTo: f[F.assignedTo] || '', campaignId: f[F.campaignId] || '',
   };
 }
 
