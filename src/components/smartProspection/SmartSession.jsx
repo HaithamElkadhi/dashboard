@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ContactForm } from '../facebookAds/ContactModal.jsx';
 import { PhoneIcon, CalendarIcon, WhatsAppIcon } from '../icons.jsx';
-import { whatsappChatLink } from '../../lib/facebookAds.js';
 import { buildQueue, dayStats, tunisDay, tunisNow, agentGoal, sessionPace, milestoneCrossed } from '../../lib/smartProspection.js';
 
 // Layout and colours follow the "Ma prospection, nouvelle interface" mock-up.
@@ -99,21 +98,20 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
     return () => clearInterval(timer);
   }, [calling]);
 
-  const phoneHref = current ? `tel:${current.lead.phone.replace(/[^\d+]/g, '')}` : '';
-  const waHref = current ? whatsappChatLink(current.lead) : null;
   const call = channel => { setToast(''); setCalling({ lead: current.lead, channel, startedAt: Date.now() }); };
   const skip = () => { if (!current) return; setPinned(null); setSkipped(list => [...list.filter(id => id !== current.lead.id), current.lead.id]); setToast(`${nameOf(current.lead)} passe en fin de file`); };
 
   // Keyboard: T = phone, W = WhatsApp, P = pass (only while waiting for the next call).
   const keys = useRef({});
-  keys.current = { current, calling, paused, phoneHref, waHref, call, skip };
+  keys.current = { current, calling, paused, call, skip };
   useEffect(() => {
     const onKey = event => {
       const k = keys.current;
       if (!k.current || k.calling || k.paused || typing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
       const key = event.key.toLowerCase();
-      if (key === 't') { window.location.href = k.phoneHref; k.call('Téléphone'); }
-      else if (key === 'w' && k.waHref) { window.open(k.waHref, '_blank', 'noopener'); k.call('WhatsApp'); }
+      // The agent dials on their own device: the buttons only note the channel and open the result form.
+      if (key === 't') k.call('Téléphone');
+      else if (key === 'w') k.call('WhatsApp');
       else if (key === 'p') k.skip();
     };
     window.addEventListener('keydown', onKey);
@@ -263,11 +261,10 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
         </div>}
         <div className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
-            <a href={phoneHref} onClick={() => call('Téléphone')} className="flex min-h-[76px] items-center justify-center gap-3.5 rounded-lg bg-[#66C6EE] text-[22px] font-semibold hover:brightness-95" style={{ color: NAVY }}>
-              <PhoneIcon size={26} />Téléphone <span className={`${kbd} bg-[#A9DDF5]`}>T</span></a>
-            {waHref ? <a href={waHref} target="_blank" rel="noopener noreferrer" onClick={() => call('WhatsApp')} className="flex min-h-[76px] items-center justify-center gap-3.5 rounded-lg bg-[#217A50] text-[22px] font-semibold text-white hover:brightness-110">
-              <WhatsAppIcon size={26} />WhatsApp <span className={`${kbd} bg-white/20`}>W</span></a>
-              : <span className="flex min-h-[76px] items-center justify-center rounded-lg border border-dashed border-[#4B6886] px-4 text-sm text-[#A9DDF5]">Numéro non valable pour WhatsApp</span>}
+            <button type="button" onClick={() => call('Téléphone')} className="flex min-h-[76px] items-center justify-center gap-3.5 rounded-lg bg-[#66C6EE] text-[22px] font-semibold hover:brightness-95" style={{ color: NAVY }}>
+              <PhoneIcon size={26} />Téléphone <span className={`${kbd} bg-[#A9DDF5]`}>T</span></button>
+            <button type="button" onClick={() => call('WhatsApp')} className="flex min-h-[76px] items-center justify-center gap-3.5 rounded-lg bg-[#217A50] text-[22px] font-semibold text-white hover:brightness-110">
+              <WhatsAppIcon size={26} />WhatsApp <span className={`${kbd} bg-white/20`}>W</span></button>
           </div>
           <button type="button" className="text-sm text-[#A9DDF5] underline-offset-2 hover:underline" onClick={() => call('')}>Saisir un résultat sans appeler</button>
         </div>
