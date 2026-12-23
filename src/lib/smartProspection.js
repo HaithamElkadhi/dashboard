@@ -199,3 +199,21 @@ export function allocate(leadIds, counts) {
 export function evenSplit(total, agentIds) {
   return Object.fromEntries(agentIds.map((id, index) => [id, Math.floor(total / agentIds.length) + (index < total % agentIds.length ? 1 : 0)]));
 }
+
+/** Calls per hour since today's first call, and the Tunis time ('HH:MM') the goal would be reached (null once reached). */
+export function sessionPace(callTimes, goal, nowMs = Date.now()) {
+  if (callTimes.length < 2) return null;
+  const first = Math.min(...callTimes.map(time => Date.parse(time)));
+  const elapsed = nowMs - first;
+  if (elapsed < 10 * 60e3) return null;
+  const rate = callTimes.length / elapsed; // calls per ms
+  const left = goal - callTimes.length;
+  return { perHour: Math.round(rate * 3600e3), finishAt: left > 0 ? tunisNow(new Date(nowMs + left / rate)).slice(11) : null };
+}
+
+/** The 25 / 50 / 75 / 100 % step crossed when going from `before` to `after` calls, or null. */
+export function milestoneCrossed(before, after, goal) {
+  if (!goal) return null;
+  const step = value => Math.floor((Math.min(value, goal) / goal) * 4);
+  return step(after) > step(before) ? step(after) * 25 : null;
+}

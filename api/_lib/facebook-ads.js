@@ -177,6 +177,7 @@ export default async function facebookAds(req, res, env = process.env) {
         [C.result]: label, [C.reachable]: outcome.reachable, [C.detail]: outcome.detail, [C.leadId]: lead.id,
         [C.phone]: lead.phone, [C.name]: name, [C.calledBy]: user.displayName, [C.calledAt]: now, [C.calledById]: user.id,
         ...(lead.campaignId ? { [C.campaignId]: lead.campaignId } : {}),
+        ...(['Téléphone', 'WhatsApp'].includes(body.channel) ? { [C.channel]: body.channel } : {}),
         ...(profile ? { [C.status]: profile.status, [C.note]: profile.note } : {}),
         ...(recall ? { [C.recallDate]: outcome.recallDate, [C.recallTime]: outcome.recallTime, [C.recallAssignee]: assigneeName } : {}),
       } }] }));

@@ -21,7 +21,7 @@ async function loadUsers() {
   return usersCache;
 }
 
-export default function ContactModal({ lead, currentUser, defaultAssigneeId, onClose, onSaved }) {
+export default function ContactModal({ lead, currentUser, defaultAssigneeId, channel, onClose, onSaved }) {
   const [reachable, setReachable] = useState(null);
   const [detail, setDetail] = useState(null);
   const [recallDate, setRecallDate] = useState(tomorrow);
@@ -61,14 +61,14 @@ export default function ContactModal({ lead, currentUser, defaultAssigneeId, onC
     setBusy(true); setError('');
     try {
       const response = await fetch('/api/facebook-ads', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'contact', id: lead.id, ...outcome, ...(talk ? { profile } : {}) }) });
+        body: JSON.stringify({ action: 'contact', id: lead.id, ...outcome, ...(channel ? { channel } : {}), ...(talk ? { profile } : {}) }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Impossible d’enregistrer le contact.');
       onSaved(result);
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
 
-  return <Modal title="Contacter" subtitle={`${leadDisplayName(lead) || 'Lead'} · ${lead.phone}`} onClose={() => { if (!busy) onClose(); }}>
+  return <Modal title={channel ? `Résultat de l’appel · ${channel}` : 'Contacter'} subtitle={`${leadDisplayName(lead) || 'Lead'} · ${lead.phone}`} onClose={() => { if (!busy) onClose(); }}>
     <div className="space-y-5">
       <fieldset className="space-y-2">
         <legend className="mb-2 text-sm font-medium text-text-strong">Le contact est-il joignable ?</legend>

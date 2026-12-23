@@ -266,3 +266,21 @@ test('evenSplit shares a total between agents', async () => {
   assert.deepEqual(evenSplit(5, [AMEL.id, BILEL.id]), { [AMEL.id]: 3, [BILEL.id]: 2 });
   assert.deepEqual(evenSplit(0, [AMEL.id]), { [AMEL.id]: 0 });
 });
+
+test('sessionPace estimates the finish time from today calls', async () => {
+  const { sessionPace } = await import('../src/lib/smartProspection.js');
+  // 10 calls between 09:00 and 10:00 Tunis, goal 40, now 10:00 Tunis → 10/h, 30 left → 13:00.
+  const start = Date.parse('2026-12-21T08:00:00.000Z');
+  const times = Array.from({ length: 10 }, (_, i) => new Date(start + i * 400e3).toISOString());
+  assert.deepEqual(sessionPace(times, 40, NOW_MS), { perHour: 10, finishAt: '13:00' });
+  assert.equal(sessionPace(times.slice(0, 1), 40, NOW_MS), null);
+  assert.deepEqual(sessionPace(times, 10, NOW_MS), { perHour: 10, finishAt: null });
+});
+
+test('milestoneCrossed reports 25/50/75/100 % steps', async () => {
+  const { milestoneCrossed } = await import('../src/lib/smartProspection.js');
+  assert.equal(milestoneCrossed(9, 10, 40), 25);
+  assert.equal(milestoneCrossed(10, 11, 40), null);
+  assert.equal(milestoneCrossed(39, 40, 40), 100);
+  assert.equal(milestoneCrossed(0, 1, 0), null);
+});

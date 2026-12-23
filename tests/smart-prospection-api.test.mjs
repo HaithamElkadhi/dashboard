@@ -270,3 +270,12 @@ test('attach refuses another source or an agent outside the campaign', async () 
   res = response(); await handler(request({ action: 'attach', id: camp, groups: [{ agentId: 'recStrangerAAAAAA', leadIds: ['recL1AAAAAAAAAAAA'] }] }), res, env);
   assert.equal(res.code, 400); assert.match(res.body.error, /agent/); assert.equal(writes.length, 0);
 });
+
+test('a recorded call keeps the channel it was made from', async () => {
+  for (const [channel, expected] of [['WhatsApp', 'WhatsApp'], ['Téléphone', 'Téléphone'], ['Pigeon', undefined]]) {
+    const writes = mock({ role: 'Editor', leads: [leadRecord('recL1AAAAAAAAAAAA')] });
+    const res = response(); await crmHandler(crmRequest({ action: 'contact', id: 'recL1AAAAAAAAAAAA', reachable: 'Injoignable', detail: 'Sonne', channel }), res, env);
+    assert.equal(res.code, 200, res.body?.error);
+    assert.equal(writes.find(write => write.path.includes(FACEBOOK_CALLS_TABLE)).body.records[0].fields[C.channel], expected);
+  }
+});
