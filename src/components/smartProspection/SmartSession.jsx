@@ -1,44 +1,50 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import ContactModal from '../facebookAds/ContactModal.jsx';
-import { StatusBadge, QualificationBadge } from '../facebookAds/badges.jsx';
-import { buttonClass, primaryClass } from '../prospection/controls.jsx';
+import { ContactForm } from '../facebookAds/ContactModal.jsx';
 import { PhoneIcon, CalendarIcon, WhatsAppIcon } from '../icons.jsx';
 import { whatsappChatLink } from '../../lib/facebookAds.js';
 import { buildQueue, dayStats, tunisDay, tunisNow, agentGoal, sessionPace, milestoneCrossed } from '../../lib/smartProspection.js';
 
-const BADGES = {
-  recall: ['RAPPEL', 'border-amber-300 bg-amber-50 text-amber-900', 'Rappel prévu'],
-  followup: ['À SUIVRE', 'border-blue-200 bg-blue-50 text-blue-800', 'Lead chaud à relancer'],
-  retry: ['RELANCE', 'border-red-200 bg-red-50 text-red-800', 'N’a pas répondu la dernière fois'],
-  new: ['NOUVEAU', 'border-emerald-200 bg-emerald-50 text-emerald-800', 'Premier appel'],
+// Layout and colours follow the "Ma prospection, nouvelle interface" mock-up.
+const NAVY = '#06284A';
+const KIND = {
+  recall: item => `Rappel prévu à ${item.recallAt.slice(11)}`,
+  followup: () => 'À suivre, lead chaud à relancer',
+  retry: item => `Relance n°${item.attempt}, n’a pas répondu la dernière fois`,
+  new: () => 'Nouveau, premier appel',
 };
+const SHORT = { recall: 'Rappel', followup: 'À suivre', retry: 'Relance', new: 'Nouveau' };
 const MILESTONES = { 25: '🚀 25 % de l’objectif, bon départ !', 50: '🔥 La moitié de l’objectif !', 75: '💪 75 %, plus que quelques appels !', 100: '🎯 Objectif du jour atteint, bravo !' };
 const when = value => value ? new Date(value).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '—';
-const badgeText = item => item.kind === 'recall' ? `RAPPEL ${item.recallAt.slice(11)}` : item.kind === 'retry' ? `RELANCE n°${item.attempt}` : BADGES[item.kind][0];
+const hhmm = value => new Date(value).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 const nameOf = lead => [lead.firstName, lead.lastName].filter(Boolean).join(' ') || lead.phone;
+const initialsOf = lead => ((lead.firstName?.[0] || '') + (lead.lastName?.[0] || '')).toUpperCase() || '?';
+const profileDone = lead => Boolean(lead.lastName && lead.age != null && lead.age !== '' && lead.city && lead.diplomas?.length && lead.studyFields?.length);
+const clock = seconds => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 const typing = event => ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName) || event.target.isContentEditable;
-const ghost = 'rounded-lg px-3 py-2 font-medium text-text-muted hover:bg-surface hover:text-text-strong';
+const ghost = 'min-h-11 rounded-lg px-3 font-medium text-text-muted hover:bg-surface hover:text-text-strong';
+const kbd = 'rounded px-1.5 py-0.5 text-xs font-normal';
 
-function Goal({ label, value, goal, tone, children }) {
-  const pct = goal ? Math.min(100, (value / goal) * 100) : 0;
-  const done = goal > 0 && value >= goal;
-  return <div className="space-y-1.5">
-    <div className="flex items-baseline justify-between gap-2">
-      <span className="text-sm font-medium text-text-muted">{label}</span>
-      <span className="text-text-strong"><span className="text-2xl font-bold">{value}</span>{goal ? <span className="text-sm text-text-muted"> / {goal}</span> : null}{done ? ' ✅' : ''}</span>
-    </div>
-    <div className="relative h-4 overflow-hidden rounded-full bg-surface" role="progressbar" aria-label={label} aria-valuenow={value} aria-valuemin={0} aria-valuemax={goal || undefined}>
-      <div className={`h-full rounded-full transition-all duration-700 ${done ? 'bg-emerald-500' : tone}`} style={{ width: `${pct}%` }} />
-      {[25, 50, 75].map(mark => <span key={mark} aria-hidden="true" className="absolute top-0 h-full w-px bg-canvas/80" style={{ left: `${mark}%` }} />)}
-    </div>
-    {children}
+function Avatar({ lead, size }) {
+  const box = size === 'lg' ? 'h-24 w-24 text-4xl sm:h-[104px] sm:w-[104px]' : 'h-12 w-12 text-xl';
+  const shift = size === 'lg' ? 'left-5 top-5 sm:left-[26px] sm:top-[26px]' : 'left-3 top-3';
+  return <div aria-hidden="true" className={`relative flex-none ${size === 'lg' ? 'h-[116px] w-[116px] sm:h-[130px] sm:w-[130px]' : 'h-[60px] w-[60px]'}`}>
+    <div className={`absolute ${shift} ${box} bg-[#66C6EE]`} />
+    <div className={`absolute left-0 top-0 flex items-center justify-center bg-white font-semibold text-[#06284A] ${box}`}>{initialsOf(lead)}</div>
   </div>;
 }
 
-const Chip = ({ label, value, hint }) => <div className="rounded-lg bg-surface px-3 py-2">
-  <p className="text-xs text-text-muted">{label}</p>
-  <p className="text-base font-semibold text-text-strong">{value}{hint && <span className="ml-1 text-xs font-normal text-text-muted">{hint}</span>}</p>
-</div>;
+// Goal shown as segments (at most 10), like the mock-up.
+function Meter({ label, value, goal, color }) {
+  const count = Math.max(1, Math.min(goal || 1, 10));
+  const filled = goal ? Math.min(count, Math.floor((value / goal) * count)) : 0;
+  return <div className="flex min-w-[200px] flex-1 flex-col gap-2">
+    <div className="flex items-baseline justify-between"><span className="font-medium">{label}</span>
+      <span className="text-lg font-semibold text-[#06284A]">{value}{goal ? ` / ${goal}` : ''}{goal && value >= goal ? ' ✅' : ''}</span></div>
+    <div className="flex gap-[5px]" role="progressbar" aria-label={label} aria-valuenow={value} aria-valuemin={0} aria-valuemax={goal || undefined}>
+      {Array.from({ length: count }, (_, index) => <span key={index} className="h-3 flex-1 rounded-[3px] transition-colors duration-300" style={{ background: index < filled ? color : '#D5E0EA' }} />)}
+    </div>
+  </div>;
+}
 
 export default function SmartSession({ campaign, leads, booked, bookedToday, currentUser, notice: pageNotice, onRefresh, onLeadSaved, onBook, onWhatsApp, onClose }) {
   const agent = useMemo(() => ({ id: currentUser.id, name: currentUser.displayName }), [currentUser]);
@@ -48,17 +54,25 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
   // Other people's writes (recalls for me, imports, reassignments): reload every 3 minutes.
   useEffect(() => { const timer = setInterval(() => onRefresh(), 180000); return () => clearInterval(timer); }, [onRefresh]);
   const agentNames = useMemo(() => new Set(campaign.agents.map(item => item.name)), [campaign.agents]);
-  const [skipped, setSkipped] = useState([]), [contacting, setContacting] = useState(null), [paused, setPaused] = useState(false);
-  const [notice, setNotice] = useState(''), [cheer, setCheer] = useState('');
+  const [skipped, setSkipped] = useState([]), [pinned, setPinned] = useState(null), [paused, setPaused] = useState(false);
+  const [calling, setCalling] = useState(null); // { lead, channel, startedAt }
+  const [toast, setToast] = useState(''), [cheer, setCheer] = useState(''), [seconds, setSeconds] = useState(0);
   const [startedAt] = useState(() => new Date().toISOString());
+
   const queue = useMemo(() => buildQueue(leads.filter(lead => lead.source === campaign.source), { agent, now: tunisNow(), nowMs: Date.now(), booked, agentNames, includeRecalls: campaign.includeRecalls }),
     [leads, campaign.source, campaign.includeRecalls, agent, booked, agentNames, tick]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Skipped leads go to the end of this session's queue.
-  const ordered = useMemo(() => [...queue.filter(item => !skipped.includes(item.lead.id)), ...skipped.map(id => queue.find(item => item.lead.id === id)).filter(Boolean)], [queue, skipped]);
+  // Picked lead first, skipped leads last.
+  const ordered = useMemo(() => {
+    const rest = [...queue.filter(item => !skipped.includes(item.lead.id)), ...skipped.map(id => queue.find(item => item.lead.id === id)).filter(Boolean)];
+    const first = rest.find(item => item.lead.id === pinned);
+    return first ? [first, ...rest.filter(item => item !== first)] : rest;
+  }, [queue, skipped, pinned]);
   const current = ordered[0];
+  const next = ordered.slice(1);
+
   const today = tunisDay(new Date().toISOString());
-  const myCalls = useMemo(() => leads.flatMap(lead => lead.history || []).filter(item => item.calledById === agent.id && item.at && tunisDay(item.at) === today),
-    [leads, agent.id, today]);
+  const myCalls = useMemo(() => leads.flatMap(lead => (lead.history || []).map(item => ({ ...item, leadName: nameOf(lead) })))
+    .filter(item => item.calledById === agent.id && item.at && tunisDay(item.at) === today).sort((a, b) => b.at.localeCompare(a.at)), [leads, agent.id, today]);
   const stats = useMemo(() => dayStats(myCalls, { agentId: agent.id, day: today, bookedToday }), [myCalls, agent.id, today, bookedToday]);
   const goal = agentGoal(campaign, agent.id);
   const pace = useMemo(() => sessionPace(myCalls.map(item => item.at), goal.calls), [myCalls, goal.calls, tick]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -77,18 +91,26 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
     return () => clearTimeout(timer);
   }, [stats.calls, goal.calls]);
 
+  // Call timer.
+  useEffect(() => {
+    if (!calling) return undefined;
+    setSeconds(0);
+    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - calling.startedAt) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [calling]);
+
   const phoneHref = current ? `tel:${current.lead.phone.replace(/[^\d+]/g, '')}` : '';
   const waHref = current ? whatsappChatLink(current.lead) : null;
-  const call = channel => { setNotice(''); setContacting({ lead: current.lead, channel }); };
-  const skip = () => current && setSkipped(list => [...list.filter(id => id !== current.lead.id), current.lead.id]);
+  const call = channel => { setToast(''); setCalling({ lead: current.lead, channel, startedAt: Date.now() }); };
+  const skip = () => { if (!current) return; setPinned(null); setSkipped(list => [...list.filter(id => id !== current.lead.id), current.lead.id]); setToast(`${nameOf(current.lead)} passe en fin de file`); };
 
-  // Keyboard: T = phone, W = WhatsApp, P = pass.
+  // Keyboard: T = phone, W = WhatsApp, P = pass (only while waiting for the next call).
   const keys = useRef({});
-  keys.current = { current, contacting, paused, phoneHref, waHref, call, skip };
+  keys.current = { current, calling, paused, phoneHref, waHref, call, skip };
   useEffect(() => {
     const onKey = event => {
       const k = keys.current;
-      if (!k.current || k.contacting || k.paused || typing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (!k.current || k.calling || k.paused || typing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
       const key = event.key.toLowerCase();
       if (key === 't') { window.location.href = k.phoneHref; k.call('Téléphone'); }
       else if (key === 'w' && k.waHref) { window.open(k.waHref, '_blank', 'noopener'); k.call('WhatsApp'); }
@@ -98,119 +120,160 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const message = stats.calls === 0 ? 'C’est parti : premier appel ?'
-    : left > 0 ? `Encore ${left} appel${left > 1 ? 's' : ''}${pace?.finishAt ? ` · à ce rythme, objectif vers ${pace.finishAt}` : ''}`
-      : stats.calls >= goal.calls * 1.25 ? '🏆 Au-delà de l’objectif, journée record !' : '🎯 Objectif atteint ! Chaque appel en plus compte.';
+  const headline = left > 0 ? `Encore ${left} appel${left > 1 ? 's' : ''} aujourd’hui` : stats.calls >= goal.calls * 1.25 ? 'Au-delà de l’objectif, journée record 🏆' : 'Objectif d’appels atteint 🎯';
+  const subline = stats.calls === 0 ? 'C’est parti : premier appel ?' : left > 0 && pace?.finishAt ? `À ce rythme, objectif vers ${pace.finishAt}` : '';
 
-  const header = <section className="space-y-4 rounded-2xl border border-border bg-canvas p-4 sm:p-5">
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="min-w-0">
-        <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">Ma prospection</p>
-        <h2 className="flex items-center gap-2 text-lg font-semibold text-text-strong">{campaign.name}
-          <span className="rounded-md border border-violet-200 bg-violet-50 px-2 py-0.5 text-xs font-bold text-violet-800">{campaign.source}</span></h2>
-      </div>
-      <div className="ml-auto flex gap-1 text-sm">
-        <button type="button" className={ghost} onClick={onRefresh} title="Recharger la file">↻ Actualiser</button>
-        <button type="button" className={ghost} onClick={() => setPaused(value => !value)}>{paused ? '▶ Reprendre' : '⏸ Pause'}</button>
-        <button type="button" className={ghost} onClick={onClose}>✕ Quitter</button>
-      </div>
-    </div>
-    <div className="grid gap-5 lg:grid-cols-[2fr_1fr]">
-      <Goal label="Appels aujourd’hui" value={stats.calls} goal={goal.calls} tone="bg-brand">
-        <p className="text-sm font-medium text-text-strong">{message}</p>
-      </Goal>
-      <Goal label="Intéressés" value={stats.interested} goal={goal.interested || 0} tone="bg-emerald-500">
-        {goal.interested > 0 && stats.interested < goal.interested && <p className="text-sm text-text-muted">Encore {goal.interested - stats.interested} pour l’objectif</p>}
-      </Goal>
-    </div>
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-      <Chip label="Joints" value={stats.reached} hint={stats.calls ? `${reachRate} %` : ''} />
-      <Chip label="Bookés" value={stats.booked} />
-      <Chip label="Rythme" value={pace ? `${pace.perHour} / h` : '—'} />
-      <Chip label="Cette session" value={thisSession} />
-      <Chip label="Dans la file" value={queue.length} />
-    </div>
-    {cheer && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-center text-base font-semibold text-emerald-800">{cheer}</p>}
-    {pageNotice}
-  </section>;
-
-  if (paused || !current) return <div className="space-y-4">
-    {header}
-    <div className="rounded-2xl border border-border bg-surface p-8 text-center">
-      <p className="text-4xl" aria-hidden="true">{current ? '☕' : '🎉'}</p>
-      <p className="mt-2 text-lg font-semibold text-text-strong">{current ? 'En pause' : 'Plus personne à appeler pour l’instant'}</p>
-      <p className="mt-1 text-sm text-text-muted">Aujourd’hui : {stats.calls} appel(s) sur {goal.calls} · {stats.reached} joint(s) · {stats.interested} intéressé(s) · {stats.booked} booké(s).</p>
-      {!current && <p className="mt-1 text-sm text-text-muted">Les rappels et relances reviennent ici à leur heure.</p>}
-      {current && <button type="button" className={`${primaryClass} mt-4`} onClick={() => setPaused(false)}>▶ Reprendre ({queue.length} dans la file)</button>}
+  const topBar = <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex items-center gap-2 font-medium text-text-muted"><span>{campaign.name}</span>
+      <span className="rounded px-2 py-0.5 text-xs font-semibold" style={{ background: '#DDEFF9', color: NAVY }}>{campaign.source}</span></div>
+    <div className="flex gap-1 text-sm">
+      <button type="button" className={ghost} onClick={onRefresh}>Actualiser</button>
+      <button type="button" className={ghost} onClick={() => { setCalling(null); setPaused(value => !value); }}>{paused ? 'Reprendre' : 'Pause'}</button>
+      <button type="button" className={ghost} onClick={onClose}>Quitter</button>
     </div>
   </div>;
 
-  const { lead } = current;
-  const [, badgeClass, badgeHelp] = BADGES[current.kind];
-  const meta = [lead.age != null && lead.age !== '' && `${lead.age} ans`, lead.city, ...(lead.diplomas || [])].filter(Boolean).join(' · ');
-  const lastCall = lead.history?.[0];
-  return <div className="space-y-4">
-    {header}
-    {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
-    <article className="space-y-5 rounded-2xl border-2 border-brand/20 bg-surface p-5 shadow-sm" aria-label={`Lead à appeler : ${nameOf(lead)}`}>
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className={`rounded-md border px-2.5 py-1 text-xs font-bold tracking-wide ${badgeClass}`}>{badgeText(current)}</span>
-            <span className="text-xs text-text-muted">{badgeHelp}</span>
+  const goals = <div className="flex flex-wrap items-end gap-x-10 gap-y-5">
+    <div className="min-w-0 flex-[1_1_300px]">
+      <h1 className="text-[28px] font-semibold leading-tight tracking-tight" style={{ color: NAVY }}>{headline}</h1>
+      {subline && <p className="mt-1 text-sm text-text-muted">{subline}</p>}
+    </div>
+    <div className="flex min-w-0 flex-[2_1_460px] flex-wrap gap-x-8 gap-y-4">
+      <Meter label="Appels" value={stats.calls} goal={goal.calls} color={NAVY} />
+      <Meter label="Intéressés" value={stats.interested} goal={goal.interested} color="#217A50" />
+    </div>
+  </div>;
+
+  const aside = <aside className="flex min-w-0 flex-[1_1_300px] flex-col gap-6">
+    <div>
+      <h2 className="mb-2.5 text-lg font-semibold" style={{ color: NAVY }}>Ensuite ({next.length})</h2>
+      <div className="overflow-hidden rounded-xl border border-[#D9E3EC] bg-white">
+        {next.slice(0, 6).map(item => <button key={item.lead.id} type="button" onClick={() => { setPinned(item.lead.id); setToast(''); }}
+          className="flex min-h-16 w-full items-center gap-3 border-b border-[#E6EDF3] px-4 py-2.5 text-left last:border-0 hover:bg-[#F3F7FA]">
+          <span aria-hidden="true" className="flex h-9 w-9 flex-none items-center justify-center text-[15px] font-semibold" style={{ background: '#DDEFF9', color: NAVY }}>{initialsOf(item.lead)}</span>
+          <span className="min-w-0 flex-1"><span className="block truncate text-[15px] font-medium" style={{ color: NAVY }}>{nameOf(item.lead)}</span>
+            <span className="block text-[13px] text-text-muted">{SHORT[item.kind]}{item.kind === 'recall' ? ` ${item.recallAt.slice(11)}` : ''}</span></span>
+          <span aria-hidden="true" className="text-text-muted">›</span>
+        </button>)}
+        {next.length > 6 && <p className="px-4 py-3 text-sm text-text-muted">+{next.length - 6} autres</p>}
+        {!next.length && <p className="px-4 py-5 text-text-muted">Plus personne après ce contact.</p>}
+      </div>
+    </div>
+    <div>
+      <h2 className="mb-2.5 text-lg font-semibold" style={{ color: NAVY }}>Aujourd’hui</h2>
+      <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 border-b border-[#D9E3EC] pb-3.5">
+        {[['Joints', stats.calls ? `${stats.reached} (${reachRate} %)` : '0'], ['Bookés', stats.booked], ['Rythme', pace ? `${pace.perHour} / h` : '—'], ['Cette session', thisSession]].map(([label, value]) =>
+          <div key={label}><div className="text-[13px] text-text-muted">{label}</div><div className="text-lg font-semibold" style={{ color: NAVY }}>{value}</div></div>)}
+      </div>
+      {myCalls.slice(0, 8).map(item => <div key={item.id} className="flex justify-between gap-3 border-b border-[#D9E3EC] py-2.5">
+        <span className="min-w-0 truncate font-medium">{item.leadName}</span>
+        <span className="flex-none text-text-muted">{item.status || (item.reachable === 'Injoignable' ? 'Injoignable' : item.detail === 'Rappeler' ? 'À rappeler' : item.detail)} · {hhmm(item.at)}</span>
+      </div>)}
+    </div>
+  </aside>;
+
+  const toastBar = (toast || cheer) && <div role="status" className="sticky bottom-4 flex flex-wrap items-center gap-x-4 gap-y-1 self-center rounded-lg py-1.5 pl-5 pr-2 font-medium text-white shadow-[0_8px_24px_rgba(6,40,74,.25)]" style={{ background: NAVY }}>
+    <span className="py-2">{cheer || toast}</span>
+    <button type="button" aria-label="Fermer" className="h-11 w-11 rounded-md text-xl" onClick={() => { setToast(''); setCheer(''); }}>×</button>
+  </div>;
+
+  const shell = children => <div className="-mx-1 flex flex-col gap-5 rounded-2xl bg-[#F3F7FA] p-4 text-[#23384C] sm:p-6">{children}</div>;
+
+  // ---- Call in progress: result form inline.
+  if (calling) {
+    const { lead } = calling;
+    return shell(<>
+      {topBar}
+      {pageNotice}
+      <section aria-label="Appel en cours" className="overflow-hidden rounded-xl border border-[#D9E3EC] bg-white">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-4 px-4 py-5 text-white sm:px-8" style={{ background: NAVY }}>
+          <Avatar lead={lead} />
+          <div className="min-w-0 flex-[1_1_150px]">
+            <h2 className="break-words text-[26px] font-semibold leading-tight">{nameOf(lead)}</h2>
+            <div className="text-[#D5E3EF]">{lead.phone}{calling.channel ? ` · via ${calling.channel}` : ''}</div>
           </div>
-          <p className="mt-2 text-2xl font-bold text-text-strong">{nameOf(lead)}</p>
-          <p className="font-mono text-base text-text-muted">{lead.phone}</p>
-          {meta && <p className="mt-1 text-sm text-text-muted">{meta}</p>}
-          <div className="mt-2 flex flex-wrap gap-1.5"><StatusBadge status={lead.status} /><QualificationBadge lead={lead} /></div>
+          <div className="text-[26px] font-semibold tabular-nums" aria-label="Durée de l’appel">{clock(seconds)}</div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="inline-flex min-h-12 items-center gap-2 rounded-lg border border-[#6E8AA6] px-4 text-[15px] font-semibold hover:bg-white/10" onClick={() => onWhatsApp(lead)}><WhatsAppIcon size={18} />Envoyer un message</button>
+            <button type="button" className="inline-flex min-h-12 items-center gap-2 rounded-lg border border-[#6E8AA6] px-4 text-[15px] font-semibold hover:bg-white/10" onClick={() => onBook(lead)}><CalendarIcon size={18} />Booker</button>
+          </div>
         </div>
-        <button type="button" className={`${buttonClass} !min-h-9 text-sm`} onClick={skip} title="Raccourci : P">Passer ⏭</button>
-      </div>
-
-      {lastCall && <p className="rounded-lg bg-canvas px-3 py-2 text-sm text-text-strong"><span className="text-text-muted">Dernier appel {when(lastCall.at)} :</span> {lastCall.label || `${lastCall.reachable} – ${lastCall.detail}`}{lastCall.note ? ` · « ${lastCall.note} »` : ''}</p>}
-      {lead.note && <p className="whitespace-pre-line rounded-lg bg-canvas p-3 text-sm text-text-strong">{lead.note}</p>}
-
-      <div>
-        <p className="mb-2 text-sm font-semibold text-text-strong">Appeler via</p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <a href={phoneHref} onClick={() => call('Téléphone')} className="flex min-h-16 items-center justify-center gap-3 rounded-xl bg-brand px-4 py-3 text-lg font-semibold text-white shadow-sm transition hover:brightness-110">
-            <PhoneIcon size={22} />Téléphone<kbd className="ml-1 rounded bg-white/20 px-1.5 text-xs font-normal">T</kbd></a>
-          {waHref ? <a href={waHref} target="_blank" rel="noopener noreferrer" onClick={() => call('WhatsApp')} className="flex min-h-16 items-center justify-center gap-3 rounded-xl bg-emerald-600 px-4 py-3 text-lg font-semibold text-white shadow-sm transition hover:brightness-110">
-            <WhatsAppIcon size={22} />WhatsApp<kbd className="ml-1 rounded bg-white/20 px-1.5 text-xs font-normal">W</kbd></a>
-            : <span className="flex min-h-16 items-center justify-center rounded-xl border border-dashed border-border px-4 text-sm text-text-muted">Numéro non valable pour WhatsApp</span>}
+        <div className="px-4 py-6 sm:px-8">
+          <ContactForm key={lead.id} lead={lead} channel={calling.channel || undefined} currentUser={currentUser} defaultAssigneeId={currentUser.id}
+            onCancel={() => setCalling(null)} onSaved={result => {
+              onLeadSaved(result);
+              setSkipped(list => list.filter(id => id !== result.lead.id));
+              setPinned(null); setCalling(null);
+              setToast(result.task ? `${nameOf(result.lead)} : rappel ajouté pour ${result.task.assignee}` : `${nameOf(result.lead)} : ${result.lead.lastContact}`);
+            }} />
+          {lead.history?.length > 0 && <details className="mt-6 border-t border-[#D9E3EC] pt-4 text-sm">
+            <summary className="cursor-pointer font-semibold" style={{ color: NAVY }}>Historique ({lead.history.length})</summary>
+            <ol className="mt-2 space-y-2">{lead.history.map(item => <li key={item.id} className="rounded-lg border border-[#D9E3EC] px-3 py-2">
+              <p className="font-medium">{item.label || `${item.reachable} – ${item.detail}`}{item.status ? ` · ${item.status}` : ''}</p>
+              <p className="text-xs text-text-muted">{when(item.at)}{item.calledBy ? ` · ${item.calledBy}` : ''}{item.channel ? ` · ${item.channel}` : ''}</p>
+              {item.note && <p className="mt-1 whitespace-pre-line">{item.note}</p>}
+            </li>)}</ol>
+          </details>}
         </div>
-        <p className="mt-2 text-xs text-text-muted">L’appel s’ouvre et le formulaire du résultat apparaît tout de suite.</p>
-      </div>
+      </section>
+      {toastBar}
+    </>);
+  }
 
-      <div className="flex flex-wrap gap-2 border-t border-border pt-4 text-sm">
-        <button type="button" className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 font-medium text-emerald-800 hover:bg-emerald-50" onClick={() => onWhatsApp(lead)}><WhatsAppIcon size={16} />Envoyer un message</button>
-        <button type="button" className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 font-medium text-brand hover:bg-brand/5" onClick={() => onBook(lead)}><CalendarIcon size={16} />Booker</button>
-        <button type="button" className="rounded-lg px-3 py-2 font-medium text-text-muted hover:bg-canvas" onClick={() => call('')}>Saisir un résultat sans appeler</button>
-      </div>
+  // ---- Paused, or nobody left.
+  if (paused || !current) return shell(<>
+    {topBar}
+    {goals}
+    {pageNotice}
+    <main className="flex flex-wrap items-stretch gap-5">
+      <section className="flex min-w-0 flex-[999_1_560px] flex-col items-center justify-center gap-3 rounded-xl border border-[#D9E3EC] bg-white px-6 py-16 text-center">
+        <h2 className="text-[28px] font-semibold" style={{ color: NAVY }}>{paused ? 'En pause' : 'File terminée 🎉'}</h2>
+        <p className="mb-3 max-w-md text-base">{paused ? 'Votre file vous attend.' : `${stats.calls} appel${stats.calls > 1 ? 's' : ''} aujourd’hui, dont ${stats.interested} intéressé${stats.interested > 1 ? 's' : ''}. Les rappels et relances reviendront ici à leur heure.`}</p>
+        {paused && current && <button type="button" className="min-h-[52px] rounded-lg px-7 text-base font-semibold text-white" style={{ background: NAVY }} onClick={() => setPaused(false)}>Reprendre les appels</button>}
+      </section>
+      {aside}
+    </main>
+    {toastBar}
+  </>);
 
-      {lead.history?.length > 0 && <details className="text-sm">
-        <summary className="cursor-pointer font-semibold text-text-strong">Historique ({lead.history.length})</summary>
-        <ol className="mt-2 space-y-2">{lead.history.map(item => <li key={item.id} className="rounded-lg border border-border px-3 py-2">
-          <p className="font-medium text-text-strong">{item.label || `${item.reachable} – ${item.detail}`}{item.status ? ` · ${item.status}` : ''}</p>
-          <p className="text-xs text-text-muted">{when(item.at)}{item.calledBy ? ` · ${item.calledBy}` : ''}{item.channel ? ` · ${item.channel}` : ''}{item.recallDate ? ` · Rappel ${item.recallDate} ${item.recallTime || ''}` : ''}</p>
-          {item.note && <p className="mt-1 whitespace-pre-line text-text-strong">{item.note}</p>}
-        </li>)}</ol>
-      </details>}
-    </article>
-
-    {ordered.length > 1 && <div className="flex flex-wrap items-center gap-2 text-sm">
-      <span className="text-text-muted">Ensuite :</span>
-      {ordered.slice(1, 4).map(item => <span key={item.lead.id} className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1">
-        <span className={`rounded border px-1.5 text-[10px] font-bold ${BADGES[item.kind][1]}`}>{BADGES[item.kind][0]}</span>{nameOf(item.lead)}</span>)}
-      {ordered.length > 4 && <span className="text-text-muted">+{ordered.length - 4}</span>}
-      <span className="ml-auto hidden text-xs text-text-muted sm:inline">Raccourcis : T téléphone · W WhatsApp · P passer</span>
-    </div>}
-
-    {contacting && <ContactModal lead={contacting.lead} channel={contacting.channel || undefined} currentUser={currentUser} defaultAssigneeId={currentUser.id} onClose={() => setContacting(null)} onSaved={result => {
-      onLeadSaved(result);
-      setSkipped(list => list.filter(id => id !== result.lead.id));
-      setContacting(null);
-      setNotice(result.task ? `✔ Enregistré. Rappel ajouté pour ${result.task.assignee}. Lead suivant ↓` : `✔ Enregistré : ${result.lead.lastContact}. Lead suivant ↓`);
-    }} />}
-  </div>;
+  // ---- Ready: who to call now.
+  const { lead } = current;
+  const lastCall = lead.history?.[0];
+  return shell(<>
+    {topBar}
+    {goals}
+    {pageNotice}
+    <main className="flex flex-wrap items-stretch gap-5">
+      <section aria-label="Contact à appeler" className="flex min-w-0 flex-[999_1_560px] flex-col justify-between gap-8 rounded-xl p-5 text-white sm:p-9" style={{ background: NAVY }}>
+        <div className="flex items-center justify-between gap-3">
+          <span className="font-medium text-[#A9DDF5]">{KIND[current.kind](current)}</span>
+          <button type="button" onClick={skip} className="inline-flex min-h-11 items-center gap-2.5 rounded-lg border border-[#4B6886] px-3.5 text-sm font-medium hover:bg-white/10">Passer <span className={`${kbd} bg-[#23456A]`}>P</span></button>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-9 gap-y-6">
+          <Avatar lead={lead} size="lg" />
+          <div className="min-w-0 flex-[1_1_220px]">
+            <h2 className="break-words text-[clamp(36px,4.4vw,60px)] font-semibold leading-[1.1] tracking-tight">{nameOf(lead)}</h2>
+            <div className="mt-2 text-xl text-[#D5E3EF]">{lead.phone}</div>
+            <div className="mt-1 text-[#A9DDF5]">{profileDone(lead) ? 'Profil complet' : 'Profil à compléter'}{lead.status ? ` · ${lead.status}` : ''}</div>
+          </div>
+        </div>
+        {(lastCall || lead.note) && <div className="space-y-1 rounded-lg bg-white/5 px-4 py-3 text-sm text-[#D5E3EF]">
+          {lastCall && <p>Dernier appel {when(lastCall.at)} : {lastCall.label || `${lastCall.reachable} – ${lastCall.detail}`}{lastCall.note ? ` · « ${lastCall.note} »` : ''}</p>}
+          {lead.note && <p className="whitespace-pre-line">{lead.note}</p>}
+        </div>}
+        <div className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <a href={phoneHref} onClick={() => call('Téléphone')} className="flex min-h-[76px] items-center justify-center gap-3.5 rounded-lg bg-[#66C6EE] text-[22px] font-semibold hover:brightness-95" style={{ color: NAVY }}>
+              <PhoneIcon size={26} />Téléphone <span className={`${kbd} bg-[#A9DDF5]`}>T</span></a>
+            {waHref ? <a href={waHref} target="_blank" rel="noopener noreferrer" onClick={() => call('WhatsApp')} className="flex min-h-[76px] items-center justify-center gap-3.5 rounded-lg bg-[#217A50] text-[22px] font-semibold text-white hover:brightness-110">
+              <WhatsAppIcon size={26} />WhatsApp <span className={`${kbd} bg-white/20`}>W</span></a>
+              : <span className="flex min-h-[76px] items-center justify-center rounded-lg border border-dashed border-[#4B6886] px-4 text-sm text-[#A9DDF5]">Numéro non valable pour WhatsApp</span>}
+          </div>
+          <button type="button" className="text-sm text-[#A9DDF5] underline-offset-2 hover:underline" onClick={() => call('')}>Saisir un résultat sans appeler</button>
+        </div>
+      </section>
+      {aside}
+    </main>
+    {toastBar}
+  </>);
 }
