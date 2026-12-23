@@ -219,3 +219,50 @@ test('assignError checks the agent belongs to the running campaign of each lead 
   assert.match(assignError(leads, AMEL.id, campaigns, '2026-12-21'), /LOST2026/);
   assert.equal(assignError(leads, null, campaigns, '2026-12-21'), '');
 });
+
+test('agents keep their own goals, others fall back to the campaign goal', async () => {
+  const { agentGoal } = await import('../src/lib/smartProspection.js');
+  const campaign = campaignFromRecord({ id: 'recCamp', fields: { [K.agents]: JSON.stringify([{ ...AMEL, goalCalls: 60, goalInterested: 8 }, BILEL]), [K.goalCalls]: 40, [K.goalInterested]: 5 } });
+  assert.deepEqual(campaign.agents[0], { ...AMEL, goalCalls: 60, goalInterested: 8 });
+  assert.deepEqual(agentGoal(campaign, AMEL.id), { calls: 60, interested: 8 });
+  assert.deepEqual(agentGoal(campaign, BILEL.id), { calls: 40, interested: 5 });
+});
+
+test('campaignError refuses a bad agent goal', () => {
+  const ok = { name: 'FB01', source: 'FB01', agents: [{ ...AMEL, goalCalls: 0 }], goalCalls: 40, goalInterested: 5, status: 'Active' };
+  assert.match(campaignError(ok, { campaigns: [] }), /Amel/);
+  assert.equal(campaignError({ ...ok, agents: [{ ...AMEL, goalCalls: 30, goalInterested: 0 }] }, { campaigns: [] }), '');
+});
+
+test('leadBuckets groups the open leads of a source by status, newest first', async () => {
+  const { leadBuckets } = await import('../src/lib/smartProspection.js');
+  const leads = [
+    lead('new1', { source: 'FB01', createdAt: '2026-12-01T00:00:00.000Z' }),
+    lead('new2', { source: 'FB01', createdAt: '2026-12-05T00:00:00.000Z' }),
+    lead('int', { source: 'FB01', status: 'Intéressé', history: [call()] }),
+    lead('hes', { source: 'FB01', status: 'Hésite', history: [call()] }),
+    lead('rec', { source: 'FB01', status: 'Intéressé', history: [call({ detail: 'Rappeler', recallDate: '2026-12-22' })] }),
+    lead('unr', { source: 'FB01', history: [call({ reachable: 'Injoignable', detail: 'Sonne' })] }),
+    lead('oth', { source: 'FB01', history: [call()] }),
+    lead('no', { source: 'FB01', status: 'Non intéressé', history: [call()] }),
+    lead('fb2', { source: 'FB02' }),
+  ];
+  const buckets = leadBuckets(leads, 'FB01');
+  assert.deepEqual(buckets.map(bucket => [bucket.key, bucket.leads.map(item => item.id)]), [
+    ['new', ['new2', 'new1']], ['recall', ['rec']], ['interested', ['int']], ['hesitant', ['hes']], ['unreachable', ['unr']], ['other', ['oth']],
+  ]);
+  assert.ok(buckets.every(bucket => bucket.label));
+});
+
+test('allocate gives the first N leads to each agent and the rest waits', async () => {
+  const { allocate } = await import('../src/lib/smartProspection.js');
+  const result = allocate(['a', 'b', 'c', 'd', 'e'], [[AMEL.id, 2], [BILEL.id, 1]]);
+  assert.deepEqual([...result], [['a', AMEL.id], ['b', AMEL.id], ['c', BILEL.id], ['d', null], ['e', null]]);
+  assert.deepEqual([...allocate(['a'], [[AMEL.id, 5], [BILEL.id, 5]])], [['a', AMEL.id]]);
+});
+
+test('evenSplit shares a total between agents', async () => {
+  const { evenSplit } = await import('../src/lib/smartProspection.js');
+  assert.deepEqual(evenSplit(5, [AMEL.id, BILEL.id]), { [AMEL.id]: 3, [BILEL.id]: 2 });
+  assert.deepEqual(evenSplit(0, [AMEL.id]), { [AMEL.id]: 0 });
+});

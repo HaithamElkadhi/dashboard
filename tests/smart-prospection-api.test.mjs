@@ -68,24 +68,19 @@ test('a second active campaign on the same source is refused', async () => {
   assert.equal(res.code, 400); assert.match(res.body.error, /active/i); assert.equal(writes.length, 0);
 });
 
-test('creating an active campaign splits the open leads of its source', async () => {
-  const leads = [
-    leadRecord('recL1AAAAAAAAAAAA'), leadRecord('recL2AAAAAAAAAAAA'), leadRecord('recL3AAAAAAAAAAAA'),
-    leadRecord('recNoAAAAAAAAAAAA', { [F.status]: 'Non intéressé' }),
-    leadRecord('recOtherSrcAAAAAA', { [F.source]: 'LOST2026' }),
-  ];
-  const writes = mock({ leads });
-  const res = response(); await handler(request({ action: 'create', campaign: newCampaign }), res, env);
+test('creating a campaign assigns no lead by itself and keeps agent goals', async () => {
+  const writes = mock({ leads: [leadRecord('recL1AAAAAAAAAAAA'), leadRecord('recL2AAAAAAAAAAAA')] });
+  const agents = [{ ...AMEL, goalCalls: 60, goalInterested: 8 }, BILEL];
+  const res = response(); await handler(request({ action: 'create', campaign: { ...newCampaign, agents } }), res, env);
   assert.equal(res.code, 200, res.body?.error);
-  assert.equal(res.body.assigned, 3);
-  const patches = leadPatches(writes);
-  assert.deepEqual(patches.map(record => record.id).sort(), ['recL1AAAAAAAAAAAA', 'recL2AAAAAAAAAAAA', 'recL3AAAAAAAAAAAA']);
-  assert.ok(patches.every(record => record.fields[F.campaignId] === res.body.campaign.id));
-  const counts = patches.reduce((map, record) => map.set(record.fields[F.assignedToId], (map.get(record.fields[F.assignedToId]) || 0) + 1), new Map());
-  assert.deepEqual([...counts.values()].sort(), [1, 2]);
+  assert.equal(res.body.assigned, 0);
+  assert.equal(leadPatches(writes).length, 0);
+  const saved = writes.find(write => write.path.includes(CAMPAIGNS_TABLE)).body.records[0].fields;
+  assert.deepEqual(JSON.parse(saved[K.agents]), agents);
+  assert.equal(saved[K.mode], 'Automatique');
 });
 
-test('removing an agent hands their open leads to the others', async () => {
+test('removing an agent puts their open leads back in waiting', async () => {
   const camp = 'recCampAAAAAAAAAA';
   const leads = [
     leadRecord('recL1AAAAAAAAAAAA', { [F.campaignId]: camp, [F.assignedToId]: AMEL.id, [F.assignedTo]: 'Amel' }),
@@ -94,7 +89,7 @@ test('removing an agent hands their open leads to the others', async () => {
   const writes = mock({ campaigns: [campaignRecord(camp)], leads });
   const res = response(); await handler(request({ action: 'update', id: camp, campaign: { ...newCampaign, agents: [AMEL] } }), res, env);
   assert.equal(res.code, 200, res.body?.error);
-  assert.deepEqual(leadPatches(writes).map(record => [record.id, record.fields[F.assignedToId]]), [['recL2AAAAAAAAAAAA', AMEL.id]]);
+  assert.deepEqual(leadPatches(writes).map(record => [record.id, record.fields[F.assignedToId], record.fields[F.campaignId]]), [['recL2AAAAAAAAAAAA', null, camp]]);
 });
 
 test('reassign moves only never-called leads when asked', async () => {
@@ -145,16 +140,6 @@ test('a recorded call keeps the caller id and the lead campaign', async () => {
   assert.equal(saved[C.campaignId], 'recCampAAAAAAAAAA');
 });
 
-test('a new campaign keeps leads already with one of its agents', async () => {
-  const leads = [leadRecord('recL1AAAAAAAAAAAA', { [F.campaignId]: 'recOldCampAAAAAAA', [F.assignedToId]: BILEL.id, [F.assignedTo]: 'Bilel' })];
-  const writes = mock({ campaigns: [campaignRecord('recOldCampAAAAAAA', { [K.status]: 'Terminée' })], leads });
-  const res = response(); await handler(request({ action: 'create', campaign: newCampaign }), res, env);
-  assert.equal(res.code, 200, res.body?.error);
-  const [patch] = leadPatches(writes);
-  assert.equal(patch.fields[F.assignedToId], BILEL.id);
-  assert.equal(patch.fields[F.campaignId], res.body.campaign.id);
-});
-
 test('changing a lead source re-runs the assignment', async () => {
   const leads = [leadRecord('recL1AAAAAAAAAAAA', { [F.source]: 'FB01' })];
   const writes = mock({ role: 'Editor', campaigns: [campaignRecord('recCampAAAAAAAAAA', { [K.source]: 'FB02' })], leads });
@@ -192,7 +177,7 @@ test('removing an agent from a manual campaign unassigns their open leads', asyn
   const writes = mock({ campaigns: [campaignRecord(camp, { [K.mode]: 'Manuelle' })], leads });
   const res = response(); await handler(request({ action: 'update', id: camp, campaign: { ...newCampaign, mode: 'manual', agents: [AMEL] } }), res, env);
   assert.equal(res.code, 200, res.body?.error);
-  assert.deepEqual(leadPatches(writes).map(record => [record.id, record.fields[F.assignedToId]]), [['recL1AAAAAAAAAAAA', null]]);
+  assert.deepEqual(leadPatches(writes).map(record => [record.id, record.fields[F.assignedToId], record.fields[F.campaignId]]), [['recL1AAAAAAAAAAAA', null, camp]]);
 });
 
 test('admin assigns chosen leads to an agent of the running campaign', async () => {
@@ -260,4 +245,28 @@ test('spreading chosen leads evenly between the campaign agents', async () => {
   assert.equal(res.body.assigned, 3);
   const counts = leadPatches(writes).reduce((map, record) => map.set(record.fields[F.assignedToId], (map.get(record.fields[F.assignedToId]) || 0) + 1), new Map());
   assert.equal(counts.get(BILEL.id), 2); assert.equal(counts.get(AMEL.id), 1);
+});
+
+test('attach puts chosen leads in the campaign, with an agent or waiting', async () => {
+  const camp = 'recCampAAAAAAAAAA';
+  const leads = [leadRecord('recL1AAAAAAAAAAAA'), leadRecord('recL2AAAAAAAAAAAA'), leadRecord('recL3AAAAAAAAAAAA')];
+  const writes = mock({ campaigns: [campaignRecord(camp)], leads });
+  const groups = [{ agentId: AMEL.id, leadIds: ['recL1AAAAAAAAAAAA', 'recL2AAAAAAAAAAAA'] }, { agentId: null, leadIds: ['recL3AAAAAAAAAAAA'] }];
+  const res = response(); await handler(request({ action: 'attach', id: camp, groups }), res, env);
+  assert.equal(res.code, 200, res.body?.error);
+  assert.deepEqual(res.body, { attached: 3, assigned: 2 });
+  assert.deepEqual(leadPatches(writes).map(record => [record.id, record.fields[F.assignedToId], record.fields[F.assignedTo], record.fields[F.campaignId]]), [
+    ['recL1AAAAAAAAAAAA', AMEL.id, 'Amel', camp], ['recL2AAAAAAAAAAAA', AMEL.id, 'Amel', camp], ['recL3AAAAAAAAAAAA', null, null, camp],
+  ]);
+});
+
+test('attach refuses another source or an agent outside the campaign', async () => {
+  const camp = 'recCampAAAAAAAAAA';
+  const leads = [leadRecord('recL1AAAAAAAAAAAA'), leadRecord('recFb2AAAAAAAAAAA', { [F.source]: 'FB02' })];
+  let writes = mock({ campaigns: [campaignRecord(camp)], leads });
+  let res = response(); await handler(request({ action: 'attach', id: camp, groups: [{ agentId: null, leadIds: ['recFb2AAAAAAAAAAA'] }] }), res, env);
+  assert.equal(res.code, 400); assert.match(res.body.error, /source/); assert.equal(writes.length, 0);
+  writes = mock({ campaigns: [campaignRecord(camp)], leads });
+  res = response(); await handler(request({ action: 'attach', id: camp, groups: [{ agentId: 'recStrangerAAAAAA', leadIds: ['recL1AAAAAAAAAAAA'] }] }), res, env);
+  assert.equal(res.code, 400); assert.match(res.body.error, /agent/); assert.equal(writes.length, 0);
 });

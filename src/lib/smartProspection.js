@@ -36,7 +36,10 @@ export function tunisNow(date = new Date()) {
 function parseAgents(value) {
   try {
     const list = JSON.parse(value || '[]');
-    return Array.isArray(list) ? list.filter(agent => agent && typeof agent.id === 'string').map(({ id, name }) => ({ id, name: String(name || '') })) : [];
+    return Array.isArray(list) ? list.filter(agent => agent && typeof agent.id === 'string').map(({ id, name, goalCalls, goalInterested }) => ({
+      id, name: String(name || ''),
+      ...(Number.isFinite(goalCalls) ? { goalCalls } : {}), ...(Number.isFinite(goalInterested) ? { goalInterested } : {}),
+    })) : [];
   } catch { return []; }
 }
 export function campaignFromRecord(record) {
@@ -57,6 +60,10 @@ export function campaignError(campaign, { campaigns = [] } = {}) {
   if (!Array.isArray(agents) || !agents.length) return 'Choisissez au moins un agent.';
   if (!Number.isInteger(goalCalls) || goalCalls < 1) return 'L’objectif d’appels doit être un nombre entier ≥ 1.';
   if (!Number.isInteger(goalInterested) || goalInterested < 0) return 'L’objectif d’intéressés doit être un nombre entier ≥ 0.';
+  for (const agent of agents) {
+    if (agent.goalCalls !== undefined && (!Number.isInteger(agent.goalCalls) || agent.goalCalls < 1)) return `Objectif d’appels de ${agent.name} : un nombre entier ≥ 1.`;
+    if (agent.goalInterested !== undefined && (!Number.isInteger(agent.goalInterested) || agent.goalInterested < 0)) return `Objectif d’intéressés de ${agent.name} : un nombre entier ≥ 0.`;
+  }
   if (!CAMPAIGN_STATUSES.includes(status)) return 'Statut de campagne invalide.';
   if (status === 'Active' && campaigns.some(other => other.id !== id && other.status === 'Active' && other.source === source))
     return 'Une autre campagne est déjà active sur cette source.';
@@ -152,4 +159,43 @@ export function assignError(leads, agentId, campaigns, today = tunisDay(new Date
     if (!campaign.agents.some(agent => agent.id === agentId)) return `Cet agent ne fait pas partie de la campagne « ${campaign.name || campaign.source} ».`;
   }
   return '';
+}
+
+/** Daily goals of one agent: their own, or the campaign's default. */
+export function agentGoal(campaign, agentId) {
+  const agent = campaign.agents.find(item => item.id === agentId) || {};
+  return { calls: agent.goalCalls ?? campaign.goalCalls, interested: agent.goalInterested ?? campaign.goalInterested };
+}
+
+const BUCKETS = [
+  ['new', 'Nouveaux (jamais appelés)'], ['recall', 'Rappel prévu'], ['interested', 'Intéressé'],
+  ['hesitant', 'Hésite'], ['unreachable', 'Injoignable'], ['other', 'Appelés, sans statut'],
+];
+function bucketOf(lead) {
+  if (!lead.history?.length) return 'new';
+  if (pendingRecall(lead)) return 'recall';
+  if (lead.status === 'Intéressé') return 'interested';
+  if (lead.status === 'Hésite') return 'hesitant';
+  if (lead.history[0].reachable === 'Injoignable') return 'unreachable';
+  return 'other';
+}
+/** The open leads of `source`, in sub-lists by status (each newest first); empty sub-lists are left out. */
+export function leadBuckets(leads, source) {
+  const groups = new Map(BUCKETS.map(([key]) => [key, []]));
+  for (const lead of leads) if (lead.source === source && isOpenLead(lead)) groups.get(bucketOf(lead)).push(lead);
+  return BUCKETS.map(([key, label]) => ({ key, label, leads: groups.get(key).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')) }))
+    .filter(bucket => bucket.leads.length);
+}
+
+/** In order: the first N leads go to the first agent, the next M to the second…; the rest waits (null). */
+export function allocate(leadIds, counts) {
+  const result = new Map(); let index = 0;
+  for (const [agentId, count] of counts) for (let n = 0; n < count && index < leadIds.length; n += 1) result.set(leadIds[index++], agentId);
+  for (; index < leadIds.length; index += 1) result.set(leadIds[index], null);
+  return result;
+}
+
+/** `total` shared as evenly as possible, earlier agents get the remainder. */
+export function evenSplit(total, agentIds) {
+  return Object.fromEntries(agentIds.map((id, index) => [id, Math.floor(total / agentIds.length) + (index < total % agentIds.length ? 1 : 0)]));
 }
