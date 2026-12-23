@@ -3,7 +3,7 @@ import ContactModal from '../facebookAds/ContactModal.jsx';
 import { StatusBadge, QualificationBadge } from '../facebookAds/badges.jsx';
 import { buttonClass, primaryClass, actionClasses } from '../prospection/controls.jsx';
 import { PhoneIcon, CalendarIcon, WhatsAppIcon } from '../icons.jsx';
-import { buildQueue, dayStats, tunisDay, tunisNow } from '../../lib/smartProspection.js';
+import { buildQueue, dayStats, tunisDay, tunisNow, agentGoal } from '../../lib/smartProspection.js';
 
 const BADGES = {
   recall: ['RAPPEL', 'border-amber-300 bg-amber-50 text-amber-900'],
@@ -37,7 +37,8 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
   const current = ordered[0];
   const stats = useMemo(() => dayStats(leads.flatMap(lead => lead.history || []), { agentId: agent.id, day: tunisDay(new Date().toISOString()), bookedToday }),
     [leads, agent.id, bookedToday, tick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const percent = campaign.goalCalls ? Math.min(100, Math.round((stats.calls / campaign.goalCalls) * 100)) : 0;
+  const goal = agentGoal(campaign, agent.id);
+  const percent = goal.calls ? Math.min(100, Math.round((stats.calls / goal.calls) * 100)) : 0;
 
   const bar = <div className="space-y-2 rounded-xl border border-border bg-canvas p-3">
     <div className="flex flex-wrap items-center gap-2">
@@ -50,13 +51,13 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
       </div>
     </div>
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-      <Counter label="Appels" value={stats.calls} goal={campaign.goalCalls} />
+      <Counter label="Appels" value={stats.calls} goal={goal.calls} />
       <Counter label="Joints" value={stats.reached} />
-      <Counter label="Intéressés" value={stats.interested} goal={campaign.goalInterested || null} />
+      <Counter label="Intéressés" value={stats.interested} goal={goal.interested || null} />
       <Counter label="Bookés" value={stats.booked} />
       <Counter label="Restants" value={queue.length} />
     </div>
-    <div className="h-2 rounded-full bg-surface" role="progressbar" aria-valuenow={stats.calls} aria-valuemin={0} aria-valuemax={campaign.goalCalls} aria-label="Appels du jour">
+    <div className="h-2 rounded-full bg-surface" role="progressbar" aria-valuenow={stats.calls} aria-valuemin={0} aria-valuemax={goal.calls} aria-label="Appels du jour">
       <div className={`h-2 rounded-full ${percent >= 100 ? 'bg-emerald-600' : 'bg-brand'}`} style={{ width: `${percent}%` }} />
     </div>
     {pageNotice}
@@ -66,7 +67,7 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
     {bar}
     <div className="rounded-xl border border-border bg-surface p-6 text-center">
       <p className="text-lg font-semibold text-text-strong">{current ? 'Session terminée' : 'Plus personne à appeler pour l’instant 🎉'}</p>
-      <p className="mt-2 text-sm text-text-muted">Aujourd’hui : {stats.calls} appel(s) sur {campaign.goalCalls}, {stats.reached} joint(s), {stats.interested} intéressé(s), {stats.booked} booké(s).</p>
+      <p className="mt-2 text-sm text-text-muted">Aujourd’hui : {stats.calls} appel(s) sur {goal.calls}, {stats.reached} joint(s), {stats.interested} intéressé(s), {stats.booked} booké(s).</p>
       {!current && <p className="mt-1 text-sm text-text-muted">Les rappels à venir et les relances apparaîtront ici à leur heure.</p>}
       {finished && current && <button type="button" className={`${primaryClass} mt-4`} onClick={() => setFinished(false)}>Reprendre</button>}
     </div>

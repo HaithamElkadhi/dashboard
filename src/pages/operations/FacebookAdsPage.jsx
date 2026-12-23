@@ -408,7 +408,7 @@ export default function FacebookAdsPage() {
         <button type="button" className={primaryClass} disabled={!assignTo || assigning} onClick={() => assignSelected(assignTo)}>{assigning ? 'Assignation…' : 'Assigner'}</button>
         <button type="button" className={buttonClass} disabled={assigning} onClick={() => assignSelected('*')}>Répartir équitablement</button>
       </> : <span className="text-sm text-text-muted">{selectionCampaigns.length > 1 ? 'Ces clients sont dans plusieurs campagnes : assignez-les depuis l’onglet Campagnes.' : 'Aucune campagne en cours pour ces clients : créez-en une dans l’onglet Campagnes.'}</span>}
-      <button type="button" className={buttonClass} disabled={assigning} onClick={() => assignSelected(null)}>Retirer l’assignation</button>
+      <button type="button" className={buttonClass} disabled={assigning} onClick={() => assignSelected(null)}>Retirer de la campagne</button>
       <button type="button" className={`${buttonClass} ml-auto`} onClick={() => setSelected(new Set())}>Désélectionner</button>
     </div>}
     {!loading && !filtered.length ? <p className="rounded-xl border border-border bg-surface p-8 text-center text-text-muted">{!leads.length ? 'Aucun lead pour l’instant.' : query.trim() || bookedFilter !== 'all' || convertedFilter !== 'all' || activityRange !== 'all' ? 'Aucun lead ne correspond à la recherche ou aux filtres.' : 'Aucun lead dans cet onglet.'}</p> :
