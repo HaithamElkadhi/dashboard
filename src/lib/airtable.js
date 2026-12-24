@@ -1,5 +1,6 @@
 import { readStudyProject, writeStudyChoices } from './studyProject.js';
 import { normalizeIntake } from './schoolYears.js';
+import { bookingConflictMessage, findBookingConflict, findUpdateConflict } from './bookings/conflicts.js';
 import { tunisToday } from './ticketing.js';
 import { accountQueries, candidatureEmail } from './preparationIdentity.js';
 import { ACADEMIC_LEVEL_LABELS, normalizeAcademicLevel, previousStudies } from './proposalItaly/academicProfile.js';
@@ -1188,7 +1189,15 @@ export async function fetchBookingSelectChoices() {
   };
 }
 
+// Reads the agenda again right before saving, so a booking made meanwhile by a
+// student or a colleague is seen.
+async function assertBookingTimeFree(findConflict) {
+  const conflict = findConflict(await fetchBookings());
+  if (conflict) throw new Error(bookingConflictMessage(conflict));
+}
+
 export async function createBooking(input) {
+  await assertBookingTimeFree((bookings) => findBookingConflict(bookings, input));
   const data = await airtableWrite('POST', `${BASE_ID}/${TABLES.bookings}`, {
     fields: toBookingFields(input),
     returnFieldsByFieldId: true,
@@ -1199,6 +1208,9 @@ export async function createBooking(input) {
 }
 
 export async function updateBooking(recordId, input) {
+  if (['dateTime', 'duration', 'noTime', 'bookingStatus'].some((key) => input[key] !== undefined)) {
+    await assertBookingTimeFree((bookings) => findUpdateConflict(bookings, recordId, input));
+  }
   const data = await airtableWrite(
     'PATCH',
     `${BASE_ID}/${TABLES.bookings}/${recordId}`,
