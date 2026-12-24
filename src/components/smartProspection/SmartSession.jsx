@@ -58,6 +58,8 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
   useEffect(() => { const timer = setInterval(() => onRefresh(), 180000); return () => clearInterval(timer); }, [onRefresh]);
   const agentNames = useMemo(() => new Set(campaign.agents.map(item => item.name)), [campaign.agents]);
   const [skipped, setSkipped] = useState([]), [pinned, setPinned] = useState(null), [paused, setPaused] = useState(false);
+  // 'list': all my prospects with their buttons; 'flow': one contact at a time (« Commencer »).
+  const [mode, setMode] = useState('list'), [search, setSearch] = useState('');
   const [calling, setCalling] = useState(null); // { lead, channel, startedAt }
   const [toast, setToast] = useState(''), [toastLead, setToastLead] = useState(null), [cheer, setCheer] = useState(''), [seconds, setSeconds] = useState(0);
   const [startedAt] = useState(() => new Date().toISOString());
@@ -110,16 +112,16 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
     return () => clearInterval(timer);
   }, [calling]);
 
-  const call = channel => { setToast(''); setToastLead(null); setCalling({ lead: current.lead, channel, startedAt: Date.now() }); };
+  const call = (channel, lead = current?.lead) => { if (!lead) return; setToast(''); setToastLead(null); setCalling({ lead, channel, startedAt: Date.now() }); };
   const skip = () => { if (!current) return; setPinned(null); setSkipped(list => [...list.filter(id => id !== current.lead.id), current.lead.id]); setToast(`${nameOf(current.lead)} passe en fin de file`); };
 
   // Keyboard: T = phone, W = WhatsApp, P = pass (only while waiting for the next call).
   const keys = useRef({});
-  keys.current = { current, calling, paused, call, skip };
+  keys.current = { current, calling, paused, call, skip, mode };
   useEffect(() => {
     const onKey = event => {
       const k = keys.current;
-      if (!k.current || k.calling || k.paused || typing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (k.mode !== 'flow' || !k.current || k.calling || k.paused || typing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
       const key = event.key.toLowerCase();
       // The agent dials on their own device: the buttons only note the channel and open the result form.
       if (key === 't') k.call('Téléphone');
@@ -145,8 +147,9 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
       : <div className="flex items-center gap-2 font-medium text-text-muted"><span>{campaign.name}</span>
         <span className="rounded px-2 py-0.5 text-xs font-semibold" style={{ background: '#DDEFF9', color: NAVY }}>{campaign.source}</span></div>}
     <div className="flex gap-1 text-sm">
+      {mode === 'flow' && !calling && <button type="button" className={ghost} onClick={() => { setMode('list'); setPaused(false); }}>← Liste</button>}
       <button type="button" className={ghost} onClick={onRefresh}>Actualiser</button>
-      <button type="button" className={ghost} onClick={() => { setCalling(null); setPaused(value => !value); }}>{paused ? 'Reprendre' : 'Pause'}</button>
+      {mode === 'flow' && <button type="button" className={ghost} onClick={() => { setCalling(null); setPaused(value => !value); }}>{paused ? 'Reprendre' : 'Pause'}</button>}
       <button type="button" className={ghost} onClick={onClose}>Quitter</button>
     </div>
   </div>;
@@ -268,6 +271,58 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
     </>);
   }
 
+  // ---- List: every prospect given to me, with its buttons; « Commencer » starts the one-by-one flow.
+  if (mode === 'list') {
+    const words = search.trim().toLowerCase();
+    const match = item => !words || [nameOf(item.lead), item.lead.phone, item.lead.city].join(' ').toLowerCase().includes(words);
+    const groups = [
+      ['À appeler', queue.filter(match).map(item => ({ ...item, why: item.kind === 'recall' ? `Rappel à ${item.recallAt.slice(11)}` : SHORT[item.kind] }))],
+      ['Plus tard', later.filter(match).map(item => ({ ...item, why: item.reason }))],
+      ['Terminés', closed.filter(match).map(item => ({ ...item, why: item.reason }))],
+    ];
+    const total = queue.length + later.length + closed.length;
+    const rowButton = 'inline-flex min-h-10 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold';
+    return shell(<>
+      {topBar}
+      {goals}
+      {pageNotice}
+      <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl px-5 py-5 text-white sm:px-8" style={{ background: NAVY }}>
+        <div><h2 className="text-xl font-semibold">{queue.length ? `${queue.length} client${queue.length > 1 ? 's' : ''} à appeler maintenant` : 'Personne à appeler maintenant'}</h2>
+          <p className="text-sm text-[#A9DDF5]">« Commencer » vous présente les clients un par un, dans le bon ordre.</p></div>
+        <button type="button" disabled={!queue.length} onClick={() => { setMode('flow'); setPaused(false); setPinned(null); }}
+          className="inline-flex min-h-[52px] items-center gap-2 rounded-lg bg-[#66C6EE] px-7 text-base font-semibold disabled:cursor-not-allowed disabled:opacity-50" style={{ color: NAVY }}>▶ Commencer</button>
+      </section>
+      <section aria-label="Mes prospects" className="overflow-hidden rounded-xl border border-[#D9E3EC] bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E6EDF3] px-4 py-3">
+          <h2 className="text-lg font-semibold" style={{ color: NAVY }}>Mes prospects ({total})</h2>
+          {total > 6 && <input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Rechercher nom, téléphone, ville" aria-label="Rechercher un prospect"
+            className="min-h-10 w-64 rounded-lg border border-[#D9E3EC] px-3 text-sm focus:border-[#06284A] focus:outline-none" />}
+        </div>
+        {!total && <p className="px-4 py-8 text-center text-text-muted">{assignedToMe ? 'Aucun prospect.' : `Aucun client de « ${campaign.name} » ne vous est encore attribué. L’admin peut en ajouter dans l’onglet Campagnes.`}</p>}
+        {groups.map(([title, items]) => items.length > 0 && <div key={title}>
+          <h3 className="bg-[#F3F7FA] px-4 py-1.5 text-xs font-semibold uppercase tracking-wide text-text-muted">{title} ({items.length})</h3>
+          <ul className="divide-y divide-[#E6EDF3]">{items.map(item => { const last = item.lead.history?.[0];
+            return <li key={item.lead.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+              <span aria-hidden="true" className="flex h-10 w-10 flex-none items-center justify-center text-sm font-semibold" style={{ background: '#DDEFF9', color: NAVY }}>{initialsOf(item.lead)}</span>
+              <span className="min-w-0 flex-[1_1_220px]">
+                <span className="flex flex-wrap items-center gap-2"><span className="text-[15px] font-semibold" style={{ color: NAVY }}>{nameOf(item.lead)}</span>
+                  {item.lead.status && <span className="rounded-full bg-[#DDEFF9] px-2 py-0.5 text-[11px] font-semibold" style={{ color: NAVY }}>{item.lead.status}</span>}
+                  {qualification(item.lead) === 'qualified' && <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">Qualifié</span>}</span>
+                <span className="block text-[13px] text-text-muted">{[item.lead.phone, item.why, last && `dernier appel ${when(last.at)}`].filter(Boolean).join(' · ')}</span>
+              </span>
+              <span className="flex flex-wrap gap-2">
+                <button type="button" className={`${rowButton} bg-[#66C6EE]`} style={{ color: NAVY }} onClick={() => call('Téléphone', item.lead)} aria-label={`Appeler ${nameOf(item.lead)}`}><PhoneIcon size={16} />Appeler</button>
+                <button type="button" className={`${rowButton} bg-[#217A50] text-white`} onClick={() => call('WhatsApp', item.lead)} aria-label={`WhatsApp ${nameOf(item.lead)}`}><WhatsAppIcon size={16} />WhatsApp</button>
+                <button type="button" className={`${rowButton} border border-[#D9E3EC] bg-white`} style={{ color: NAVY }} onClick={() => onBook(item.lead)} aria-label={`Booking pour ${nameOf(item.lead)}`}><CalendarIcon size={16} />Booking</button>
+                {convertible(item.lead) && <button type="button" className={`${rowButton} border border-[#66C6EE] bg-white`} style={{ color: NAVY }} onClick={() => onConvert(item.lead)}><UserIcon size={16} />Convertir</button>}
+              </span>
+            </li>; })}</ul>
+        </div>)}
+      </section>
+      {toastBar}
+    </>);
+  }
+
   // ---- Paused, or nobody left.
   if (paused || !current) return shell(<>
     {topBar}
@@ -278,6 +333,7 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
         <h2 className="text-[28px] font-semibold" style={{ color: NAVY }}>{paused ? 'En pause' : !assignedToMe ? 'Aucun client attribué' : 'File terminée 🎉'}</h2>
         <p className="mb-3 max-w-md text-base">{paused ? 'Votre file vous attend.' : !assignedToMe ? `Aucun client de « ${campaign.name} » ne vous est encore attribué. L’admin peut en ajouter avec « Ajouter / attribuer des clients » dans l’onglet Campagnes.` : `${stats.calls} appel${stats.calls > 1 ? 's' : ''} aujourd’hui, dont ${stats.interested} intéressé${stats.interested > 1 ? 's' : ''}. ${later.length ? ` ${later.length} client${later.length > 1 ? 's' : ''} reviendr${later.length > 1 ? 'ont' : 'a'} plus tard (voir « Plus tard »), vous pouvez ${later.length > 1 ? 'les' : 'l’'}appeler dès maintenant.` : ''}${closedSummary ? ` Terminés : ${closedSummary}.` : ''}${!later.length && !closed.length ? ' Les rappels et relances reviendront ici à leur heure.' : ''}`}</p>
         {paused && current && <button type="button" className="min-h-[52px] rounded-lg px-7 text-base font-semibold text-white" style={{ background: NAVY }} onClick={() => setPaused(false)}>Reprendre les appels</button>}
+        <button type="button" className="text-sm font-medium underline-offset-2 hover:underline" style={{ color: NAVY }} onClick={() => { setMode('list'); setPaused(false); }}>← Retour à la liste</button>
       </section>
       {aside}
     </main>
