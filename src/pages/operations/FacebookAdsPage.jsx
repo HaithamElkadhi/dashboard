@@ -246,7 +246,7 @@ export default function FacebookAdsPage() {
   const label = lead => [lead.firstName, lead.lastName].filter(Boolean).join(' ') || lead.phone;
   // Same booking form as the Bookings page, pre-filled from the CRM lead and linked to its Students record,
   // so a booking never adds a second lead: an existing student is linked, otherwise the lead is created first.
-  const bookingFor = (lead, student) => ({ studentName: label(lead), phone: lead.phone || '', email: lead.email || '', notes: 'Lead CRM',
+  const bookingFor = (lead, student) => ({ studentName: label(lead), phone: lead.phone || '', email: lead.email || '', notes: 'Lead CRM', selected: { name: label(lead) },
     prospect: { key: `prospect:${student.id}`, recordId: student.id, fullName: student.fullName || label(lead), badgeId: '', source: 'Prospect' } });
   const openBooking = lead => {
     setNotice(''); setBooked(null); setConverted(null);
@@ -526,7 +526,7 @@ export default function FacebookAdsPage() {
           <span className="mt-1 block text-sm text-text-muted">Le prospect est ajouté dans Students et le booking lui est lié. Conseillé s’il est intéressé.</span>
         </button>
         <button type="button" className="block w-full rounded-xl border border-border p-4 text-left hover:bg-canvas"
-          onClick={() => { const lead = bookingChoice; setBookingChoice(null); setBooking({ studentName: label(lead), phone: lead.phone || '', email: lead.email || '', notes: 'Prospect CRM (pas encore dans Students)' }); }}>
+          onClick={() => { const lead = bookingChoice; setBookingChoice(null); setBooking({ studentName: label(lead), phone: lead.phone || '', email: lead.email || '', notes: 'Prospect CRM (pas encore dans Students)', selected: { name: label(lead), note: 'Prospect CRM, sans fiche Students' } }); }}>
           <span className="block font-semibold text-text-strong">Booker sans créer de lead</span>
           <span className="mt-1 block text-sm text-text-muted">Le booking garde le nom et le téléphone, sans fiche Students. Le CRM le reconnaît quand même comme booké.</span>
         </button>
