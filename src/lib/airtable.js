@@ -28,7 +28,7 @@ import {
   parseLanguageDescription,
 } from './proposalItaly/recordDescriptions.js';
 import { emptyProposalData } from './proposalItaly/initialData.js';
-import { orientationAirtableFields, orientationFromRecord } from './orientationItaly/orientationMapping.js';
+import { orientationAirtableFields, orientationCompletion, orientationFromRecord } from './orientationItaly/orientationMapping.js';
 
 // All requests go through the Vite / Vercel proxy at /api/airtable, which
 // injects the Authorization header server-side. Attachment uploads use
@@ -1696,10 +1696,52 @@ export async function fetchOrientationFromProspect(recordId) {
     `${PROXY_BASE}/${BASE_ID}/${TABLES.prospects}/${recordId}?returnFieldsByFieldId=true`
   );
   if (!res.ok) await parseError(res);
-  const record = await res.json();
+  return orientationDataFromRecord(await res.json());
+}
+
+function orientationDataFromRecord(record) {
   const proposal = normalizeProposalRecord(record);
   const orientation = orientationFromRecord(record, proposal, PF);
   return { ...proposal, orientation, orientationReports: asArray(record.fields?.[PF.orientationReport]) };
+}
+
+/**
+ * Received requests: prospects with orientation answers (the public orientation form or
+ * this page) and no uploaded report yet, newest first.
+ */
+export async function fetchOrientationRequests() {
+  // Every field is read: the completion uses the same mapping as the Orientation file.
+  const records = [];
+  let offset = null;
+  do {
+    const params = new URLSearchParams();
+    params.set('filterByFormula', 'AND({Orientation — Diplomas}, NOT({Orientation — Report}))');
+    params.set('pageSize', '100');
+    params.set('returnFieldsByFieldId', 'true');
+    if (offset) params.set('offset', offset);
+    const res = await fetch(`${PROXY_BASE}/${BASE_ID}/${TABLES.prospects}?${params.toString()}`);
+    if (!res.ok) await parseError(res);
+    const data = await res.json();
+    records.push(...(data.records || []));
+    offset = data.offset || null;
+  } while (offset);
+
+  return records
+    .map((r) => {
+      const f = r.fields || {};
+      const { pct, missing } = orientationCompletion(orientationDataFromRecord(r));
+      return {
+        id: r.id,
+        pct,
+        missing,
+        fullName: [f[PF.name], f[PF.surname]].map((s) => String(s || '').trim()).filter(Boolean).join(' '),
+        contact: f[PF.email] || f[PF.phone] || '',
+        studyGoal: f[PF.orientationStudyGoal] || '',
+        receivedAt: r.createdTime || '',
+        promptDate: f[PF.orientationPromptDate] || '',
+      };
+    })
+    .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
 }
 
 /** Upsert the Prospect from the Orientation page (find by email when there is no record id). */

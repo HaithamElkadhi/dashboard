@@ -10,7 +10,7 @@ import {
   academicLines,
   ageFromBirthday,
   emptyOrientationData,
-  missingForPrompt,
+  orientationCompletion,
   toOrientationProfile,
 } from '../../lib/orientationItaly/orientationMapping.js';
 import { DIP_TYPES, buildConversationPrompt, computeScore } from '../../lib/orientationItaly/orientationEngine.js';
@@ -18,6 +18,7 @@ import { LEVEL_LABELS, STATUS_LABELS, spanLabel, timelineItems } from '../../lib
 import {
   fetchClientFicheChoices,
   fetchOrientationFromProspect,
+  fetchOrientationRequests,
   markOrientationPromptDate,
   saveOrientationToAirtable,
   uploadOrientationReport,
@@ -76,6 +77,9 @@ export default function OrientationItalyPage() {
   const [uploading, setUploading] = useState(false);
   const [countries, setCountries] = useState(null);
   const [resVisible, setResVisible] = useState(false);
+  const [requests, setRequests] = useState(null);
+  const [requestsError, setRequestsError] = useState('');
+  const [requestsOpen, setRequestsOpen] = useState(false);
   const promptRef = useRef(null);
   const fileRef = useRef(null);
   const formRef = useRef(null);
@@ -87,15 +91,13 @@ export default function OrientationItalyPage() {
   const setPr = (u) => setData((p) => ({ ...p, studyPreferences: { ...p.studyPreferences, ...u } }));
   const setO = (u) => setData((p) => ({ ...p, orientation: { ...p.orientation, ...u } }));
 
-  const missing = useMemo(() => missingForPrompt(data), [data]);
+  const { missing, pct } = useMemo(() => orientationCompletion(data), [data]);
   const profile = useMemo(() => toOrientationProfile(data), [data]);
   const r = useMemo(() => computeScore(profile), [profile]);
   const tl = useMemo(() => timelineItems(r.normalized), [r]);
   const need = (key) => showNeeds && missing.some((m) => NEED_OF[m] === key);
   const fc = (key, extra = '') => `f ${extra} ${need(key) ? 'need' : ''}`;
 
-  const hasGpa = o.diplomas.some((d) => d.score !== '' && d.score != null);
-  const pct = Math.round(((9 - missing.length) + (hasGpa ? 1 : 0)) / 10 * 100);
   const computedAge = ageFromBirthday(o.birthday);
 
   useEffect(() => {
@@ -118,6 +120,15 @@ export default function OrientationItalyPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [promptOpen]);
 
+  // ── received requests (orientation answers, no report yet) ──
+  const loadRequests = () => {
+    setRequestsError('');
+    return fetchOrientationRequests()
+      .then(setRequests)
+      .catch((err) => setRequestsError(err.message || 'Failed to load the requests.'));
+  };
+  useEffect(() => { loadRequests(); }, []);
+
   // ── Airtable ──
   const handleSave = async () => {
     if (!data.studentName?.trim() || (!data.prospectRecordId && !data.email?.trim())) {
@@ -128,6 +139,7 @@ export default function OrientationItalyPage() {
     try {
       const res = await saveOrientationToAirtable(data);
       setTop({ prospectRecordId: res.prospectRecordId });
+      loadRequests();
       window.alert(res.created ? 'Prospect created in Airtable and orientation saved.' : 'Prospect updated in Airtable and orientation saved.');
     } catch (err) {
       window.alert(err.message || 'Failed to save to Airtable.');
@@ -189,6 +201,7 @@ export default function OrientationItalyPage() {
     try {
       const reports = await uploadOrientationReport(data.prospectRecordId, file);
       setTop({ orientationReports: reports });
+      loadRequests();
     } catch (err) {
       window.alert(err.message || 'Failed to upload the report.');
     } finally {
@@ -255,6 +268,51 @@ export default function OrientationItalyPage() {
       </header>
 
       <main className="wrap">
+        <section className="card reqs" aria-labelledby="oiReqH">
+          <div className="reqHead">
+            <button type="button" className="reqToggle" aria-expanded={requestsOpen} onClick={() => setRequestsOpen((v) => !v)}>
+              <h2 id="oiReqH">Received requests</h2>
+              <span className="bdg">{requests ? requests.length : '…'}</span>
+            </button>
+            <button type="button" className="reqRefresh" onClick={() => { setRequests(null); loadRequests(); }}>Refresh</button>
+          </div>
+          {requestsOpen && (
+            <>
+              <p className="sub">Students with orientation answers (public form or this page) and no report uploaded yet. Newest first.</p>
+              {requestsError && <p className="status">{requestsError}</p>}
+              {!requestsError && !requests && <p className="status">Loading…</p>}
+              {requests?.length === 0 && <p className="status">No pending request.</p>}
+              {requests?.length > 0 && (
+                <ul className="reqList">
+                  {requests.map((q) => {
+                    const tone = q.pct >= 80 ? 'ok' : q.pct >= 50 ? 'warn' : 'bad';
+                    return (
+                      <li key={q.id} className={q.id === data.prospectRecordId ? 'on' : ''}>
+                        <div className="ri">
+                          <span className="rn">{q.fullName || 'No name'}</span>
+                          <span className="rc">{q.contact}</span>
+                          <span className="rd">
+                            {q.receivedAt && new Date(q.receivedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+                            {q.promptDate && <span className="bdg y">Prompt {q.promptDate}</span>}
+                          </span>
+                        </div>
+                        <div className={`rp ${tone}`} title={q.missing.length ? `Missing: ${q.missing.join(', ')}` : 'Complete'}>
+                          <div className="rbar"><i style={{ width: `${q.pct}%` }} /></div>
+                          <b>{q.pct}%</b>
+                        </div>
+                        <div className="ra">
+                          <button type="button" className="rOpen" disabled={loading} onClick={() => handleSelect(q)}>Open file</button>
+                          <Link className="rProp" to={`/operations/proposal-italy?prospect=${q.id}`}>Load into Proposal</Link>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </>
+          )}
+        </section>
+
         <section className="card" aria-labelledby="oiFormH" ref={formRef}>
           <h2 id="oiFormH">Student file</h2>
           <div className="prog"><div className="pbar"><i style={{ width: `${pct}%` }} /></div><span>{pct}% complete</span></div>
