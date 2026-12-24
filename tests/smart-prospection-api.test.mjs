@@ -70,7 +70,7 @@ test('a second active campaign on the same source is refused', async () => {
 
 test('creating a campaign assigns no lead by itself and keeps agent goals', async () => {
   const writes = mock({ leads: [leadRecord('recL1AAAAAAAAAAAA'), leadRecord('recL2AAAAAAAAAAAA')] });
-  const agents = [{ ...AMEL, goalCalls: 60, goalInterested: 8 }, BILEL];
+  const agents = [{ ...AMEL, goalCalls: 60, goalInterested: 8, goalBooked: 2 }, BILEL];
   const res = response(); await handler(request({ action: 'create', campaign: { ...newCampaign, agents } }), res, env);
   assert.equal(res.code, 200, res.body?.error);
   assert.equal(res.body.assigned, 0);

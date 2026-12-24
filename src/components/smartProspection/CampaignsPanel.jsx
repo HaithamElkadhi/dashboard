@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Modal from '../Modal.jsx';
 import { Field, ErrorMessage, inputClass, buttonClass, primaryClass } from '../prospection/controls.jsx';
 import ClientPicker, { sendGroups } from './ClientPicker.jsx';
-import { campaignError, buildQueue, dayStats, isOpenLead, tunisDay, tunisNow, agentGoal, leadBuckets } from '../../lib/smartProspection.js';
+import { campaignError, buildQueue, isOpenLead, tunisDay, tunisNow, agentGoal, leadBuckets } from '../../lib/smartProspection.js';
 
 export async function smartProspectionApi(body) {
   const response = await fetch('/api/smart-prospection', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -21,7 +21,9 @@ const frDate = value => value ? new Date(`${value}T12:00:00`).toLocaleDateString
 const Help = ({ children }) => <p className="text-xs text-text-muted">{children}</p>;
 
 
-const STEPS = ['Nom', 'Agents', 'Dates', 'Source', 'Clients'];
+const STEPS = ['Nom', 'Agents', 'Dates', 'Source', 'Clients', 'Objectifs'];
+// Suggested goals for n clients to call: about 30 % interested, 10 % booked (at least 1 each).
+const suggested = { interested: n => (n ? Math.min(n, Math.max(1, Math.round(n * 0.3))) : 0), booked: n => (n ? Math.min(n, Math.max(1, Math.round(n * 0.1))) : 0) };
 
 // Five-step campaign set-up: name, agents, dates, source, clients. Status, auto-add and recalls keep their defaults.
 function CampaignForm({ initial, campaigns, sources, users, leads, onClose, onSaved }) {
@@ -44,14 +46,17 @@ function CampaignForm({ initial, campaigns, sources, users, leads, onClose, onSa
   const activeOn = source => campaigns.find(other => other.id !== initial.id && other.status === 'Active' && other.source === source);
 
   // Daily goal = the clients the agent holds after this save (already held + picked now).
+  // Clients each agent will call: already held + picked at step 5. That is their daily call goal.
+  const clientsOf = id => (current.get(id) || 0) + groups.filter(group => group.agentId === id).reduce((sum, group) => sum + group.leadIds.length, 0);
+  const [targets, setTargets] = useState(() => Object.fromEntries(initial.agents.map(agent => [agent.id, { interested: agent.goalInterested, booked: agent.goalBooked }])));
+  const target = (id, key) => { const n = clientsOf(id), value = targets[id]?.[key]; return value === undefined || value === '' ? suggested[key](n) : Math.min(n, Number(value)); };
+  const setTarget = (id, key, value) => setTargets(previous => ({ ...previous, [id]: { ...previous[id], [key]: value === '' ? '' : Math.max(0, Math.floor(Number(value) || 0)) } }));
   const toCampaign = () => {
-    const pickedFor = id => groups.filter(group => group.agentId === id).reduce((sum, group) => sum + group.leadIds.length, 0);
-    const goalOf = agent => (current.get(agent.id) || 0) + pickedFor(agent.id);
-    const goals = form.agents.map(goalOf), interested = Number(form.goalInterested || 0), top = Math.max(1, ...goals);
-    // Interested goal never above the clients to call.
+    const goals = form.agents.map(agent => clientsOf(agent.id)), top = Math.max(1, ...goals);
     return {
-      ...form, goalCalls: top, goalInterested: Math.min(interested, top),
-      agents: form.agents.map((agent, index) => ({ id: agent.id, name: agent.name, goalCalls: goals[index] || undefined, goalInterested: goals[index] ? Math.min(interested, goals[index]) : undefined })),
+      ...form, goalCalls: top, goalInterested: Math.min(Number(form.goalInterested || 0), top),
+      agents: form.agents.map((agent, index) => ({ id: agent.id, name: agent.name, goalCalls: goals[index] || undefined,
+        goalInterested: goals[index] ? target(agent.id, 'interested') : undefined, goalBooked: goals[index] ? target(agent.id, 'booked') : undefined })),
     };
   };
   // What blocks leaving a step, or ''.
@@ -151,10 +156,38 @@ function CampaignForm({ initial, campaigns, sources, users, leads, onClose, onSa
           </div>
         </>}
 
-        {step === 4 && <>
+        <div hidden={step !== 4} className="space-y-3">
           <h3 className="text-lg font-semibold text-text-strong">Quels clients appeler ?</h3>
           <Help>{creating ? 'Cochez les statuts à inclure et répartissez-les entre les agents.' : 'Clients de la source pas encore tenus par un agent de cette campagne. Les clients déjà attribués restent où ils sont.'}</Help>
           <ClientPicker key={form.source} buckets={buckets} agents={form.agents} current={creating ? undefined : current} onChange={setGroups} />
+        </div>
+
+        {step === 5 && <>
+          <h3 className="text-lg font-semibold text-text-strong">Quels objectifs ?</h3>
+          <Help>Chaque agent appelle ses clients. Fixez combien d’intéressés et de bookings vous attendez sur ce total.</Help>
+          {form.agents.some(agent => clientsOf(agent.id)) ? <div className="overflow-x-auto rounded-lg border border-border">
+            <table className="w-full text-sm">
+              <thead className="bg-canvas text-xs uppercase text-text-muted"><tr>
+                <th className="px-3 py-2 text-left">Agent</th><th className="px-3 py-2 text-right">Clients à appeler</th><th className="px-3 py-2 text-right">Intéressés visés</th><th className="px-3 py-2 text-right">Bookings visés</th>
+              </tr></thead>
+              <tbody>{form.agents.map(agent => { const n = clientsOf(agent.id);
+                return <tr key={agent.id} className="border-t border-border">
+                  <td className="px-3 py-2 font-medium text-text-strong">{agent.name}</td>
+                  <td className="px-3 py-2 text-right font-semibold">{n}</td>
+                  {['interested', 'booked'].map(key => <td key={key} className="px-3 py-2 text-right">
+                    {n ? <input type="number" min="0" max={n} aria-label={`${key === 'interested' ? 'Intéressés' : 'Bookings'} visés pour ${agent.name}`} className={`${inputClass} !ml-auto !w-24 !py-1 text-right`}
+                      value={targets[agent.id]?.[key] === '' ? '' : target(agent.id, key)} onChange={event => setTarget(agent.id, key, event.target.value)} /> : <span className="text-text-muted">—</span>}
+                  </td>)}
+                </tr>; })}
+              </tbody>
+              <tfoot><tr className="border-t border-border bg-canvas/50 font-semibold">
+                <td className="px-3 py-2">Total</td>
+                <td className="px-3 py-2 text-right">{form.agents.reduce((sum, agent) => sum + clientsOf(agent.id), 0)}</td>
+                <td className="px-3 py-2 text-right">{form.agents.reduce((sum, agent) => sum + (clientsOf(agent.id) ? target(agent.id, 'interested') : 0), 0)}</td>
+                <td className="px-3 py-2 text-right">{form.agents.reduce((sum, agent) => sum + (clientsOf(agent.id) ? target(agent.id, 'booked') : 0), 0)}</td>
+              </tr></tfoot>
+            </table>
+          </div> : <p className="text-sm text-text-muted">Aucun client attribué à un agent : revenez à l’étape 5 pour en choisir.</p>}
         </>}
       </section>
 
@@ -240,8 +273,6 @@ export default function CampaignsPanel({ campaigns, leads, sources, booked, book
       setUsers(result.users);
     }).catch(err => setError(err.message));
   }, []);
-  const calls = useMemo(() => leads.flatMap(lead => lead.history || []), [leads]);
-  const today = tunisDay(new Date().toISOString());
   // Per campaign: clients per agent, unassigned clients, today's counters and queue size per agent.
   const summary = useMemo(() => {
     const result = new Map(), now = tunisNow(), nowMs = Date.now();
@@ -250,20 +281,31 @@ export default function CampaignsPanel({ campaigns, leads, sources, booked, book
       const agentIds = new Set(campaign.agents.map(agent => agent.id));
       const agentNames = new Set(campaign.agents.map(agent => agent.name));
       const counts = new Map(campaign.agents.map(agent => [agent.id, open.filter(lead => lead.campaignId === campaign.id && lead.assignedToId === agent.id).length]));
-      const agents = campaign.agents.map(agent => ({
-        ...agent, clients: counts.get(agent.id), goal: agentGoal(campaign, agent.id),
-        ...dayStats(calls, { agentId: agent.id, day: today, bookedToday: bookedTodayByAgent.get(agent.id) || 0 }),
-        remaining: buildQueue(open, { agent, now, nowMs, booked, agentNames, includeRecalls: campaign.includeRecalls }).length,
-      }));
+      // Progress over the whole campaign: of the clients given to the agent, how many were called, are interested, are booked.
+      const since = campaign.start || '';
+      const agents = campaign.agents.map(agent => {
+        const mine = leads.filter(lead => lead.campaignId === campaign.id && lead.assignedToId === agent.id);
+        const goal = agentGoal(campaign, agent.id);
+        const progress = {
+          called: mine.filter(lead => (lead.history || []).some(call => call.at && tunisDay(call.at) >= since)).length,
+          interested: mine.filter(lead => lead.status === 'Intéressé' || lead.convertedStudentId).length,
+          booked: mine.filter(lead => booked.has(lead.id)).length,
+        };
+        const targets = { called: mine.length, interested: goal.interested || 0, booked: goal.booked || 0 };
+        const reached = mine.length > 0 && Object.keys(targets).every(key => progress[key] >= targets[key]);
+        return { ...agent, clients: counts.get(agent.id), total: mine.length, progress, targets, reached,
+          remaining: buildQueue(open, { agent, now, nowMs, booked, agentNames, includeRecalls: campaign.includeRecalls }).length };
+      });
       result.set(campaign.id, {
-        counts, agents,
+        counts, agents, reached: agents.length > 0 && agents.every(agent => agent.reached),
+        called: agents.reduce((sum, agent) => sum + agent.progress.called, 0), total: agents.reduce((sum, agent) => sum + agent.total, 0),
         waiting: open.filter(lead => lead.campaignId === campaign.id && !agentIds.has(lead.assignedToId)).length,
         outside: open.filter(lead => lead.campaignId !== campaign.id).length,
         clients: leads.filter(lead => lead.campaignId === campaign.id).length,
       });
     }
     return result;
-  }, [campaigns, leads, calls, today, bookedTodayByAgent, booked]);
+  }, [campaigns, leads, booked]);
   const done = message => { setNotice(message); setError(''); setEditing(null); setAssigning(null); setReassigning(null); setDeleting(null); onChanged(); };
   async function togglePause(campaign) {
     setToggling(campaign.id); setError(''); setNotice('');
@@ -293,19 +335,26 @@ export default function CampaignsPanel({ campaigns, leads, sources, booked, book
         <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${statusClass(campaign.status)}`}>● {campaign.status}</span>
         <span className="rounded-full border border-border bg-canvas px-2 py-0.5 text-xs font-semibold text-text-muted">{campaign.mode === 'manual' ? 'Nouveaux leads : non ajoutés' : 'Nouveaux leads : ajout auto'}</span>
         {!campaign.includeRecalls && <span className="rounded-full border border-border bg-canvas px-2 py-0.5 text-xs font-semibold text-text-muted">Sans rappels</span>}
+        <span className={`ml-auto rounded-full border px-2.5 py-0.5 text-xs font-semibold ${info.reached ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>{info.reached ? '✓ Objectifs atteints' : 'Objectifs en cours'}</span>
       </div>
+      {info.total > 0 && <div className="flex items-center gap-3 text-sm">
+        <span className="h-2 flex-1 rounded-full bg-canvas"><span className="block h-2 rounded-full bg-brand" style={{ width: `${Math.round((info.called / info.total) * 100)}%` }} /></span>
+        <span className="whitespace-nowrap text-text-muted"><strong className="text-text-strong">{info.called}/{info.total}</strong> clients appelés ({Math.round((info.called / info.total) * 100)} %)</span>
+      </div>}
       {(campaign.start || campaign.end) && <p className="text-sm text-text-muted">{campaign.start ? `Du ${frDate(campaign.start)}` : ''}{campaign.end ? ` au ${frDate(campaign.end)}` : ''}</p>}
       <ul className="divide-y divide-border rounded-lg border border-border">
-        {info.agents.map(agent => { const pct = agent.goal.calls ? Math.min(100, (agent.calls / agent.goal.calls) * 100) : 0; return <li key={agent.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 text-sm">
-          <span className="w-32 font-medium text-text-strong">{agent.name}</span>
-          <span className="w-24 text-text-muted"><strong className="text-text-strong">{agent.clients}</strong> clients</span>
-          <span className="flex items-center gap-2"><span className={agent.calls >= agent.goal.calls ? 'font-semibold text-emerald-700' : 'text-text-strong'}>{agent.calls}/{agent.goal.calls} appels</span>
-            <span className="h-1.5 w-24 rounded-full bg-canvas"><span className="block h-1.5 rounded-full bg-brand" style={{ width: `${pct}%` }} /></span></span>
-          <span className="text-xs text-text-muted">{agent.reached} joints · {agent.interested}{agent.goal.interested ? `/${agent.goal.interested}` : ''} intéressés · {agent.booked} bookés · {agent.remaining} à appeler</span>
+        {info.agents.map(agent => <li key={agent.id} className="flex flex-wrap items-center gap-x-5 gap-y-2 px-3 py-2.5 text-sm">
+          <span className="w-32"><span className="block font-medium text-text-strong">{agent.name}</span><span className="block text-xs text-text-muted">{agent.total} client(s) · {agent.remaining} à appeler</span></span>
+          {[['called', 'Appelés'], ['interested', 'Intéressés'], ['booked', 'Bookings']].map(([key, label]) => { const value = agent.progress[key], goal = agent.targets[key], ok = goal > 0 && value >= goal;
+            return <span key={key} className="w-36">
+              <span className="flex justify-between text-xs"><span className="text-text-muted">{label}</span><span className={ok ? 'font-semibold text-emerald-700' : 'font-semibold text-text-strong'}>{value}/{goal || '—'}{ok ? ' ✓' : ''}</span></span>
+              <span className="mt-1 block h-1.5 rounded-full bg-canvas"><span className={`block h-1.5 rounded-full ${ok ? 'bg-emerald-600' : 'bg-brand'}`} style={{ width: `${goal ? Math.min(100, (value / goal) * 100) : 0}%` }} /></span>
+            </span>; })}
+          <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${agent.reached ? 'bg-emerald-50 text-emerald-800' : agent.total ? 'bg-amber-50 text-amber-800' : 'bg-canvas text-text-muted'}`}>{agent.reached ? 'Objectif atteint' : agent.total ? 'En cours' : 'Aucun client'}</span>
           <button type="button" className="ml-auto text-xs font-medium text-brand hover:underline disabled:text-text-muted disabled:no-underline" disabled={campaign.agents.length < 2}
             title={campaign.agents.length < 2 ? 'Ajoutez un autre agent pour réattribuer' : 'En cas d’absence : donner ses clients aux autres'}
             onClick={() => { setNotice(''); setReassigning({ campaign, agent }); }}>Absent ?</button>
-        </li>; })}
+        </li>)}
       </ul>
       {(info.waiting > 0 || info.outside > 0) && <p className="text-sm text-text-muted">
         {info.waiting > 0 && <span className="mr-4 font-medium text-amber-800">{info.waiting} client(s) en attente d’un agent</span>}

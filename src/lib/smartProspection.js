@@ -36,9 +36,10 @@ export function tunisNow(date = new Date()) {
 function parseAgents(value) {
   try {
     const list = JSON.parse(value || '[]');
-    return Array.isArray(list) ? list.filter(agent => agent && typeof agent.id === 'string').map(({ id, name, goalCalls, goalInterested }) => ({
+    return Array.isArray(list) ? list.filter(agent => agent && typeof agent.id === 'string').map(({ id, name, goalCalls, goalInterested, goalBooked }) => ({
       id, name: String(name || ''),
       ...(Number.isFinite(goalCalls) ? { goalCalls } : {}), ...(Number.isFinite(goalInterested) ? { goalInterested } : {}),
+      ...(Number.isFinite(goalBooked) ? { goalBooked } : {}),
     })) : [];
   } catch { return []; }
 }
@@ -63,6 +64,7 @@ export function campaignError(campaign, { campaigns = [] } = {}) {
   for (const agent of agents) {
     if (agent.goalCalls !== undefined && (!Number.isInteger(agent.goalCalls) || agent.goalCalls < 1)) return `Objectif d’appels de ${agent.name} : un nombre entier ≥ 1.`;
     if (agent.goalInterested !== undefined && (!Number.isInteger(agent.goalInterested) || agent.goalInterested < 0)) return `Objectif d’intéressés de ${agent.name} : un nombre entier ≥ 0.`;
+    if (agent.goalBooked !== undefined && (!Number.isInteger(agent.goalBooked) || agent.goalBooked < 0)) return `Objectif de bookings de ${agent.name} : un nombre entier ≥ 0.`;
   }
   if (!CAMPAIGN_STATUSES.includes(status)) return 'Statut de campagne invalide.';
   if (status === 'Active' && campaigns.some(other => other.id !== id && other.status === 'Active' && other.source === source))
@@ -101,8 +103,18 @@ const KIND_ORDER = { recall: 0, followup: 1, retry: 2, new: 3 };
 // `agentNames`: names of the campaign's agents. A recall assigned to anyone else (a non-agent,
 // a former agent) stays with the lead's owner, so a due recall never falls out of every queue.
 // `includeRecalls: false`: leads with a pending recall stay out (the recall lives in the Rappel to-do).
-export function buildQueue(leads, { agent, now, nowMs, booked = new Set(), agentNames, includeRecalls = true }) {
-  const items = [];
+export function buildQueue(leads, options) {
+  return queueItems(leads, options).due;
+}
+
+/** The agent's leads that are held back for now, each with why and when it returns (soonest first). */
+export function laterQueue(leads, options) {
+  return queueItems(leads, options).later;
+}
+
+const dayMonth = date => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
+function queueItems(leads, { agent, now, nowMs, booked = new Set(), agentNames, includeRecalls = true }) {
+  const items = [], later = [];
   for (const lead of leads) {
     if (!isOpenLead(lead) || booked.has(lead.id)) continue;
     const recall = pendingRecall(lead);
@@ -112,19 +124,26 @@ export function buildQueue(leads, { agent, now, nowMs, booked = new Set(), agent
     if (!owner) continue;
     const latest = lead.history?.[0];
     if (recall) {
-      if (recallAt(recall) <= now) items.push({ lead, kind: 'recall', recallAt: recallAt(recall), sort: recallAt(recall) });
+      const at = recallAt(recall);
+      if (at <= now) items.push({ lead, kind: 'recall', recallAt: at, sort: at });
+      else later.push({ lead, dueAt: at, reason: `Rappel prévu le ${dayMonth(at)} à ${at.slice(11, 16)}` });
     } else if (!latest) {
       items.push({ lead, kind: 'new', sort: lead.createdAt || '' });
     } else if (latest.reachable === 'Injoignable') {
-      if (nowMs - Date.parse(latest.at) > RETRY_AFTER_MS) items.push({ lead, kind: 'retry', attempt: unreachableCount(lead) + 1, sort: latest.at });
-    } else if ((lead.status === 'Intéressé' || lead.status === 'Hésite') && tunisDay(latest.at) < now.slice(0, 10)) {
-      // Follow-ups wait until the day after the last call, so a saved call never comes straight back.
+      const retryMs = Date.parse(latest.at) + RETRY_AFTER_MS;
+      if (nowMs > retryMs) items.push({ lead, kind: 'retry', attempt: unreachableCount(lead) + 1, sort: latest.at });
+      else { const at = tunisNow(new Date(retryMs)); later.push({ lead, dueAt: at, reason: `Injoignable, nouvel essai vers ${at.slice(11, 16)}` }); }
+    } else if (tunisDay(latest.at) < now.slice(0, 10)) {
+      // Reached before today (hot lead or no status yet): follow up. A saved call never comes straight back.
       items.push({ lead, kind: 'followup', sort: latest.at || '' });
+    } else {
+      later.push({ lead, dueAt: `${now.slice(0, 10)}T99`, reason: 'Appelé aujourd’hui, relance demain' });
     }
   }
   // Oldest first, except new leads: newest first.
   items.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || (a.kind === 'new' ? b.sort.localeCompare(a.sort) : a.sort.localeCompare(b.sort)));
-  return items.map(({ sort, ...item }) => item);
+  later.sort((a, b) => a.dueAt.localeCompare(b.dueAt));
+  return { due: items.map(({ sort, ...item }) => item), later };
 }
 
 /** Today's counters for one agent. */
@@ -164,7 +183,7 @@ export function assignError(leads, agentId, campaigns, today = tunisDay(new Date
 /** Daily goals of one agent: their own, or the campaign's default. */
 export function agentGoal(campaign, agentId) {
   const agent = campaign.agents.find(item => item.id === agentId) || {};
-  return { calls: agent.goalCalls ?? campaign.goalCalls, interested: agent.goalInterested ?? campaign.goalInterested };
+  return { calls: agent.goalCalls ?? campaign.goalCalls, interested: agent.goalInterested ?? campaign.goalInterested, booked: agent.goalBooked ?? 0 };
 }
 
 const BUCKETS = [
