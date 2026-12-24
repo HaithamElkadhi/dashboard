@@ -131,6 +131,17 @@ test('converted leads keep the Students record id, and convert pre-fills the lea
   assert.equal(facebookLeadToLeadForm({}).interestLevel, '');
 });
 
+test('convert carries the email, the CRM note and a summary of the calls', async () => {
+  const { facebookLeadToLeadForm } = await import('../src/lib/facebookAds.js');
+  const form = facebookLeadToLeadForm({ email: 'sami@example.com', note: 'Veut partir en septembre', history: [
+    { at: '2026-12-22T09:30:00.000Z', reachable: 'Joignable', detail: 'Disponible pour parler', status: 'Intéressé', note: 'Budget OK', calledBy: 'Nada' },
+    { at: '2026-12-20T15:00:00.000Z', reachable: 'Injoignable', detail: 'Sonne', calledBy: 'Nada' },
+  ] });
+  assert.equal(form.email, 'sami@example.com');
+  assert.equal(form.note, 'Veut partir en septembre\n\nAppels :\n- 22/12/2026 Joignable – Disponible pour parler · Intéressé · Nada · Budget OK\n- 20/12/2026 Injoignable – Sonne · Nada');
+  assert.equal(facebookLeadToLeadForm({}).note, '');
+});
+
 test('CRM source: FB01 by default, codes are cleaned', async () => {
   const { normalizeSource, emptyFacebookLead } = await import('../src/lib/facebookAds.js');
   assert.equal(normalizeSource(''), 'FB01');

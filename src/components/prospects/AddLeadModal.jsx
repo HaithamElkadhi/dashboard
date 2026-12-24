@@ -126,6 +126,7 @@ export default function AddLeadModal({ onClose, onSaved, initial = {}, title = '
         const detail = [role, period, description].filter(Boolean).join(' · ');
         return detail && `Expérience : ${detail}`;
       }),
+      read('crmNote') && `Suivi CRM :\n${read('crmNote')}`,
     ].filter(Boolean).join('\n');
 
     saving.current = true;
@@ -289,6 +290,9 @@ export default function AddLeadModal({ onClose, onSaved, initial = {}, title = '
                   </div>
                 </fieldset>
                 <LeadInput label="Domaines ou métiers d’intérêt" name="interests" defaultValue={initial.interests} maxLength={1000} />
+                {initial.note !== undefined && <Field label="Suivi CRM (note et appels)">
+                  <TextArea name="crmNote" defaultValue={initial.note} rows={5} maxLength={5000} />
+                </Field>}
                 <Field label="Ouvert à changer de domaine grâce à son expérience ?">
                   <LeadSelect name="changeField" options={['Oui', 'Non', 'À discuter']} />
                 </Field>

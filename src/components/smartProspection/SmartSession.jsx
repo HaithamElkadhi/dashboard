@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ContactForm } from '../facebookAds/ContactModal.jsx';
-import { PhoneIcon, CalendarIcon, WhatsAppIcon } from '../icons.jsx';
+import { PhoneIcon, CalendarIcon, WhatsAppIcon, UserIcon } from '../icons.jsx';
+import { qualification } from '../../lib/facebookAds.js';
 import { buildQueue, dayStats, tunisDay, tunisNow, agentGoal, sessionPace, milestoneCrossed } from '../../lib/smartProspection.js';
 
 // Layout and colours follow the "Ma prospection, nouvelle interface" mock-up.
@@ -45,7 +46,9 @@ function Meter({ label, value, goal, color }) {
   </div>;
 }
 
-export default function SmartSession({ campaign, leads, booked, bookedToday, currentUser, notice: pageNotice, onRefresh, onLeadSaved, onBook, onWhatsApp, onClose }) {
+export default function SmartSession({ campaign, leads, booked, bookedToday, currentUser, notice: pageNotice, onRefresh, onLeadSaved, onBook, onWhatsApp, onClose, canConvert = () => false, onConvert }) {
+  // Qualified (under 35 with at least the Bac), not yet in Students: offer "Convertir en lead".
+  const convertible = lead => Boolean(onConvert) && qualification(lead) === 'qualified' && canConvert(lead);
   const agent = useMemo(() => ({ id: currentUser.id, name: currentUser.displayName }), [currentUser]);
   const [tick, setTick] = useState(0);
   // Recalls become due as time passes: recompute the queue every minute.
@@ -55,7 +58,7 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
   const agentNames = useMemo(() => new Set(campaign.agents.map(item => item.name)), [campaign.agents]);
   const [skipped, setSkipped] = useState([]), [pinned, setPinned] = useState(null), [paused, setPaused] = useState(false);
   const [calling, setCalling] = useState(null); // { lead, channel, startedAt }
-  const [toast, setToast] = useState(''), [cheer, setCheer] = useState(''), [seconds, setSeconds] = useState(0);
+  const [toast, setToast] = useState(''), [toastLead, setToastLead] = useState(null), [cheer, setCheer] = useState(''), [seconds, setSeconds] = useState(0);
   const [startedAt] = useState(() => new Date().toISOString());
 
   const queue = useMemo(() => buildQueue(leads.filter(lead => lead.source === campaign.source), { agent, now: tunisNow(), nowMs: Date.now(), booked, agentNames, includeRecalls: campaign.includeRecalls }),
@@ -98,7 +101,7 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
     return () => clearInterval(timer);
   }, [calling]);
 
-  const call = channel => { setToast(''); setCalling({ lead: current.lead, channel, startedAt: Date.now() }); };
+  const call = channel => { setToast(''); setToastLead(null); setCalling({ lead: current.lead, channel, startedAt: Date.now() }); };
   const skip = () => { if (!current) return; setPinned(null); setSkipped(list => [...list.filter(id => id !== current.lead.id), current.lead.id]); setToast(`${nameOf(current.lead)} passe en fin de file`); };
 
   // Keyboard: T = phone, W = WhatsApp, P = pass (only while waiting for the next call).
@@ -172,7 +175,9 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
 
   const toastBar = (toast || cheer) && <div role="status" className="sticky bottom-4 flex flex-wrap items-center gap-x-4 gap-y-1 self-center rounded-lg py-1.5 pl-5 pr-2 font-medium text-white shadow-[0_8px_24px_rgba(6,40,74,.25)]" style={{ background: NAVY }}>
     <span className="py-2">{cheer || toast}</span>
-    <button type="button" aria-label="Fermer" className="h-11 w-11 rounded-md text-xl" onClick={() => { setToast(''); setCheer(''); }}>×</button>
+    {!cheer && toastLead && convertible(toastLead) && <button type="button" className="min-h-11 rounded-md bg-[#66C6EE] px-3 text-sm font-semibold" style={{ color: NAVY }}
+      onClick={() => { onConvert(toastLead); setToast(''); setToastLead(null); }}>Convertir en lead</button>}
+    <button type="button" aria-label="Fermer" className="h-11 w-11 rounded-md text-xl" onClick={() => { setToast(''); setToastLead(null); setCheer(''); }}>×</button>
   </div>;
 
   const shell = children => <div className="-mx-1 flex flex-col gap-5 rounded-2xl bg-[#F3F7FA] p-4 text-[#23384C] sm:p-6">{children}</div>;
@@ -194,6 +199,7 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
           <div className="flex flex-wrap gap-2">
             <button type="button" className="inline-flex min-h-12 items-center gap-2 rounded-lg border border-[#6E8AA6] px-4 text-[15px] font-semibold hover:bg-white/10" onClick={() => onWhatsApp(lead)}><WhatsAppIcon size={18} />Envoyer un message</button>
             <button type="button" className="inline-flex min-h-12 items-center gap-2 rounded-lg border border-[#6E8AA6] px-4 text-[15px] font-semibold hover:bg-white/10" onClick={() => onBook(lead)}><CalendarIcon size={18} />Booker</button>
+            {convertible(lead) && <button type="button" className="inline-flex min-h-12 items-center gap-2 rounded-lg bg-[#66C6EE] px-4 text-[15px] font-semibold" style={{ color: NAVY }} onClick={() => onConvert(lead)}><UserIcon size={18} />Convertir en lead</button>}
           </div>
         </div>
         <div className="px-4 py-6 sm:px-8">
@@ -203,6 +209,7 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
               setSkipped(list => list.filter(id => id !== result.lead.id));
               setPinned(null); setCalling(null);
               setToast(result.task ? `${nameOf(result.lead)} : rappel ajouté pour ${result.task.assignee}` : `${nameOf(result.lead)} : ${result.lead.lastContact}`);
+              setToastLead(result.lead);
             }} />
           {lead.history?.length > 0 && <details className="mt-6 border-t border-[#D9E3EC] pt-4 text-sm">
             <summary className="cursor-pointer font-semibold" style={{ color: NAVY }}>Historique ({lead.history.length})</summary>
@@ -252,7 +259,9 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
           <div className="min-w-0 flex-[1_1_220px]">
             <h2 className="break-words text-[clamp(36px,4.4vw,60px)] font-semibold leading-[1.1] tracking-tight">{nameOf(lead)}</h2>
             <div className="mt-2 text-xl text-[#D5E3EF]">{lead.phone}</div>
-            <div className="mt-1 text-[#A9DDF5]">{profileDone(lead) ? 'Profil complet' : 'Profil à compléter'}{lead.status ? ` · ${lead.status}` : ''}</div>
+            <div className="mt-1 text-[#A9DDF5]">{profileDone(lead) ? 'Profil complet' : 'Profil à compléter'}{lead.status ? ` · ${lead.status}` : ''}{qualification(lead) === 'qualified' ? ' · Qualifié ✓' : ''}</div>
+            {convertible(lead) && <button type="button" onClick={() => onConvert(lead)} className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#66C6EE] px-4 text-sm font-semibold text-[#A9DDF5] hover:bg-white/10">
+              <UserIcon size={16} />Convertir en lead Students</button>}
           </div>
         </div>
         {(lastCall || lead.note) && <div className="space-y-1 rounded-lg bg-white/5 px-4 py-3 text-sm text-[#D5E3EF]">

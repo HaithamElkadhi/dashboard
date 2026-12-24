@@ -61,8 +61,19 @@ export const STUDY_FIELDS = Object.freeze(['Informatique', 'Ingénierie', 'Méde
 const LEAD_INTEREST = { 'Intéressé': 'Élevé', 'Hésite': 'Moyen', 'Non intéressé': 'Faible' };
 const LEAD_DIPLOMAS = { 'Bac': 'Bac', 'Bac+2 (BTS)': 'BTS', 'Licence (Bac+3)': 'Licence', 'Master (Bac+5)': 'Master', 'Doctorat': 'PhD' };
 /** Pre-fill values for the student "Ajouter un lead" form from a Facebook Ads lead. */
+const CALL_DAY = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Africa/Tunis', day: '2-digit', month: '2-digit', year: 'numeric' });
+/** CRM note followed by one line per call (newest first), for the Students lead. */
+function crmNote(lead) {
+  const calls = (lead.history || []).map(call => '- ' + [
+    `${call.at ? CALL_DAY.format(new Date(call.at)) + ' ' : ''}${call.label || [call.reachable, call.detail].filter(Boolean).join(' – ')}`,
+    call.status, call.calledBy, call.note,
+  ].filter(Boolean).join(' · '));
+  return [lead.note?.trim(), calls.length && `Appels :\n${calls.join('\n')}`].filter(Boolean).join('\n\n');
+}
 export function facebookLeadToLeadForm(lead) {
   return {
+    email: lead.email || '',
+    note: crmNote(lead),
     firstName: lead.firstName || '',
     lastName: lead.lastName || '',
     phone: lead.phone || '',
