@@ -258,7 +258,9 @@ export default function FacebookAdsPage() {
     const match = matchOf(lead);
     return [lead.id, { booked: match.bookings.length > 0, converted: !!(lead.convertedStudentId || match.existing) }];
   })), [leads, matchOf]);
-  const myCampaign = useMemo(() => campaigns.find(campaign => isRunning(campaign) && campaign.agents.some(agent => agent.id === user?.id)), [campaigns, user]);
+  // Running campaigns that include the signed-in user; the session works on the first one.
+  const myCampaigns = useMemo(() => campaigns.filter(campaign => isRunning(campaign) && campaign.agents.some(agent => agent.id === user?.id)), [campaigns, user]);
+  const myCampaign = myCampaigns[0];
   const bookedIds = useMemo(() => new Set([...flags].filter(([, flag]) => flag.booked).map(([id]) => id)), [flags]);
   // Bookings created today (Tunis) on each agent's assigned leads.
   const bookedTodayByAgent = useMemo(() => {
@@ -334,7 +336,7 @@ export default function FacebookAdsPage() {
     </div>
 
     {(user?.isAdmin || (canWrite && myCampaign)) && <div role="tablist" aria-label="Vue du CRM" className="flex flex-wrap gap-1 rounded-xl bg-canvas p-1">
-      {[['leads', 'Leads', true], ['campaigns', `Campagnes${campaigns.length ? ` (${campaigns.length})` : ''}`, user?.isAdmin], ['session', 'Ma prospection ▶', canWrite && myCampaign]]
+      {[['leads', 'Leads', true], ['campaigns', `Campagnes${campaigns.length ? ` (${campaigns.length})` : ''}`, user?.isAdmin], ['session', `Ma prospection (${myCampaigns.length})`, canWrite && myCampaign]]
         .filter(([, , shown]) => shown).map(([id, text]) => <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => { setNotice(''); setView(id); }}
           className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${view === id ? 'bg-surface text-brand shadow-sm' : 'text-text-muted hover:text-text-strong'}`}>{text}</button>)}
     </div>}
