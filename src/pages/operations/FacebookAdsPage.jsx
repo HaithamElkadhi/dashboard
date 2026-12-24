@@ -22,7 +22,7 @@ import ImportModal from '../../components/facebookAds/ImportModal.jsx';
 import EmailModal from '../../components/prospection/EmailModal.jsx';
 import CampaignsPanel, { smartProspectionApi } from '../../components/smartProspection/CampaignsPanel.jsx';
 import SmartSession from '../../components/smartProspection/SmartSession.jsx';
-import { tunisDay, isRunning } from '../../lib/smartProspection.js';
+import { tunisDay, tunisNow, isRunning, buildQueue } from '../../lib/smartProspection.js';
 
 async function facebookAdsApi(body) {
   const response = await fetch('/api/facebook-ads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -260,8 +260,15 @@ export default function FacebookAdsPage() {
   })), [leads, matchOf]);
   // Running campaigns that include the signed-in user; the session works on the first one.
   const myCampaigns = useMemo(() => campaigns.filter(campaign => isRunning(campaign) && campaign.agents.some(agent => agent.id === user?.id)), [campaigns, user]);
-  const myCampaign = myCampaigns[0];
   const bookedIds = useMemo(() => new Set([...flags].filter(([, flag]) => flag.booked).map(([id]) => id)), [flags]);
+  // Leads waiting in my queue for each of my campaigns.
+  const myQueueSizes = useMemo(() => new Map(myCampaigns.map(campaign => [campaign.id, buildQueue(leads.filter(lead => lead.source === campaign.source), {
+    agent: { id: user?.id, name: user?.displayName }, now: tunisNow(), nowMs: Date.now(), booked: bookedIds,
+    agentNames: new Set(campaign.agents.map(agent => agent.name)), includeRecalls: campaign.includeRecalls,
+  }).length])), [myCampaigns, leads, user, bookedIds]);
+  // The campaign the agent picked, else the first one with someone to call.
+  const [sessionCampaignId, setSessionCampaignId] = useState('');
+  const myCampaign = myCampaigns.find(campaign => campaign.id === sessionCampaignId) || myCampaigns.find(campaign => myQueueSizes.get(campaign.id)) || myCampaigns[0];
   // Bookings created today (Tunis) on each agent's assigned leads.
   const bookedTodayByAgent = useMemo(() => {
     const today = tunisDay(new Date().toISOString()), counts = new Map();
@@ -341,7 +348,7 @@ export default function FacebookAdsPage() {
           className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${view === id ? 'bg-surface text-brand shadow-sm' : 'text-text-muted hover:text-text-strong'}`}>{text}</button>)}
     </div>}
 
-    {view === 'session' && myCampaign ? <SmartSession campaign={myCampaign} leads={leads} booked={bookedIds} bookedToday={bookedTodayByAgent.get(user.id) || 0} currentUser={user}
+    {view === 'session' && myCampaign ? <SmartSession key={myCampaign.id} campaign={myCampaign} campaigns={myCampaigns} queueSizes={myQueueSizes} onSwitchCampaign={setSessionCampaignId} leads={leads} booked={bookedIds} bookedToday={bookedTodayByAgent.get(user.id) || 0} currentUser={user}
       notice={<>
         {booked && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Booking créé pour {booked.studentName || 'ce lead'}. <Link to={`/bookings?booking=${booked.id}`} className="font-medium underline">Voir le booking</Link></p>}
         {converted && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{converted.name} ajouté comme lead dans Students.{converted.id && <> <Link to={`/prospects?open=${converted.id}`} className="font-medium underline">Voir la fiche</Link></>}</p>}

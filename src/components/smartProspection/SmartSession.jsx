@@ -46,7 +46,7 @@ function Meter({ label, value, goal, color }) {
   </div>;
 }
 
-export default function SmartSession({ campaign, leads, booked, bookedToday, currentUser, notice: pageNotice, onRefresh, onLeadSaved, onBook, onWhatsApp, onClose, canConvert = () => false, onConvert }) {
+export default function SmartSession({ campaign, leads, booked, bookedToday, currentUser, notice: pageNotice, onRefresh, onLeadSaved, onBook, onWhatsApp, onClose, canConvert = () => false, onConvert, campaigns = [], queueSizes = new Map(), onSwitchCampaign }) {
   // Qualified (under 35 with at least the Bac), not yet in Students: offer "Convertir en lead".
   const convertible = lead => Boolean(onConvert) && qualification(lead) === 'qualified' && canConvert(lead);
   const agent = useMemo(() => ({ id: currentUser.id, name: currentUser.displayName }), [currentUser]);
@@ -80,6 +80,7 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
   const pace = useMemo(() => sessionPace(myCalls.map(item => item.at), goal.calls), [myCalls, goal.calls, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const thisSession = myCalls.filter(item => item.at >= startedAt).length;
   const left = Math.max(0, goal.calls - stats.calls);
+  const assignedToMe = useMemo(() => leads.some(lead => lead.campaignId === campaign.id && lead.assignedToId === agent.id), [leads, campaign.id, agent.id]);
   const reachRate = stats.calls ? Math.round((stats.reached / stats.calls) * 100) : 0;
 
   // Cheer when the day crosses 25 / 50 / 75 / 100 % of the call goal.
@@ -125,8 +126,16 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
   const subline = stats.calls === 0 ? 'C’est parti : premier appel ?' : left > 0 && pace?.finishAt ? `À ce rythme, objectif vers ${pace.finishAt}` : '';
 
   const topBar = <div className="flex flex-wrap items-center justify-between gap-2">
-    <div className="flex items-center gap-2 font-medium text-text-muted"><span>{campaign.name}</span>
-      <span className="rounded px-2 py-0.5 text-xs font-semibold" style={{ background: '#DDEFF9', color: NAVY }}>{campaign.source}</span></div>
+    {campaigns.length > 1 && onSwitchCampaign
+      ? <div role="tablist" aria-label="Mes campagnes" className="flex flex-wrap gap-2">
+        {campaigns.map(item => { const on = item.id === campaign.id; return <button key={item.id} type="button" role="tab" aria-selected={on} onClick={() => onSwitchCampaign(item.id)}
+          className={`inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 text-sm font-medium ${on ? 'border-[#06284A] bg-[#06284A] text-white' : 'border-[#D9E3EC] bg-white text-text-strong hover:bg-[#F3F7FA]'}`}>
+          {item.name}<span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${on ? 'bg-white/15' : 'bg-[#DDEFF9] text-[#06284A]'}`}>{item.source}</span>
+          <span className={`text-xs ${on ? 'text-[#A9DDF5]' : 'text-text-muted'}`}>{queueSizes.get(item.id) ?? 0} à appeler</span>
+        </button>; })}
+      </div>
+      : <div className="flex items-center gap-2 font-medium text-text-muted"><span>{campaign.name}</span>
+        <span className="rounded px-2 py-0.5 text-xs font-semibold" style={{ background: '#DDEFF9', color: NAVY }}>{campaign.source}</span></div>}
     <div className="flex gap-1 text-sm">
       <button type="button" className={ghost} onClick={onRefresh}>Actualiser</button>
       <button type="button" className={ghost} onClick={() => { setCalling(null); setPaused(value => !value); }}>{paused ? 'Reprendre' : 'Pause'}</button>
@@ -232,8 +241,8 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
     {pageNotice}
     <main className="flex flex-wrap items-stretch gap-5">
       <section className="flex min-w-0 flex-[999_1_560px] flex-col items-center justify-center gap-3 rounded-xl border border-[#D9E3EC] bg-white px-6 py-16 text-center">
-        <h2 className="text-[28px] font-semibold" style={{ color: NAVY }}>{paused ? 'En pause' : 'File terminée 🎉'}</h2>
-        <p className="mb-3 max-w-md text-base">{paused ? 'Votre file vous attend.' : `${stats.calls} appel${stats.calls > 1 ? 's' : ''} aujourd’hui, dont ${stats.interested} intéressé${stats.interested > 1 ? 's' : ''}. Les rappels et relances reviendront ici à leur heure.`}</p>
+        <h2 className="text-[28px] font-semibold" style={{ color: NAVY }}>{paused ? 'En pause' : !assignedToMe ? 'Aucun client attribué' : 'File terminée 🎉'}</h2>
+        <p className="mb-3 max-w-md text-base">{paused ? 'Votre file vous attend.' : !assignedToMe ? `Aucun client de « ${campaign.name} » ne vous est encore attribué. L’admin peut en ajouter avec « Ajouter / attribuer des clients » dans l’onglet Campagnes.` : `${stats.calls} appel${stats.calls > 1 ? 's' : ''} aujourd’hui, dont ${stats.interested} intéressé${stats.interested > 1 ? 's' : ''}. Les rappels et relances reviendront ici à leur heure.`}</p>
         {paused && current && <button type="button" className="min-h-[52px] rounded-lg px-7 text-base font-semibold text-white" style={{ background: NAVY }} onClick={() => setPaused(false)}>Reprendre les appels</button>}
       </section>
       {aside}
