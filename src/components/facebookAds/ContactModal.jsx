@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import Modal from '../Modal.jsx';
 import { Field, ErrorMessage, inputClass, buttonClass, primaryClass, actionClasses } from '../prospection/controls.jsx';
 import { CONTACT_OUTCOMES, DIPLOMAS, STUDY_FIELDS, contactError, profileFromInput, leadDisplayName, whatsappMissedCallLink } from '../../lib/facebookAds.js';
-import { WhatsAppIcon } from '../icons.jsx';
+import { WhatsAppIcon, CalendarIcon } from '../icons.jsx';
 import { CheckGroup, StatusPicker } from './ProfileFields.jsx';
 
 const choiceClass = selected => `flex min-h-14 w-full items-center justify-center rounded-xl border px-4 py-3 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 ${selected ? 'border-brand bg-brand text-white' : 'border-border bg-surface text-text-strong hover:bg-canvas'}`;
@@ -29,9 +29,10 @@ export default function ContactModal({ lead, currentUser, defaultAssigneeId, cha
 }
 
 /** The call result form (reachable, detail, profile or recall), without its dialog: used inline by Smart Prospection. */
-export function ContactForm({ lead, currentUser, defaultAssigneeId, channel, onCancel, onSaved, onBusy }) {
-  const [reachable, setReachable] = useState(null);
-  const [detail, setDetail] = useState(null);
+// « Fixer un rappel » saves the call as Joignable – Rappeler with a recall task; `startWithRecall` opens the form on it.
+export function ContactForm({ lead, currentUser, defaultAssigneeId, channel, startWithRecall = false, onCancel, onSaved, onBusy }) {
+  const [reachable, setReachable] = useState(startWithRecall ? 'Joignable' : null);
+  const [detail, setDetail] = useState(startWithRecall ? 'Rappeler' : null);
   const [recallDate, setRecallDate] = useState(tomorrow);
   const [recallTime, setRecallTime] = useState('10:00');
   const [assignee, setAssignee] = useState('');
@@ -59,7 +60,8 @@ export function ContactForm({ lead, currentUser, defaultAssigneeId, channel, onC
     return () => { active = false; };
   }, [recall, users.length, lead, currentUser, defaultAssigneeId]);
 
-  const chooseReachable = value => { setReachable(value); setDetail(null); setError(''); };
+  const chooseReachable = value => { setReachable(value); setDetail(value === 'Joignable' ? 'Disponible pour parler' : null); setError(''); };
+  const chooseRecall = () => { setReachable('Joignable'); setDetail('Rappeler'); setError(''); };
 
   async function save() {
     if (busy) return;
@@ -78,19 +80,20 @@ export function ContactForm({ lead, currentUser, defaultAssigneeId, channel, onC
   }
 
   const blocked = !detail || (recall && !assignee) || (talk && !profile.status);
-  const hint = !reachable ? 'Indiquez si le contact est joignable.' : !detail ? 'Répondez à la deuxième question.'
+  const hint = !reachable ? 'Indiquez si le contact est joignable, ou fixez un rappel.' : !detail ? 'Répondez à la deuxième question.'
     : recall && !assignee ? 'Choisissez qui rappellera.' : talk && !profile.status ? 'Choisissez un statut.' : '';
   return <div className="space-y-5">
       <fieldset className="space-y-2">
         <legend className="mb-2 text-sm font-medium text-text-strong">Le contact est-il joignable ?</legend>
-        <div className="grid grid-cols-2 gap-3">
-          {Object.keys(CONTACT_OUTCOMES).map(value => <button key={value} type="button" aria-pressed={reachable === value} className={choiceClass(reachable === value)} onClick={() => chooseReachable(value)}>{value}</button>)}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {Object.keys(CONTACT_OUTCOMES).map(value => <button key={value} type="button" aria-pressed={reachable === value && !recall} className={choiceClass(reachable === value && !recall)} onClick={() => chooseReachable(value)}>{value}</button>)}
+          <button type="button" aria-pressed={recall} className={`${choiceClass(recall)} inline-flex items-center justify-center gap-2`} onClick={chooseRecall}><CalendarIcon size={16} />Fixer un rappel</button>
         </div>
       </fieldset>
-      {reachable && <fieldset className="space-y-2">
+      {reachable === 'Injoignable' && <fieldset className="space-y-2">
         <legend className="mb-2 text-sm font-medium text-text-strong">{QUESTIONS[reachable]}</legend>
         <div className="grid grid-cols-2 gap-3">
-          {CONTACT_OUTCOMES[reachable].map(value => <button key={value} type="button" aria-pressed={detail === value} className={choiceClass(detail === value)} onClick={() => { setDetail(value); setError(''); }}>{value}</button>)}
+          {CONTACT_OUTCOMES[reachable].filter(value => value !== 'Rappeler').map(value => <button key={value} type="button" aria-pressed={detail === value} className={choiceClass(detail === value)} onClick={() => { setDetail(value); setError(''); }}>{value}</button>)}
         </div>
       </fieldset>}
       {talk && <div className="space-y-4 rounded-xl border border-emerald-200 bg-emerald-50/40 p-4">
@@ -110,7 +113,7 @@ export function ContactForm({ lead, currentUser, defaultAssigneeId, channel, onC
         <a href={whatsappMissedCallLink(lead)} target="_blank" rel="noopener noreferrer" className={`${actionClasses.whatsapp} gap-2`} title={new URL(whatsappMissedCallLink(lead)).searchParams.get('text')}><WhatsAppIcon size={18} />Envoyer sur WhatsApp</a>
       </div>}
       {recall && <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
-        <p className="text-sm text-amber-900">Une tâche sera ajoutée dans la liste <strong>Rappel</strong> du To do.</p>
+        <p className="text-sm text-amber-900"><strong>Joignable, pas disponible pour parler.</strong> Une tâche sera ajoutée dans la liste <strong>Rappel</strong> du To do, et le client reviendra dans la file à cette heure.</p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field label="Rappeler le"><input type="date" className={inputClass} value={recallDate} onChange={event => setRecallDate(event.target.value)} /></Field>
           <Field label="À"><input type="time" step="300" className={inputClass} value={recallTime} onChange={event => setRecallTime(event.target.value)} /></Field>

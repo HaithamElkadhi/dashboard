@@ -112,7 +112,7 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
     return () => clearInterval(timer);
   }, [calling]);
 
-  const call = (channel, lead = current?.lead) => { if (!lead) return; setToast(''); setToastLead(null); setCalling({ lead, channel, startedAt: Date.now() }); };
+  const call = (channel, lead = current?.lead, recall = false) => { if (!lead) return; setToast(''); setToastLead(null); setCalling({ lead, channel, recall, startedAt: Date.now() }); };
   const skip = () => { if (!current) return; setPinned(null); setSkipped(list => [...list.filter(id => id !== current.lead.id), current.lead.id]); setToast(`${nameOf(current.lead)} passe en fin de file`); };
 
   // Keyboard: T = phone, W = WhatsApp, P = pass (only while waiting for the next call).
@@ -249,7 +249,7 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
           </div>
         </div>
         <div className="px-4 py-6 sm:px-8">
-          <ContactForm key={lead.id} lead={lead} channel={calling.channel || undefined} currentUser={currentUser} defaultAssigneeId={currentUser.id}
+          <ContactForm key={`${lead.id}-${calling.recall ? 'recall' : 'call'}`} lead={lead} channel={calling.channel || undefined} startWithRecall={calling.recall} currentUser={currentUser} defaultAssigneeId={currentUser.id}
             onCancel={() => setCalling(null)} onSaved={result => {
               onLeadSaved(result);
               setSkipped(list => list.filter(id => id !== result.lead.id));
@@ -313,6 +313,7 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
               <span className="flex flex-wrap gap-2">
                 <button type="button" className={`${rowButton} bg-[#66C6EE]`} style={{ color: NAVY }} onClick={() => call('Téléphone', item.lead)} aria-label={`Appeler ${nameOf(item.lead)}`}><PhoneIcon size={16} />Appeler</button>
                 <button type="button" className={`${rowButton} bg-[#217A50] text-white`} onClick={() => call('WhatsApp', item.lead)} aria-label={`WhatsApp ${nameOf(item.lead)}`}><WhatsAppIcon size={16} />WhatsApp</button>
+                <button type="button" className={`${rowButton} border border-[#D9E3EC] bg-white`} style={{ color: NAVY }} onClick={() => call('', item.lead, true)} aria-label={`Fixer un rappel pour ${nameOf(item.lead)}`}>⏰ Rappel</button>
                 <button type="button" className={`${rowButton} border border-[#D9E3EC] bg-white`} style={{ color: NAVY }} onClick={() => onBook(item.lead)} aria-label={`Booking pour ${nameOf(item.lead)}`}><CalendarIcon size={16} />Booking</button>
                 {convertible(item.lead) && <button type="button" className={`${rowButton} border border-[#66C6EE] bg-white`} style={{ color: NAVY }} onClick={() => onConvert(item.lead)}><UserIcon size={16} />Convertir</button>}
               </span>
