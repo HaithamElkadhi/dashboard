@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { usePageRefreshRegistration } from '../../contexts/PageRefreshContext.jsx';
@@ -31,10 +31,20 @@ async function facebookAdsApi(body) {
   return result;
 }
 
-function LeadFields({ value, onChange, className }) {
+// `sources`: [[code, number of leads]] already in the CRM, offered in the Source field (a new code can still be typed).
+function LeadFields({ value, onChange, className, sources = [] }) {
   const set = key => event => onChange({ ...value, [key]: event.target.value });
+  const listId = useId();
+  const current = String(value.source ?? '').trim().toUpperCase();
   return <div className={className}>
-    <Field label="Source"><input className={`${inputClass} uppercase`} maxLength={20} placeholder="FB01" value={value.source ?? ''} onChange={set('source')} /></Field>
+    <Field label="Source">
+      <input className={`${inputClass} uppercase`} maxLength={20} placeholder="FB01" list={listId} autoComplete="off" value={value.source ?? ''} onChange={set('source')} />
+      <datalist id={listId}>{sources.map(([code, count]) => <option key={code} value={code}>{count} lead(s)</option>)}</datalist>
+      {sources.length > 0 && <div className="mt-1.5 flex flex-wrap gap-1.5" aria-label="Sources existantes">
+        {sources.slice(0, 8).map(([code]) => <button key={code} type="button" onClick={() => onChange({ ...value, source: code })}
+          className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${current === code ? 'border-brand bg-brand text-white' : 'border-border bg-canvas text-text-muted hover:text-text-strong'}`}>{code}</button>)}
+      </div>}
+    </Field>
     <Field label="Téléphone *"><input className={inputClass} type="tel" inputMode="tel" autoComplete="off" placeholder="+216 …" value={value.phone} onChange={set('phone')} required /></Field>
     <Field label="Nom"><input className={inputClass} value={value.lastName} onChange={set('lastName')} /></Field>
     <Field label="Prénom"><input className={inputClass} value={value.firstName} onChange={set('firstName')} /></Field>
@@ -481,7 +491,7 @@ export default function FacebookAdsPage() {
     </Modal>}
     {adding && <Modal title="Ajouter un lead" onClose={() => { if (!saving) setAdding(false); }}>
       <form onSubmit={register} className="space-y-4" noValidate>
-        <LeadFields className="grid grid-cols-1 gap-3 sm:grid-cols-2" value={form} onChange={setForm} />
+        <LeadFields className="grid grid-cols-1 gap-3 sm:grid-cols-2" sources={sources} value={form} onChange={setForm} />
         <ErrorMessage>{formError}</ErrorMessage>
         <div className="flex justify-end gap-2"><button type="button" className={buttonClass} disabled={saving} onClick={() => setAdding(false)}>Annuler</button><button type="submit" className={primaryClass} disabled={saving}>{saving ? 'Enregistrement…' : 'Enregistrer'}</button></div>
       </form>
@@ -506,7 +516,7 @@ export default function FacebookAdsPage() {
     }} />}
     {editing && <Modal title="Modifier le lead" size="lg" onClose={() => { if (!busy) setEditing(null); }}>
       <form onSubmit={saveEdit} className="space-y-4" noValidate>
-        <LeadFields className="grid grid-cols-1 gap-3 sm:grid-cols-2" value={editing.form} onChange={next => setEditing(previous => ({ ...previous, form: next }))} />
+        <LeadFields className="grid grid-cols-1 gap-3 sm:grid-cols-2" sources={sources} value={editing.form} onChange={next => setEditing(previous => ({ ...previous, form: next }))} />
         <CheckGroup legend="Diplômes" options={DIPLOMAS} value={editing.form.diplomas} onChange={value => setEditField('diplomas', value)} />
         <CheckGroup legend="Domaine d’étude" options={STUDY_FIELDS} value={editing.form.studyFields} onChange={value => setEditField('studyFields', value)} />
         <Field label="Note"><textarea className={`${inputClass} min-h-24`} value={editing.form.note} onChange={event => setEditField('note', event.target.value)} /></Field>
