@@ -217,3 +217,21 @@ export function milestoneCrossed(before, after, goal) {
   const step = value => Math.floor((Math.min(value, goal) / goal) * 4);
   return step(after) > step(before) ? step(after) * 25 : null;
 }
+
+/** Chosen leads (lead id → agent id, or null for « en attente ») as groups for sendGroups. */
+export function choiceGroups(choice) {
+  const byAgent = new Map();
+  for (const [leadId, agentId] of choice) { if (!byAgent.has(agentId)) byAgent.set(agentId, []); byAgent.get(agentId).push(leadId); }
+  return [...byAgent].map(([agentId, leadIds]) => ({ agentId, leadIds }));
+}
+
+/** Gives each lead to the agent with the fewest leads so far (counts are updated in place). */
+export function spreadEvenly(leadIds, agentIds, counts = new Map()) {
+  const result = new Map();
+  if (!agentIds.length) { for (const id of leadIds) result.set(id, null); return result; }
+  for (const id of leadIds) {
+    const agentId = agentIds.reduce((best, next) => ((counts.get(next) || 0) < (counts.get(best) || 0) ? next : best));
+    result.set(id, agentId); counts.set(agentId, (counts.get(agentId) || 0) + 1);
+  }
+  return result;
+}

@@ -284,3 +284,11 @@ test('milestoneCrossed reports 25/50/75/100 % steps', async () => {
   assert.equal(milestoneCrossed(39, 40, 40), 100);
   assert.equal(milestoneCrossed(0, 1, 0), null);
 });
+
+test('picked prospects: even spread to the least loaded agent, grouped for sending', async () => {
+  const { spreadEvenly, choiceGroups } = await import('../src/lib/smartProspection.js');
+  const spread = spreadEvenly(['a', 'b', 'c'], ['u1', 'u2'], new Map([['u1', 2]]));
+  assert.deepEqual([...spread], [['a', 'u2'], ['b', 'u2'], ['c', 'u1']]);
+  assert.deepEqual([...spreadEvenly(['a'], [])], [['a', null]]);
+  assert.deepEqual(choiceGroups(new Map([['a', 'u1'], ['b', null], ['c', 'u1']])), [{ agentId: 'u1', leadIds: ['a', 'c'] }, { agentId: null, leadIds: ['b'] }]);
+});
