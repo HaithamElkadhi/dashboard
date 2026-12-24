@@ -138,6 +138,7 @@ export default function FacebookAdsPage() {
   const [editing, setEditing] = useState(null), [deleting, setDeleting] = useState(null), [busy, setBusy] = useState(false), [modalError, setModalError] = useState('');
   const [contacting, setContacting] = useState(null), [notice, setNotice] = useState('');
   const [booking, setBooking] = useState(null), [booked, setBooked] = useState(null);
+  const [bookingChoice, setBookingChoice] = useState(null); // CRM lead with no Students record: create the lead first, or book without it
   const [converting, setConverting] = useState(null), [converted, setConverted] = useState(null);
   const [emailFor, setEmailFor] = useState(null), [importing, setImporting] = useState(false);
   const [campaigns, setCampaigns] = useState([]), [view, setView] = useState('leads'); // 'leads' | 'campaigns' | 'session'
@@ -253,7 +254,7 @@ export default function FacebookAdsPage() {
     const full = leads.find(item => item.id === lead.id) || lead;
     const studentId = full.convertedStudentId || findExistingStudent(full, studentIndex)?.student.id;
     if (studentId) { setBooking(bookingFor(full, students.find(student => student.id === studentId) || { id: studentId })); return; }
-    setConverting({ ...full, thenBook: true });
+    setBookingChoice(full);
   };
 
   // Tabs: all leads first, then one per status, then leads without a status.
@@ -516,6 +517,21 @@ export default function FacebookAdsPage() {
       }} />}
     {emailFor && <EmailModal endpoint="/api/facebook-ads" lead={{ ...emailFor, name: label(emailFor) }} onClose={() => setEmailFor(null)} />}
     {importing && <ImportModal onClose={() => setImporting(false)} onImported={created => setLeads(previous => [...created.map(lead => ({ ...lead, history: [] })), ...previous])} />}
+    {bookingChoice && <Modal title="Booking pour un prospect CRM" subtitle={`${label(bookingChoice)} · ${bookingChoice.phone}`} onClose={() => setBookingChoice(null)}>
+      <div className="space-y-3">
+        <p className="text-sm text-text-muted">Ce prospect n’existe pas encore dans Students.</p>
+        <button type="button" className="block w-full rounded-xl border border-border p-4 text-left hover:bg-canvas"
+          onClick={() => { const lead = bookingChoice; setBookingChoice(null); setConverting({ ...lead, thenBook: true }); }}>
+          <span className="block font-semibold text-text-strong">Créer le lead puis booker</span>
+          <span className="mt-1 block text-sm text-text-muted">Le prospect est ajouté dans Students et le booking lui est lié. Conseillé s’il est intéressé.</span>
+        </button>
+        <button type="button" className="block w-full rounded-xl border border-border p-4 text-left hover:bg-canvas"
+          onClick={() => { const lead = bookingChoice; setBookingChoice(null); setBooking({ studentName: label(lead), phone: lead.phone || '', email: lead.email || '', notes: 'Prospect CRM (pas encore dans Students)' }); }}>
+          <span className="block font-semibold text-text-strong">Booker sans créer de lead</span>
+          <span className="mt-1 block text-sm text-text-muted">Le booking garde le nom et le téléphone, sans fiche Students. Le CRM le reconnaît quand même comme booké.</span>
+        </button>
+      </div>
+    </Modal>}
     {booking && <QuickBookingModal initial={booking} onClose={() => setBooking(null)} onCreated={created => setBooked(created)} />}
     {contacting && <ContactModal lead={contacting} currentUser={user} canConvert={lead => !convertBlocked(lead)} onClose={() => setContacting(null)} onSaved={({ lead, call, task }, { convert } = {}) => {
       setLeads(previous => previous.map(item => item.id === lead.id ? { ...lead, history: [call, ...(item.history || [])] } : item));
