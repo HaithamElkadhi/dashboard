@@ -20,7 +20,6 @@ const frDate = value => value ? new Date(`${value}T12:00:00`).toLocaleDateString
 
 const Help = ({ children }) => <p className="text-xs text-text-muted">{children}</p>;
 
-const goalNumber = value => (value === '' || value === undefined ? undefined : Number(value));
 
 const STEPS = ['Nom', 'Agents', 'Dates', 'Source', 'Clients'];
 
@@ -34,8 +33,7 @@ function CampaignForm({ initial, campaigns, sources, users, leads, onClose, onSa
   const set = key => event => setForm(previous => ({ ...previous, [key]: event.target.value }));
   const toggleAgent = user => setForm(previous => ({ ...previous, agents: previous.agents.some(agent => agent.id === user.id)
     ? previous.agents.filter(agent => agent.id !== user.id)
-    : [...previous.agents, { id: user.id, name: user.displayName, goalCalls: previous.goalCalls }] }));
-  const setAgentGoal = (id, value) => setForm(previous => ({ ...previous, agents: previous.agents.map(agent => agent.id === id ? { ...agent, goalCalls: value } : agent) }));
+    : [...previous.agents, { id: user.id, name: user.displayName }] }));
   // When editing, leave out the clients an agent of this campaign already holds.
   const agentIds = useMemo(() => new Set(form.agents.map(agent => agent.id)), [form.agents]);
   const buckets = useMemo(() => (!form.source ? [] : creating ? leadBuckets(leads, form.source)
@@ -45,17 +43,22 @@ function CampaignForm({ initial, campaigns, sources, users, leads, onClose, onSa
   const picked = groups.reduce((sum, group) => sum + group.leadIds.length, 0);
   const activeOn = source => campaigns.find(other => other.id !== initial.id && other.status === 'Active' && other.source === source);
 
-  const toCampaign = () => ({
-    ...form, goalCalls: Number(form.goalCalls), goalInterested: Number(form.goalInterested || 0),
-    agents: form.agents.map(agent => ({ id: agent.id, name: agent.name, goalCalls: goalNumber(agent.goalCalls), goalInterested: goalNumber(agent.goalInterested) })),
-  });
+  // Daily goal = the clients the agent holds after this save (already held + picked now).
+  const toCampaign = () => {
+    const pickedFor = id => groups.filter(group => group.agentId === id).reduce((sum, group) => sum + group.leadIds.length, 0);
+    const goalOf = agent => (current.get(agent.id) || 0) + pickedFor(agent.id);
+    const goals = form.agents.map(goalOf), interested = Number(form.goalInterested || 0), top = Math.max(1, ...goals);
+    // Interested goal never above the clients to call.
+    return {
+      ...form, goalCalls: top, goalInterested: Math.min(interested, top),
+      agents: form.agents.map((agent, index) => ({ id: agent.id, name: agent.name, goalCalls: goals[index] || undefined, goalInterested: goals[index] ? Math.min(interested, goals[index]) : undefined })),
+    };
+  };
   // What blocks leaving a step, or ''.
   function stepError(index) {
     if (index === 0) return form.name.trim() ? '' : 'Donnez un nom à la campagne.';
     if (index === 1) {
-      if (!form.agents.length) return 'Choisissez au moins un agent.';
-      const bad = form.agents.find(agent => agent.goalCalls !== '' && agent.goalCalls !== undefined && !(Number.isInteger(Number(agent.goalCalls)) && Number(agent.goalCalls) >= 1));
-      return bad ? `Objectif d’appels de ${bad.name} : un nombre entier ≥ 1.` : '';
+      return form.agents.length ? '' : 'Choisissez au moins un agent.';
     }
     if (index === 2) {
       if (!form.start) return 'Choisissez la date de début.';
@@ -123,13 +126,7 @@ function CampaignForm({ initial, campaigns, sources, users, leads, onClose, onSa
               <input type="checkbox" checked={on} onChange={() => toggleAgent(user)} />{user.displayName}
             </label>; })}
           </div>
-          {form.agents.length > 0 && <div className="space-y-2 rounded-lg border border-border p-3">
-            <p className="text-sm font-medium text-text-strong">Appels par jour</p>
-            {form.agents.map(agent => <label key={agent.id} className="flex items-center justify-between gap-3 text-sm">
-              <span>{agent.name}</span>
-              <input type="number" min="1" className={`${inputClass} !w-24 !py-1`} value={agent.goalCalls ?? ''} placeholder={String(form.goalCalls)} onChange={event => setAgentGoal(agent.id, event.target.value)} aria-label={`Appels par jour de ${agent.name}`} />
-            </label>)}
-          </div>}
+          <Help>Chaque agent devra appeler les clients que vous lui attribuez à la dernière étape.</Help>
         </>}
 
         {step === 2 && <>
