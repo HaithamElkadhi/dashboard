@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ContactForm } from '../facebookAds/ContactModal.jsx';
 import { PhoneIcon, CalendarIcon, WhatsAppIcon, UserIcon } from '../icons.jsx';
 import { qualification } from '../../lib/facebookAds.js';
-import { buildQueue, laterQueue, dayStats, tunisDay, tunisNow, agentGoal, sessionPace, milestoneCrossed } from '../../lib/smartProspection.js';
+import { buildQueue, queueOverview, dayStats, tunisDay, tunisNow, agentGoal, sessionPace, milestoneCrossed } from '../../lib/smartProspection.js';
 
 // Layout and colours follow the "Ma prospection, nouvelle interface" mock-up.
 const NAVY = '#06284A';
@@ -65,17 +65,18 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
   const queueOptions = useMemo(() => ({ agent, now: tunisNow(), nowMs: Date.now(), booked, agentNames, includeRecalls: campaign.includeRecalls }),
     [agent, booked, agentNames, campaign.includeRecalls, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const sourceLeads = useMemo(() => leads.filter(lead => lead.source === campaign.source), [leads, campaign.source]);
-  const queue = useMemo(() => buildQueue(sourceLeads, queueOptions), [sourceLeads, queueOptions]);
-  // My leads held back for now (recall later, retry in a few hours, called today): shown so none looks lost.
-  const later = useMemo(() => laterQueue(sourceLeads, queueOptions), [sourceLeads, queueOptions]);
+  // Queue, held back for now (recall later, retry in a few hours, called today) and closed (booked, refused…):
+  // every client given to me shows somewhere, with the reason.
+  const overview = useMemo(() => queueOverview(sourceLeads, queueOptions), [sourceLeads, queueOptions]);
+  const { due: queue, later, closed } = overview;
   // Picked lead first, skipped leads last.
   const ordered = useMemo(() => {
     const rest = [...queue.filter(item => !skipped.includes(item.lead.id)), ...skipped.map(id => queue.find(item => item.lead.id === id)).filter(Boolean)];
     // A held-back lead can be called early by picking it.
-    const early = later.find(item => item.lead.id === pinned);
+    const early = later.find(item => item.lead.id === pinned) || closed.find(item => item.lead.id === pinned);
     const first = rest.find(item => item.lead.id === pinned) || (early && { lead: early.lead, kind: 'early', reason: early.reason });
     return first ? [first, ...rest.filter(item => item.lead.id !== first.lead.id)] : rest;
-  }, [queue, later, skipped, pinned]);
+  }, [queue, later, closed, skipped, pinned]);
   const current = ordered[0];
   const next = ordered.slice(1);
 
@@ -161,7 +162,9 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
     </div>
   </div>;
 
+  const closedSummary = Object.entries(closed.reduce((acc, item) => ({ ...acc, [item.reason]: (acc[item.reason] || 0) + 1 }), {})).map(([reason, n]) => `${n} ${reason.toLowerCase()}`).join(', ');
   const laterShown = later.filter(item => item.lead.id !== current?.lead.id);
+  const closedShown = closed.filter(item => item.lead.id !== current?.lead.id);
   const aside = <aside className="flex min-w-0 flex-[1_1_300px] flex-col gap-6">
     <div>
       <h2 className="mb-2.5 text-lg font-semibold" style={{ color: NAVY }}>Ensuite ({next.length})</h2>
@@ -177,6 +180,17 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
         {!next.length && <p className="px-4 py-5 text-text-muted">Plus personne après ce contact.</p>}
       </div>
     </div>
+    {closedShown.length > 0 && <details className="group">
+      <summary className="cursor-pointer list-none text-lg font-semibold" style={{ color: NAVY }}>Terminés ({closedShown.length}) <span className="text-sm font-normal text-text-muted group-open:hidden">· voir</span></summary>
+      <div className="mt-2.5 overflow-hidden rounded-xl border border-[#D9E3EC] bg-white">
+        {closedShown.map(item => <button key={item.lead.id} type="button" title="Appeler quand même" onClick={() => { setPinned(item.lead.id); setPaused(false); setToast(''); }}
+          className="flex min-h-14 w-full items-center gap-3 border-b border-[#E6EDF3] px-4 py-2 text-left last:border-0 hover:bg-[#F3F7FA]">
+          <span className="min-w-0 flex-1"><span className="block truncate text-[15px] font-medium" style={{ color: NAVY }}>{nameOf(item.lead)}</span>
+            <span className="block text-[13px] text-text-muted">{item.reason}</span></span>
+          <span className="text-xs font-medium text-[#1B6FA8]">Appeler</span>
+        </button>)}
+      </div>
+    </details>}
     {laterShown.length > 0 && <div>
       <h2 className="mb-2.5 text-lg font-semibold" style={{ color: NAVY }}>Plus tard ({laterShown.length})</h2>
       <div className="overflow-hidden rounded-xl border border-[#D9E3EC] bg-white">
@@ -262,7 +276,7 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
     <main className="flex flex-wrap items-stretch gap-5">
       <section className="flex min-w-0 flex-[999_1_560px] flex-col items-center justify-center gap-3 rounded-xl border border-[#D9E3EC] bg-white px-6 py-16 text-center">
         <h2 className="text-[28px] font-semibold" style={{ color: NAVY }}>{paused ? 'En pause' : !assignedToMe ? 'Aucun client attribué' : 'File terminée 🎉'}</h2>
-        <p className="mb-3 max-w-md text-base">{paused ? 'Votre file vous attend.' : !assignedToMe ? `Aucun client de « ${campaign.name} » ne vous est encore attribué. L’admin peut en ajouter avec « Ajouter / attribuer des clients » dans l’onglet Campagnes.` : `${stats.calls} appel${stats.calls > 1 ? 's' : ''} aujourd’hui, dont ${stats.interested} intéressé${stats.interested > 1 ? 's' : ''}. ${later.length ? ` ${later.length} client${later.length > 1 ? 's' : ''} reviendr${later.length > 1 ? 'ont' : 'a'} plus tard (voir « Plus tard »), vous pouvez ${later.length > 1 ? 'les' : 'l’'}appeler dès maintenant.` : ' Les rappels et relances reviendront ici à leur heure.'}`}</p>
+        <p className="mb-3 max-w-md text-base">{paused ? 'Votre file vous attend.' : !assignedToMe ? `Aucun client de « ${campaign.name} » ne vous est encore attribué. L’admin peut en ajouter avec « Ajouter / attribuer des clients » dans l’onglet Campagnes.` : `${stats.calls} appel${stats.calls > 1 ? 's' : ''} aujourd’hui, dont ${stats.interested} intéressé${stats.interested > 1 ? 's' : ''}. ${later.length ? ` ${later.length} client${later.length > 1 ? 's' : ''} reviendr${later.length > 1 ? 'ont' : 'a'} plus tard (voir « Plus tard »), vous pouvez ${later.length > 1 ? 'les' : 'l’'}appeler dès maintenant.` : ''}${closedSummary ? ` Terminés : ${closedSummary}.` : ''}${!later.length && !closed.length ? ' Les rappels et relances reviendront ici à leur heure.' : ''}`}</p>
         {paused && current && <button type="button" className="min-h-[52px] rounded-lg px-7 text-base font-semibold text-white" style={{ background: NAVY }} onClick={() => setPaused(false)}>Reprendre les appels</button>}
       </section>
       {aside}

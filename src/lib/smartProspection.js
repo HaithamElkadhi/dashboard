@@ -112,16 +112,26 @@ export function laterQueue(leads, options) {
   return queueItems(leads, options).later;
 }
 
+/** Queue, held-back leads and closed leads (booked, refused, converted, unreachable 3 times) of the agent, each with a reason. */
+export function queueOverview(leads, options) {
+  return queueItems(leads, options);
+}
+
+const closedReason = lead => (lead.status === 'Non intéressé' ? 'Non intéressé' : lead.convertedStudentId ? 'Déjà converti en lead Students' : `Injoignable ${MAX_UNREACHABLE} fois de suite`);
+
 const dayMonth = date => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
 function queueItems(leads, { agent, now, nowMs, booked = new Set(), agentNames, includeRecalls = true }) {
-  const items = [], later = [];
+  const items = [], later = [], closed = [];
   for (const lead of leads) {
-    if (!isOpenLead(lead) || booked.has(lead.id)) continue;
+    // Leads given to this agent never vanish: when out of the queue, say why.
+    const given = lead.assignedToId === agent.id;
+    if (booked.has(lead.id)) { if (given) closed.push({ lead, reason: 'Déjà booké' }); continue; }
+    if (!isOpenLead(lead)) { if (given) closed.push({ lead, reason: closedReason(lead) }); continue; }
     const recall = pendingRecall(lead);
-    if (recall && !includeRecalls) continue;
+    if (recall && !includeRecalls) { if (given) later.push({ lead, dueAt: recallAt(recall), reason: `Rappel prévu le ${dayMonth(recallAt(recall))} à ${recallAt(recall).slice(11, 16)} (to-do Rappel)` }); continue; }
     const recallToAgent = recall?.recallAssignee && (!agentNames || agentNames.has(recall.recallAssignee));
-    const owner = recallToAgent ? recall.recallAssignee === agent.name : lead.assignedToId === agent.id;
-    if (!owner) continue;
+    const owner = recallToAgent ? recall.recallAssignee === agent.name : given;
+    if (!owner) { if (given) later.push({ lead, dueAt: recallAt(recall), reason: `Rappel confié à ${recall.recallAssignee}` }); continue; }
     const latest = lead.history?.[0];
     if (recall) {
       const at = recallAt(recall);
@@ -143,7 +153,7 @@ function queueItems(leads, { agent, now, nowMs, booked = new Set(), agentNames, 
   // Oldest first, except new leads: newest first.
   items.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || (a.kind === 'new' ? b.sort.localeCompare(a.sort) : a.sort.localeCompare(b.sort)));
   later.sort((a, b) => a.dueAt.localeCompare(b.dueAt));
-  return { due: items.map(({ sort, ...item }) => item), later };
+  return { due: items.map(({ sort, ...item }) => item), later, closed };
 }
 
 /** Today's counters for one agent. */

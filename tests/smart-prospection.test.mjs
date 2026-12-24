@@ -323,3 +323,25 @@ test('agents keep a booking goal; agentGoal gives 0 bookings when none is set', 
   const base = { name: 'C', source: 'X', goalCalls: 1, goalInterested: 0, status: 'Active' };
   assert.equal(campaignError({ ...base, agents: [{ id: 'u1', name: 'Nada', goalBooked: -1 }] }), 'Objectif de bookings de Nada : un nombre entier ≥ 0.');
 });
+
+test('every client assigned to the agent is either in the queue, held back, or closed with a reason', async () => {
+  const { queueOverview } = await import('../src/lib/smartProspection.js');
+  const agent = { id: 'u1', name: 'Nada' };
+  const now = '2026-12-24T15:00', nowMs = Date.parse('2026-12-24T14:00:00.000Z');
+  const mine = extra => ({ source: 'X', assignedToId: 'u1', status: '', createdAt: '2026-12-01', history: [], ...extra });
+  const miss = { at: '2026-12-20T09:00:00.000Z', reachable: 'Injoignable', detail: 'Sonne' };
+  const leads = [
+    mine({ id: 'booked' }),
+    mine({ id: 'refused', status: 'Non intéressé' }),
+    mine({ id: 'converted', convertedStudentId: 'recS' }),
+    mine({ id: 'threeMisses', history: [miss, miss, miss] }),
+    mine({ id: 'recallOther', history: [{ at: '2026-12-23T09:00:00.000Z', reachable: 'Joignable', detail: 'Rappeler', recallDate: '2026-12-24', recallTime: '09:00', recallAssignee: 'Amel' }] }),
+    mine({ id: 'someoneElse', assignedToId: 'u2' }),
+  ];
+  const { due, later, closed } = queueOverview(leads, { agent, now, nowMs, booked: new Set(['booked']), agentNames: new Set(['Nada', 'Amel']) });
+  assert.deepEqual(due, []);
+  assert.deepEqual(later.map(item => [item.lead.id, item.reason]), [['recallOther', 'Rappel confié à Amel']]);
+  assert.deepEqual(closed.map(item => [item.lead.id, item.reason]), [
+    ['booked', 'Déjà booké'], ['refused', 'Non intéressé'], ['converted', 'Déjà converti en lead Students'], ['threeMisses', 'Injoignable 3 fois de suite'],
+  ]);
+});
