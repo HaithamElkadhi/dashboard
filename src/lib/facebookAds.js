@@ -129,12 +129,33 @@ const validDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.tes
 
 export const validTime = value => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 
-export function contactError({ reachable, detail, recallDate, recallTime, assignee } = {}) {
+// Why the client asked to be called back; `pri` is the To do task priority (0 none … 3 high).
+export const RECALL_REASONS = [
+  { value: 'Occupé, rappeler plus tard', pri: 1 },
+  { value: 'Veut réfléchir / en parler à la famille', pri: 2 },
+  { value: 'Attend ses notes ou documents', pri: 2 },
+  { value: 'Demande des infos (prix, programme)', pri: 3 },
+  { value: 'Prêt à booker un rendez-vous', pri: 3 },
+  { value: 'Autre', pri: 1 },
+];
+export const RECALL_NOTE_MAX = 500;
+
+/** The To do task for a recall: the reason goes in the title, sets the priority and opens the notes. */
+export function recallTask({ name, phone, city, source, time, reason, note, calledBy }) {
+  const known = RECALL_REASONS.find(item => item.value === reason);
+  const why = [`Motif : ${reason}`, note?.trim()].filter(Boolean).join('\n');
+  const contact = [phone && `Téléphone : ${phone}`, city && `Ville : ${city}`, source && `Source : ${source}`, calledBy && `Contacté par ${calledBy}`].filter(Boolean).join('\n');
+  return { title: `Rappeler ${name || phone} à ${time} – ${reason}`, pri: known?.pri ?? 1, notes: [why, contact].filter(Boolean).join('\n\n') };
+}
+
+export function contactError({ reachable, detail, recallDate, recallTime, assignee, recallReason, recallNote } = {}) {
   if (!Object.hasOwn(CONTACT_OUTCOMES, reachable) || !CONTACT_OUTCOMES[reachable].includes(detail)) return 'Résultat de contact invalide.';
   if (detail === 'Rappeler') {
     if (!validDay(recallDate)) return 'Choisissez la date du rappel.';
     if (!validTime(recallTime)) return 'Choisissez l’heure du rappel.';
     if (!/^rec[A-Za-z0-9]{14}$/.test(assignee || '')) return 'Choisissez la personne qui rappellera.';
+    if (!RECALL_REASONS.some(item => item.value === recallReason)) return 'Choisissez le motif du rappel.';
+    if (typeof recallNote === 'string' && recallNote.trim().length > RECALL_NOTE_MAX) return `La description du rappel dépasse ${RECALL_NOTE_MAX} caractères.`;
   }
   return '';
 }

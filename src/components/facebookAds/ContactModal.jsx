@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Modal from '../Modal.jsx';
 import { Field, ErrorMessage, inputClass, buttonClass, primaryClass, actionClasses } from '../prospection/controls.jsx';
-import { CONTACT_OUTCOMES, DIPLOMAS, STUDY_FIELDS, contactError, profileFromInput, leadDisplayName, whatsappMissedCallLink } from '../../lib/facebookAds.js';
+import { CONTACT_OUTCOMES, RECALL_REASONS, RECALL_NOTE_MAX, DIPLOMAS, STUDY_FIELDS, contactError, profileFromInput, leadDisplayName, whatsappMissedCallLink } from '../../lib/facebookAds.js';
 import { WhatsAppIcon, CalendarIcon } from '../icons.jsx';
 import { CheckGroup, StatusPicker } from './ProfileFields.jsx';
 
@@ -36,6 +36,7 @@ export function ContactForm({ lead, currentUser, defaultAssigneeId, channel, sta
   const [recallDate, setRecallDate] = useState(tomorrow);
   const [recallTime, setRecallTime] = useState('10:00');
   const [assignee, setAssignee] = useState('');
+  const [recallReason, setRecallReason] = useState(''), [recallNote, setRecallNote] = useState('');
   const [users, setUsers] = useState([]);
   const [busy, setBusyState] = useState(false), [error, setError] = useState('');
   const setBusy = value => { setBusyState(value); onBusy?.(value); };
@@ -65,7 +66,7 @@ export function ContactForm({ lead, currentUser, defaultAssigneeId, channel, sta
 
   async function save() {
     if (busy) return;
-    const outcome = { reachable, detail, recallDate, recallTime, assignee };
+    const outcome = { reachable, detail, recallDate, recallTime, assignee, ...(recall ? { recallReason, recallNote: recallNote.trim() } : {}) };
     const invalid = contactError(outcome);
     if (invalid) { setError(invalid); return; }
     if (talk) { const [, profileError] = profileFromInput(profile); if (profileError) { setError(profileError); return; } }
@@ -79,9 +80,9 @@ export function ContactForm({ lead, currentUser, defaultAssigneeId, channel, sta
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
 
-  const blocked = !detail || (recall && !assignee) || (talk && !profile.status);
+  const blocked = !detail || (recall && (!assignee || !recallReason)) || (talk && !profile.status);
   const hint = !reachable ? 'Indiquez si le contact est joignable, ou fixez un rappel.' : !detail ? 'Répondez à la deuxième question.'
-    : recall && !assignee ? 'Choisissez qui rappellera.' : talk && !profile.status ? 'Choisissez un statut.' : '';
+    : recall && !recallReason ? 'Choisissez le motif du rappel.' : recall && !assignee ? 'Choisissez qui rappellera.' : talk && !profile.status ? 'Choisissez un statut.' : '';
   return <div className="space-y-5">
       <fieldset className="space-y-2">
         <legend className="mb-2 text-sm font-medium text-text-strong">Le contact est-il joignable ?</legend>
@@ -122,6 +123,15 @@ export function ContactForm({ lead, currentUser, defaultAssigneeId, channel, sta
             {users.map(user => <option key={user.id} value={user.id}>{user.displayName}</option>)}
           </select></Field>
         </div>
+        <fieldset>
+          <legend className="mb-2 text-sm font-medium text-text-strong">Motif du rappel *</legend>
+          <div className="flex flex-wrap gap-2">
+            {RECALL_REASONS.map(reason => <button key={reason.value} type="button" aria-pressed={recallReason === reason.value} onClick={() => { setRecallReason(reason.value); setError(''); }}
+              className={`min-h-10 rounded-full border px-3 text-sm font-medium ${recallReason === reason.value ? 'border-amber-700 bg-amber-700 text-white' : 'border-amber-300 bg-white text-amber-900 hover:bg-amber-100'}`}>{reason.value}</button>)}
+          </div>
+        </fieldset>
+        <Field label="Description (facultatif)"><textarea className={`${inputClass} min-h-20`} maxLength={RECALL_NOTE_MAX} value={recallNote} onChange={event => setRecallNote(event.target.value)}
+          placeholder="Ex. : rappeler après 18h, veut le prix du Master à Milan…" /></Field>
       </div>}
       <ErrorMessage>{error}</ErrorMessage>
       <div className="flex flex-wrap items-center justify-end gap-2">

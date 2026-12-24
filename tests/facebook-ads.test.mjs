@@ -32,7 +32,7 @@ test('contact outcomes follow the joignable / injoignable flow', async () => {
   assert.match(contactError({ reachable: 'Peut-être', detail: 'Sonne' }), /invalide/);
   assert.match(contactError({ reachable: 'Joignable', detail: 'Rappeler', assignee: 'recAAAAAAAAAAAAAA' }), /date/);
   assert.match(contactError({ reachable: 'Joignable', detail: 'Rappeler', recallDate: '2026-12-08', recallTime: '09:00' }), /personne/);
-  assert.equal(contactError({ reachable: 'Joignable', detail: 'Rappeler', recallDate: '2026-12-08', recallTime: '09:00', assignee: 'recAAAAAAAAAAAAAA' }), '');
+  assert.equal(contactError({ reachable: 'Joignable', detail: 'Rappeler', recallDate: '2026-12-08', recallTime: '09:00', assignee: 'recAAAAAAAAAAAAAA', recallReason: 'Autre' }), '');
 });
 
 test('Rappel is a team-wide To do list next to Standup', async () => {
@@ -47,7 +47,7 @@ test('Rappeler needs a valid time', async () => {
   const base = { reachable: 'Joignable', detail: 'Rappeler', recallDate: '2026-12-08', assignee: 'recAAAAAAAAAAAAAA' };
   assert.match(contactError(base), /heure/);
   assert.match(contactError({ ...base, recallTime: '25:00' }), /heure/);
-  assert.equal(contactError({ ...base, recallTime: '14:30' }), '');
+  assert.equal(contactError({ ...base, recallTime: '14:30', recallReason: 'Autre' }), '');
   const call = callFromRecord({ id: 'recC', fields: { [C.leadId]: 'recL', [C.recallTime]: '14:30', [C.detail]: 'Rappeler' } });
   assert.equal(call.leadId, 'recL'); assert.equal(call.recallTime, '14:30');
 });
@@ -150,4 +150,23 @@ test('CRM source: FB01 by default, codes are cleaned', async () => {
   assert.equal(normalizeSource('tk 01!'), 'TK01');
   assert.equal(emptyFacebookLead().source, 'FB01');
   assert.equal(facebookLeadFromRecord({ id: 'recZ', fields: { [F.source]: 'IG02' } }).source, 'IG02');
+});
+
+test('a recall needs a known reason and a short description', async () => {
+  const { contactError, RECALL_REASONS } = await import('../src/lib/facebookAds.js');
+  const base = { reachable: 'Joignable', detail: 'Rappeler', recallDate: '2026-12-08', recallTime: '09:00', assignee: 'recAAAAAAAAAAAAAA' };
+  assert.match(contactError(base), /motif/);
+  assert.match(contactError({ ...base, recallReason: 'Inventé' }), /motif/);
+  assert.match(contactError({ ...base, recallReason: RECALL_REASONS[0].value, recallNote: 'x'.repeat(501) }), /500/);
+  assert.equal(contactError({ ...base, recallReason: RECALL_REASONS[0].value, recallNote: 'Rappeler après 18h' }), '');
+});
+
+test('the recall reason sets the task title, priority and notes', async () => {
+  const { recallTask, RECALL_REASONS } = await import('../src/lib/facebookAds.js');
+  const hot = RECALL_REASONS.find(reason => reason.pri === 3);
+  const task = recallTask({ name: 'Sami Ben Ali', phone: '+21620000001', city: 'Sfax', source: 'FB01', time: '10:00', reason: hot.value, note: 'Veut le prix du Master', calledBy: 'Amel' });
+  assert.equal(task.title, `Rappeler Sami Ben Ali à 10:00 – ${hot.value}`);
+  assert.equal(task.pri, 3);
+  assert.equal(task.notes, `Motif : ${hot.value}\nVeut le prix du Master\n\nTéléphone : +21620000001\nVille : Sfax\nSource : FB01\nContacté par Amel`);
+  assert.equal(recallTask({ phone: '+21620000001', time: '09:00', reason: RECALL_REASONS[0].value, calledBy: 'Amel' }).title, `Rappeler +21620000001 à 09:00 – ${RECALL_REASONS[0].value}`);
 });
