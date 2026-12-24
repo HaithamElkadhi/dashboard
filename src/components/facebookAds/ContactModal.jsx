@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Modal from '../Modal.jsx';
 import { Field, ErrorMessage, inputClass, buttonClass, primaryClass, actionClasses } from '../prospection/controls.jsx';
-import { CONTACT_OUTCOMES, RECALL_REASONS, RECALL_NOTE_MAX, DIPLOMAS, STUDY_FIELDS, contactError, profileFromInput, leadDisplayName, whatsappMissedCallLink } from '../../lib/facebookAds.js';
+import { CONTACT_OUTCOMES, qualification, RECALL_REASONS, RECALL_NOTE_MAX, DIPLOMAS, STUDY_FIELDS, contactError, profileFromInput, leadDisplayName, whatsappMissedCallLink } from '../../lib/facebookAds.js';
 import { WhatsAppIcon, CalendarIcon } from '../icons.jsx';
 import { CheckGroup, StatusPicker } from './ProfileFields.jsx';
 
@@ -21,16 +21,17 @@ async function loadUsers() {
   return usersCache;
 }
 
-export default function ContactModal({ lead, currentUser, defaultAssigneeId, channel, onClose, onSaved }) {
+export default function ContactModal({ lead, currentUser, defaultAssigneeId, channel, canConvert, onClose, onSaved }) {
   const busy = useRef(false);
   return <Modal title={channel ? `Résultat de l’appel · ${channel}` : 'Contacter'} subtitle={`${leadDisplayName(lead) || 'Lead'} · ${lead.phone}`} onClose={() => { if (!busy.current) onClose(); }}>
-    <ContactForm lead={lead} currentUser={currentUser} defaultAssigneeId={defaultAssigneeId} channel={channel} onCancel={onClose} onSaved={onSaved} onBusy={value => { busy.current = value; }} />
+    <ContactForm lead={lead} currentUser={currentUser} defaultAssigneeId={defaultAssigneeId} channel={channel} canConvert={canConvert} onCancel={onClose} onSaved={onSaved} onBusy={value => { busy.current = value; }} />
   </Modal>;
 }
 
 /** The call result form (reachable, detail, profile or recall), without its dialog: used inline by Smart Prospection. */
 // « Fixer un rappel » saves the call as Joignable – Rappeler with a recall task; `startWithRecall` opens the form on it.
-export function ContactForm({ lead, currentUser, defaultAssigneeId, channel, startWithRecall = false, onCancel, onSaved, onBusy }) {
+// `canConvert(lead)`: when it allows, an interested and qualified contact gets « Enregistrer et convertir » (onSaved(result, { convert: true })).
+export function ContactForm({ lead, currentUser, defaultAssigneeId, channel, startWithRecall = false, canConvert, onCancel, onSaved, onBusy }) {
   const [reachable, setReachable] = useState(startWithRecall ? 'Joignable' : null);
   const [detail, setDetail] = useState(startWithRecall ? 'Rappeler' : null);
   const [recallDate, setRecallDate] = useState(tomorrow);
@@ -64,7 +65,7 @@ export function ContactForm({ lead, currentUser, defaultAssigneeId, channel, sta
   const chooseReachable = value => { setReachable(value); setDetail(value === 'Joignable' ? 'Disponible pour parler' : null); setError(''); };
   const chooseRecall = () => { setReachable('Joignable'); setDetail('Rappeler'); setError(''); };
 
-  async function save() {
+  async function save(convert = false) {
     if (busy) return;
     const outcome = { reachable, detail, recallDate, recallTime, assignee, ...(recall ? { recallReason, recallNote: recallNote.trim() } : {}) };
     const invalid = contactError(outcome);
@@ -76,11 +77,13 @@ export function ContactForm({ lead, currentUser, defaultAssigneeId, channel, sta
         body: JSON.stringify({ action: 'contact', id: lead.id, ...outcome, ...(channel ? { channel } : {}), ...(talk ? { profile } : {}) }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Impossible d’enregistrer le contact.');
-      onSaved(result);
+      onSaved(result, { convert });
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
 
   const blocked = !detail || (recall && (!assignee || !recallReason)) || (talk && !profile.status);
+  const age = /^\d+$/.test(String(profile.age ?? '').trim()) ? Number(profile.age) : null;
+  const convertReady = talk && profile.status === 'Intéressé' && qualification({ age, diplomas: profile.diplomas }) === 'qualified' && Boolean(canConvert?.(lead));
   const hint = !reachable ? 'Indiquez si le contact est joignable, ou fixez un rappel.' : !detail ? 'Répondez à la deuxième question.'
     : recall && !recallReason ? 'Choisissez le motif du rappel.' : recall && !assignee ? 'Choisissez qui rappellera.' : talk && !profile.status ? 'Choisissez un statut.' : '';
   return <div className="space-y-5">
@@ -137,7 +140,8 @@ export function ContactForm({ lead, currentUser, defaultAssigneeId, channel, sta
       <div className="flex flex-wrap items-center justify-end gap-2">
         {hint && <span className="mr-auto text-sm text-text-muted">{hint}</span>}
         <button type="button" className={buttonClass} disabled={busy} onClick={onCancel}>Annuler</button>
-        <button type="button" className={primaryClass} disabled={busy || blocked} onClick={save}>{busy ? 'Enregistrement…' : 'Enregistrer'}</button>
+        <button type="button" className={convertReady ? buttonClass : primaryClass} disabled={busy || blocked} onClick={() => save()}>{busy ? 'Enregistrement…' : 'Enregistrer'}</button>
+        {convertReady && <button type="button" className={primaryClass} disabled={busy || blocked} onClick={() => save(true)} title="Intéressé et qualifié : enregistre l’appel puis ouvre la fiche lead Students">Enregistrer et convertir en lead</button>}
       </div>
     </div>;
 }

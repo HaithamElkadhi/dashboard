@@ -243,10 +243,17 @@ export default function FacebookAdsPage() {
     diplomas: lead.diplomas || [], studyFields: lead.studyFields || [], note: lead.note || '', status: lead.status || '' } }); };
   const setEditField = (key, value) => setEditing(previous => ({ ...previous, form: { ...previous.form, [key]: value } }));
   const label = lead => [lead.firstName, lead.lastName].filter(Boolean).join(' ') || lead.phone;
-  // Same booking form as the Bookings page, pre-filled from the Facebook lead.
+  // Same booking form as the Bookings page, pre-filled from the CRM lead and linked to its Students record,
+  // so a booking never adds a second lead: an existing student is linked, otherwise the lead is created first.
+  const bookingFor = (lead, student) => ({ studentName: label(lead), phone: lead.phone || '', email: lead.email || '', notes: 'Lead CRM',
+    prospect: { key: `prospect:${student.id}`, recordId: student.id, fullName: student.fullName || label(lead), badgeId: '', source: 'Prospect' } });
   const openBooking = lead => {
     setNotice(''); setBooked(null); setConverted(null);
-    setBooking(lead ? { studentName: [lead.firstName, lead.lastName].filter(Boolean).join(' '), phone: lead.phone || '', notes: 'Lead Facebook Ads' } : { notes: 'Lead Facebook Ads' });
+    if (!lead) { setBooking({ notes: 'Lead CRM' }); return; }
+    const full = leads.find(item => item.id === lead.id) || lead;
+    const studentId = full.convertedStudentId || findExistingStudent(full, studentIndex)?.student.id;
+    if (studentId) { setBooking(bookingFor(full, students.find(student => student.id === studentId) || { id: studentId })); return; }
+    setConverting({ ...full, thenBook: true });
   };
 
   // Tabs: all leads first, then one per status, then leads without a status.
@@ -368,7 +375,7 @@ export default function FacebookAdsPage() {
         {booked && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Booking créé pour {booked.studentName || 'ce lead'}. <Link to={`/bookings?booking=${booked.id}`} className="font-medium underline">Voir le booking</Link></p>}
         {converted && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{converted.name} ajouté comme lead dans Students.{converted.id && <> <Link to={`/prospects?open=${converted.id}`} className="font-medium underline">Voir la fiche</Link></>}</p>}
       </>}
-      canConvert={lead => !convertBlocked(lead)} onConvert={lead => { setBooked(null); setConverted(null); setConverting(leads.find(item => item.id === lead.id) || lead); }}
+      canConvert={lead => !convertBlocked(lead)} onConvert={lead => { setBooked(null); setConverted(null); setConverting({ ...leads.find(item => item.id === lead.id), ...lead }); }}
       onRefresh={refreshSession}
       onLeadSaved={({ lead, call }) => setLeads(previous => previous.map(item => item.id === lead.id ? { ...lead, history: [call, ...(item.history || [])] } : item))}
       onBook={openBooking} onWhatsApp={setWhatsappFor} onClose={() => setView('leads')} />
@@ -496,11 +503,12 @@ export default function FacebookAdsPage() {
         <div className="flex justify-end gap-2"><button type="button" className={buttonClass} disabled={saving} onClick={() => setAdding(false)}>Annuler</button><button type="submit" className={primaryClass} disabled={saving}>{saving ? 'Enregistrement…' : 'Enregistrer'}</button></div>
       </form>
     </Modal>}
-    {converting && <AddLeadModal title="Convertir en lead" initial={facebookLeadToLeadForm(converting)} onClose={() => setConverting(null)}
+    {converting && <AddLeadModal title={converting.thenBook ? 'Créer le lead avant le booking' : 'Convertir en lead'} initial={facebookLeadToLeadForm(converting)} onClose={() => setConverting(null)}
       onSaved={async id => {
         const source = converting;
         setConverted({ id, name: label(source) }); setConverting(null);
         if (!id) return;
+        if (source.thenBook) setBooking(bookingFor(source, { id, fullName: label(source) }));
         try {
           const { lead } = await facebookAdsApi({ action: 'converted', id: source.id, studentId: id });
           setLeads(previous => previous.map(item => item.id === lead.id ? { ...lead, history: item.history } : item));
@@ -509,9 +517,10 @@ export default function FacebookAdsPage() {
     {emailFor && <EmailModal endpoint="/api/facebook-ads" lead={{ ...emailFor, name: label(emailFor) }} onClose={() => setEmailFor(null)} />}
     {importing && <ImportModal onClose={() => setImporting(false)} onImported={created => setLeads(previous => [...created.map(lead => ({ ...lead, history: [] })), ...previous])} />}
     {booking && <QuickBookingModal initial={booking} onClose={() => setBooking(null)} onCreated={created => setBooked(created)} />}
-    {contacting && <ContactModal lead={contacting} currentUser={user} onClose={() => setContacting(null)} onSaved={({ lead, call, task }) => {
+    {contacting && <ContactModal lead={contacting} currentUser={user} canConvert={lead => !convertBlocked(lead)} onClose={() => setContacting(null)} onSaved={({ lead, call, task }, { convert } = {}) => {
       setLeads(previous => previous.map(item => item.id === lead.id ? { ...lead, history: [call, ...(item.history || [])] } : item));
       setContacting(null);
+      if (convert) { setBooked(null); setConverted(null); setConverting({ ...lead, history: [call, ...(contacting.history || [])] }); }
       setNotice(task ? `Contact enregistré. Tâche « ${task.title} » ajoutée dans Rappel pour ${task.assignee}.` : `Contact enregistré : ${lead.lastContact}.`);
     }} />}
     {editing && <Modal title="Modifier le lead" size="lg" onClose={() => { if (!busy) setEditing(null); }}>

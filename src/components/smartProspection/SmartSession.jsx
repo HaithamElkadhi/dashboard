@@ -250,12 +250,14 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
         </div>
         <div className="px-4 py-6 sm:px-8">
           <ContactForm key={`${lead.id}-${calling.recall ? 'recall' : 'call'}`} lead={lead} channel={calling.channel || undefined} startWithRecall={calling.recall} currentUser={currentUser} defaultAssigneeId={currentUser.id}
-            onCancel={() => setCalling(null)} onSaved={result => {
+            canConvert={onConvert ? canConvert : undefined}
+            onCancel={() => setCalling(null)} onSaved={(result, { convert } = {}) => {
               onLeadSaved(result);
               setSkipped(list => list.filter(id => id !== result.lead.id));
               setPinned(null); setCalling(null);
               setToast(result.task ? `${nameOf(result.lead)} : rappel ajouté pour ${result.task.assignee}` : `${nameOf(result.lead)} : ${result.lead.lastContact}`);
               setToastLead(result.lead);
+              if (convert) onConvert({ ...result.lead, history: [result.call, ...(lead.history || [])] });
             }} />
           {lead.history?.length > 0 && <details className="mt-6 border-t border-[#D9E3EC] pt-4 text-sm">
             <summary className="cursor-pointer font-semibold" style={{ color: NAVY }}>Historique ({lead.history.length})</summary>
