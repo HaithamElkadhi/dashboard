@@ -39,7 +39,12 @@ function CampaignForm({ initial, campaigns, sources, users, leads, onClose, onSa
     : [...previous.agents, { id: user.id, name: user.displayName, goalCalls: previous.goalCalls, goalInterested: previous.goalInterested }] }));
   const setAgentGoal = (id, key, value) => setForm(previous => ({ ...previous, agents: previous.agents.map(agent => agent.id === id ? { ...agent, [key]: value } : agent) }));
   const applyToAll = () => setForm(previous => ({ ...previous, agents: previous.agents.map(agent => ({ ...agent, goalCalls: previous.goalCalls, goalInterested: previous.goalInterested })) }));
-  const buckets = useMemo(() => (creating && form.source ? leadBuckets(leads, form.source) : []), [creating, form.source, leads]);
+  // When editing, leave out the clients an agent of this campaign already holds.
+  const agentIds = useMemo(() => new Set(form.agents.map(agent => agent.id)), [form.agents]);
+  const buckets = useMemo(() => (!form.source ? [] : creating ? leadBuckets(leads, form.source)
+    : leadBuckets(leads.filter(lead => !(lead.campaignId === initial.id && agentIds.has(lead.assignedToId))), form.source)), [creating, form.source, leads, initial.id, agentIds]);
+  const current = useMemo(() => new Map(form.agents.map(agent => [agent.id,
+    creating ? 0 : leads.filter(lead => isOpenLead(lead) && lead.campaignId === initial.id && lead.assignedToId === agent.id).length])), [creating, form.agents, leads, initial.id]);
   const picked = groups.reduce((sum, group) => sum + group.leadIds.length, 0);
   async function save(event) {
     event.preventDefault();
@@ -56,9 +61,9 @@ function CampaignForm({ initial, campaigns, sources, users, leads, onClose, onSa
       saved = await smartProspectionApi(creating ? { action: 'create', campaign } : { action: 'update', id: initial.id, campaign });
     } catch (err) { setError(err.message); setBusy(false); return; }
     let added = { attached: 0, assigned: 0 }, warning = '';
-    if (creating && picked) {
+    if (picked) {
       try { added = await sendGroups(smartProspectionApi, saved.campaign.id, groups); }
-      catch (err) { warning = `Campagne créée, mais l’ajout des clients s’est arrêté : ${err.message} Reprenez avec « Ajouter / attribuer des clients ».`; }
+      catch (err) { warning = `Campagne ${creating ? 'créée' : 'enregistrée'}, mais l’ajout des clients s’est arrêté : ${err.message} Reprenez avec « Ajouter / attribuer des clients ».`; }
     }
     setBusy(false);
     onSaved({ campaign: saved.campaign, ...added, warning });
@@ -107,9 +112,9 @@ function CampaignForm({ initial, campaigns, sources, users, leads, onClose, onSa
         <Help>Chaque agent coché voit l’onglet « Ma prospection » et suit son propre objectif. Une case vide = valeur par défaut.</Help>
       </Block>
       <Block title="3. Quels clients">
-        {!creating ? <p className="text-sm text-text-muted">Pour ajouter ou attribuer des clients, utilisez « Ajouter / attribuer des clients » sur la carte de la campagne.</p>
-          : !form.source ? <p className="text-sm text-text-muted">Choisissez d’abord une source.</p>
-          : <ClientPicker key={form.source} buckets={buckets} agents={form.agents} onChange={setGroups} />}
+        {!form.source ? <p className="text-sm text-text-muted">Choisissez d’abord une source.</p>
+          : <>{!creating && <Help>Clients de la source pas encore tenus par un agent de cette campagne. Les clients déjà attribués restent où ils sont.</Help>}
+            <ClientPicker key={form.source} buckets={buckets} agents={form.agents} current={creating ? undefined : current} onChange={setGroups} /></>}
       </Block>
       <Block title="4. Comment">
         <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5" checked={form.mode !== 'manual'} onChange={event => setForm(previous => ({ ...previous, mode: event.target.checked ? 'auto' : 'manual' }))} />
