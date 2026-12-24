@@ -20,6 +20,9 @@ export const FACEBOOK_ADS_FIELDS = Object.freeze({
   source: 'fld1CnehaSR6Gl2fs',
   email: 'fldAwsSP5ddj8F46R',
   prospectionLeadId: 'fldHtthihfNuyTUz2',
+  assignedToId: 'fldN0MgIbtb5Fzgsn',
+  assignedTo: 'fldGIjGGNqmYw0rNk',
+  campaignId: 'fldf6GPSaY9Jc9R2K',
 });
 // Leads moved from the old /operations/prospection page.
 export const LOST_SOURCE = 'LOST2026';
@@ -48,6 +51,8 @@ export const FACEBOOK_CALL_FIELDS = Object.freeze({
   status: 'fldWl9BmIMkokU7PG',
   channel: 'fldE5F6kkye7DWhBB',
   prospectionCallId: 'fld7EgmxzwG2C8xzG',
+  calledById: 'fldLp4cYNAa9hgln8',
+  campaignId: 'fld8k1powIsFZpgxC',
 });
 
 export const DIPLOMAS = Object.freeze(['Bac', 'Bac+2 (BTS)', 'Licence (Bac+3)', 'Master (Bac+5)', 'Doctorat', 'Autre']);
@@ -132,6 +137,7 @@ export function callFromRecord(record) {
     recallAssignee: f[FACEBOOK_CALL_FIELDS.recallAssignee] || '',
     note: f[FACEBOOK_CALL_FIELDS.note] || '', status: f[FACEBOOK_CALL_FIELDS.status] || '',
     channel: f[FACEBOOK_CALL_FIELDS.channel] || '',
+    calledById: f[FACEBOOK_CALL_FIELDS.calledById] || '', campaignId: f[FACEBOOK_CALL_FIELDS.campaignId] || '',
   };
 }
 export const leadDisplayName = lead => [lead.firstName, lead.lastName].filter(Boolean).join(' ');
@@ -170,6 +176,7 @@ export function facebookLeadFromRecord(record) {
     convertedStudentId: f[F.convertedStudentId] || '', convertedBy: f[F.convertedBy] || '',
     source: normalizeSource(f[F.source]),
     email: f[F.email] || '',
+    assignedToId: f[F.assignedToId] || '', assignedTo: f[F.assignedTo] || '', campaignId: f[F.campaignId] || '',
   };
 }
 

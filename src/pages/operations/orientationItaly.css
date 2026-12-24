@@ -168,3 +168,33 @@
 .oi .cfFoot .btn{width:auto}
 .oi .cfFoot .sp{flex:1}
 .oi .pText{width:100%;font:12px/1.45 ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--bg)}
+
+/* Received requests */
+.oi .reqs{grid-column:1/-1}
+.oi .reqHead{display:flex;align-items:center;gap:10px}
+.oi .reqToggle{display:flex;align-items:center;gap:10px;background:none;border:0;padding:0;cursor:pointer;color:var(--head);text-align:left}
+.oi .reqToggle h2{margin:0}
+.oi .reqToggle .bdg{background:var(--tint);color:var(--head)}
+.oi .reqRefresh{margin-inline-start:auto;min-height:36px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--head);cursor:pointer;font-size:13px}
+.oi .reqs .sub{margin-top:6px}
+.oi .reqList{list-style:none;margin:0;padding:0;display:grid;gap:8px;max-height:420px;overflow:auto}
+.oi .reqList li{display:grid;grid-template-columns:minmax(0,1fr) 150px auto;gap:14px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-size:13px}
+.oi .reqList li.on{border-color:var(--azure);background:var(--tint);box-shadow:inset 3px 0 0 var(--azure)}
+.oi .reqList .ri{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;min-width:0}
+.oi .reqList .rn{font-weight:600;color:var(--head)}
+.oi .reqList .rc,.oi .reqList .rd{color:var(--muted);font-size:12px}
+.oi .reqList .rd{display:flex;gap:6px;align-items:center;white-space:nowrap}
+.oi .reqList .rp{display:flex;align-items:center;gap:8px;cursor:help}
+.oi .reqList .rbar{flex:1;height:6px;border-radius:999px;background:var(--line);overflow:hidden}
+.oi .reqList .rbar i{display:block;height:100%;border-radius:999px}
+.oi .reqList .rp b{font-size:12px;min-width:36px;text-align:right}
+.oi .reqList .rp.ok i{background:var(--ok)}.oi .reqList .rp.ok b{color:var(--ok)}
+.oi .reqList .rp.warn i{background:var(--warn)}.oi .reqList .rp.warn b{color:var(--warn)}
+.oi .reqList .rp.bad i{background:var(--bad)}.oi .reqList .rp.bad b{color:var(--bad)}
+.oi .reqList .ra{display:flex;gap:6px}
+.oi .reqList .rOpen,.oi .reqList .rProp{display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border-radius:8px;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;text-decoration:none}
+.oi .reqList .rOpen{border:1px solid var(--line);background:var(--card);color:var(--head)}
+.oi .reqList .rOpen:hover{border-color:var(--azure);background:var(--tint)}
+.oi .reqList .rOpen:disabled{opacity:.6;cursor:wait}
+.oi .reqList .rProp{border:0;background:var(--btn);color:var(--btnInk)}
+@media(max-width:700px){.oi .reqList li{grid-template-columns:minmax(0,1fr)}.oi .reqList .ra>*{flex:1;justify-content:center}}

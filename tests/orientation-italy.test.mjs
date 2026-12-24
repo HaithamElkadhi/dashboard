@@ -11,6 +11,7 @@ import {
 import { emptyProposalData } from '../src/lib/proposalItaly/initialData.js';
 import {
   fetchOrientationFromProspect,
+  fetchOrientationRequests,
   normalizeProposalRecord,
   saveOrientationToAirtable,
   saveProposalToAirtable,
@@ -178,4 +179,32 @@ test('migration: a Proposal-only prospect loads one row per diploma with its sco
     loaded.orientation.diplomas.map(({ diploma, score, maxScore }) => ({ diploma, score, maxScore })),
     [{ diploma: 'Bac', score: '15', maxScore: '20' }, { diploma: 'Licence', score: '14', maxScore: '20' }]
   );
+});
+
+test('fetchOrientationRequests lists prospects with orientation answers and no report, newest first', async () => {
+  const urls = [];
+  globalThis.fetch = async (url) => {
+    urls.push(String(url));
+    return {
+      ok: true,
+      json: async () => ({
+        records: [
+          { id: 'recOld', createdTime: '2026-12-10T09:00:00.000Z', fields: { [PF.name]: 'Ali', [PF.surname]: 'Ben', [PF.email]: 'ali@x.tn', [PF.orientationStudyGoal]: 'informatique' } },
+          { id: 'recNew', createdTime: '2026-12-20T09:00:00.000Z', fields: { [PF.name]: 'Sara', [PF.phone]: '+21650000000', [PF.orientationPromptDate]: '2026-12-21' } },
+        ],
+      }),
+    };
+  };
+  const list = await fetchOrientationRequests();
+  const params = new URL(urls[0], 'http://x').searchParams;
+  assert.match(params.get('filterByFormula'), /Orientation — Diplomas/);
+  assert.match(params.get('filterByFormula'), /NOT\(\{Orientation — Report\}\)/);
+  assert.deepEqual(list.map((r) => r.id), ['recNew', 'recOld']);
+  const { pct, missing, ...rest } = list[0];
+  assert.deepEqual(rest, { id: 'recNew', fullName: 'Sara', contact: '+21650000000', studyGoal: '', receivedAt: '2026-12-20T09:00:00.000Z', promptDate: '2026-12-21' });
+  // Same completion as the Orientation file: only the name of the 9 requirements, no score.
+  assert.equal(pct, 10);
+  assert.ok(missing.includes('Nationality') && !missing.includes('Full name'));
+  assert.equal(list[1].fullName, 'Ali Ben');
+  assert.equal(list[1].contact, 'ali@x.tn');
 });

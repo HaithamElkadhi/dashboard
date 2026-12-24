@@ -193,3 +193,10 @@ export function missingForPrompt(data) {
   if (!p.languages.length) miss.push('Language profile');
   return miss;
 }
+
+/** Completion of a student file: the 9 prompt requirements + a diploma score, in %. */
+export function orientationCompletion(data) {
+  const missing = missingForPrompt(data);
+  const hasGpa = (data.orientation?.diplomas || []).some((d) => d.score !== '' && d.score != null);
+  return { missing, pct: Math.round(((9 - missing.length) + (hasGpa ? 1 : 0)) / 10 * 100) };
+}

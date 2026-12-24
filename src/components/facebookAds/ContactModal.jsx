@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Modal from '../Modal.jsx';
 import { Field, ErrorMessage, inputClass, buttonClass, primaryClass, actionClasses } from '../prospection/controls.jsx';
 import { CONTACT_OUTCOMES, DIPLOMAS, STUDY_FIELDS, contactError, profileFromInput, leadDisplayName, whatsappMissedCallLink } from '../../lib/facebookAds.js';
@@ -21,14 +21,23 @@ async function loadUsers() {
   return usersCache;
 }
 
-export default function ContactModal({ lead, currentUser, onClose, onSaved }) {
+export default function ContactModal({ lead, currentUser, defaultAssigneeId, channel, onClose, onSaved }) {
+  const busy = useRef(false);
+  return <Modal title={channel ? `Résultat de l’appel · ${channel}` : 'Contacter'} subtitle={`${leadDisplayName(lead) || 'Lead'} · ${lead.phone}`} onClose={() => { if (!busy.current) onClose(); }}>
+    <ContactForm lead={lead} currentUser={currentUser} defaultAssigneeId={defaultAssigneeId} channel={channel} onCancel={onClose} onSaved={onSaved} onBusy={value => { busy.current = value; }} />
+  </Modal>;
+}
+
+/** The call result form (reachable, detail, profile or recall), without its dialog: used inline by Smart Prospection. */
+export function ContactForm({ lead, currentUser, defaultAssigneeId, channel, onCancel, onSaved, onBusy }) {
   const [reachable, setReachable] = useState(null);
   const [detail, setDetail] = useState(null);
   const [recallDate, setRecallDate] = useState(tomorrow);
   const [recallTime, setRecallTime] = useState('10:00');
   const [assignee, setAssignee] = useState('');
   const [users, setUsers] = useState([]);
-  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [busy, setBusyState] = useState(false), [error, setError] = useState('');
+  const setBusy = value => { setBusyState(value); onBusy?.(value); };
   const recall = detail === 'Rappeler';
   const talk = detail === 'Disponible pour parler';
   const [profile, setProfile] = useState(() => ({ lastName: lead.lastName, firstName: lead.firstName, age: lead.age ?? '', city: lead.city,
@@ -43,10 +52,12 @@ export default function ContactModal({ lead, currentUser, onClose, onSaved }) {
       setUsers(list);
       // Default: the person who registered the number, else whoever is contacting.
       const registrant = list.find(user => user.id === lead.registeredById) || list.find(user => user.displayName === lead.registeredBy);
-      setAssignee(previous => previous || registrant?.id || currentUser?.id || '');
+      // Smart Prospection: the caller in a session, else the lead's campaign agent.
+      const preferred = list.find(user => user.id === defaultAssigneeId) || list.find(user => user.id === lead.assignedToId);
+      setAssignee(previous => previous || preferred?.id || registrant?.id || currentUser?.id || '');
     }).catch(err => active && setError(err.message));
     return () => { active = false; };
-  }, [recall, users.length, lead, currentUser]);
+  }, [recall, users.length, lead, currentUser, defaultAssigneeId]);
 
   const chooseReachable = value => { setReachable(value); setDetail(null); setError(''); };
 
@@ -59,15 +70,17 @@ export default function ContactModal({ lead, currentUser, onClose, onSaved }) {
     setBusy(true); setError('');
     try {
       const response = await fetch('/api/facebook-ads', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'contact', id: lead.id, ...outcome, ...(talk ? { profile } : {}) }) });
+        body: JSON.stringify({ action: 'contact', id: lead.id, ...outcome, ...(channel ? { channel } : {}), ...(talk ? { profile } : {}) }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Impossible d’enregistrer le contact.');
       onSaved(result);
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
 
-  return <Modal title="Contacter" subtitle={`${leadDisplayName(lead) || 'Lead'} · ${lead.phone}`} onClose={() => { if (!busy) onClose(); }}>
-    <div className="space-y-5">
+  const blocked = !detail || (recall && !assignee) || (talk && !profile.status);
+  const hint = !reachable ? 'Indiquez si le contact est joignable.' : !detail ? 'Répondez à la deuxième question.'
+    : recall && !assignee ? 'Choisissez qui rappellera.' : talk && !profile.status ? 'Choisissez un statut.' : '';
+  return <div className="space-y-5">
       <fieldset className="space-y-2">
         <legend className="mb-2 text-sm font-medium text-text-strong">Le contact est-il joignable ?</legend>
         <div className="grid grid-cols-2 gap-3">
@@ -108,10 +121,10 @@ export default function ContactModal({ lead, currentUser, onClose, onSaved }) {
         </div>
       </div>}
       <ErrorMessage>{error}</ErrorMessage>
-      <div className="flex justify-end gap-2">
-        <button type="button" className={buttonClass} disabled={busy} onClick={onClose}>Annuler</button>
-        <button type="button" className={primaryClass} disabled={busy || !detail || (recall && !assignee) || (talk && !profile.status)} onClick={save}>{busy ? 'Enregistrement…' : 'Enregistrer'}</button>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {hint && <span className="mr-auto text-sm text-text-muted">{hint}</span>}
+        <button type="button" className={buttonClass} disabled={busy} onClick={onCancel}>Annuler</button>
+        <button type="button" className={primaryClass} disabled={busy || blocked} onClick={save}>{busy ? 'Enregistrement…' : 'Enregistrer'}</button>
       </div>
-    </div>
-  </Modal>;
+    </div>;
 }
