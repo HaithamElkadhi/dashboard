@@ -26,7 +26,7 @@ const STEPS = ['Nom', 'Agents', 'Dates', 'Source', 'Clients', 'Objectifs'];
 const suggested = { interested: n => (n ? Math.min(n, Math.max(1, Math.round(n * 0.3))) : 0), booked: n => (n ? Math.min(n, Math.max(1, Math.round(n * 0.1))) : 0) };
 
 // Five-step campaign set-up: name, agents, dates, source, clients. Status, auto-add and recalls keep their defaults.
-function CampaignForm({ initial, campaigns, sources, users, leads, onClose, onSaved }) {
+function CampaignForm({ initial, campaigns, sources, users, leads, booked, onClose, onSaved }) {
   const [form, setForm] = useState(initial);
   const [groups, setGroups] = useState([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -159,7 +159,7 @@ function CampaignForm({ initial, campaigns, sources, users, leads, onClose, onSa
         <div hidden={step !== 4} className="space-y-3">
           <h3 className="text-lg font-semibold text-text-strong">Quels clients appeler ?</h3>
           <Help>{creating ? 'Cochez les statuts à inclure et répartissez-les entre les agents.' : 'Clients de la source pas encore tenus par un agent de cette campagne. Les clients déjà attribués restent où ils sont.'}</Help>
-          <ClientPicker key={form.source} buckets={buckets} agents={form.agents} current={creating ? undefined : current} onChange={setGroups} />
+          <ClientPicker key={form.source} buckets={buckets} agents={form.agents} current={creating ? undefined : current} booked={booked} onChange={setGroups} />
         </div>
 
         {step === 5 && <>
@@ -205,7 +205,7 @@ function CampaignForm({ initial, campaigns, sources, users, leads, onClose, onSa
 }
 
 // Add leads of the campaign's source, or give its waiting leads to agents.
-function AttachModal({ campaign, leads, counts, onClose, onDone }) {
+function AttachModal({ campaign, leads, counts, booked, onClose, onDone }) {
   const [groups, setGroups] = useState([]), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const agentIds = useMemo(() => new Set(campaign.agents.map(agent => agent.id)), [campaign.agents]);
   const buckets = useMemo(() => leadBuckets(leads.filter(lead => !(lead.campaignId === campaign.id && agentIds.has(lead.assignedToId))), campaign.source), [leads, campaign, agentIds]);
@@ -220,7 +220,7 @@ function AttachModal({ campaign, leads, counts, onClose, onDone }) {
   }
   return <Modal title={`Ajouter / attribuer des clients · ${campaign.name}`} subtitle={`Source ${campaign.source} · clients ouverts sans agent de cette campagne`} size="xl" onClose={() => { if (!busy) onClose(); }}>
     <div className="space-y-4">
-      <ClientPicker buckets={buckets} agents={campaign.agents} current={counts} onChange={setGroups} />
+      <ClientPicker buckets={buckets} agents={campaign.agents} current={counts} booked={booked} onChange={setGroups} />
       <ErrorMessage>{error}</ErrorMessage>
       <div className="flex justify-end gap-2"><button type="button" className={buttonClass} disabled={busy} onClick={onClose}>Annuler</button>
         <button type="button" className={primaryClass} disabled={busy || !picked} onClick={confirm}>{busy ? 'Enregistrement…' : `Valider (${picked})`}</button></div>
@@ -368,9 +368,9 @@ export default function CampaignsPanel({ campaigns, leads, sources, booked, book
         <button type="button" className={`${smallButton} ml-auto !text-red-700`} onClick={() => { setNotice(''); setDeleting(campaign); }}>Supprimer</button>
       </div>
     </article>; })}
-    {editing && <CampaignForm initial={editing} campaigns={campaigns} sources={sources} users={users} leads={leads} onClose={() => setEditing(null)}
+    {editing && <CampaignForm initial={editing} campaigns={campaigns} sources={sources} users={users} leads={leads} booked={booked} onClose={() => setEditing(null)}
       onSaved={({ campaign, attached, assigned, warning }) => { done(`Campagne « ${campaign.name} » enregistrée${attached ? ` · ${attached} client(s) ajoutés (${assigned} attribués, ${attached - assigned} en attente)` : ''}.`); if (warning) setError(warning); }} />}
-    {assigning && <AttachModal campaign={assigning} leads={leads} counts={summary.get(assigning.id)?.counts || new Map()} onClose={() => setAssigning(null)} onDone={done} />}
+    {assigning && <AttachModal campaign={assigning} leads={leads} booked={booked} counts={summary.get(assigning.id)?.counts || new Map()} onClose={() => setAssigning(null)} onDone={done} />}
     {reassigning && <ReassignModal {...reassigning} onClose={() => setReassigning(null)} onDone={done} />}
     {deleting && <DeleteModal campaign={deleting} clients={summary.get(deleting.id)?.clients || 0} onClose={() => setDeleting(null)} onDone={done} />}
   </section>;

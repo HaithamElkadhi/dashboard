@@ -117,6 +117,13 @@ export function queueOverview(leads, options) {
   return queueItems(leads, options);
 }
 
+/** 'Déjà booké', with the meeting type and day when `booked` is a Map of lead id → booking. */
+export function bookedReason(booking) {
+  if (!booking || typeof booking !== 'object') return 'Déjà booké';
+  const day = booking.dateTime ? dayMonth(tunisDay(booking.dateTime)) : '';
+  const what = [booking.meetingType, day && `du ${day}`].filter(Boolean).join(' ');
+  return what ? `Déjà booké : ${what}` : 'Déjà booké';
+}
 const closedReason = lead => (lead.status === 'Non intéressé' ? 'Non intéressé' : lead.convertedStudentId ? 'Déjà converti en lead Students' : `Injoignable ${MAX_UNREACHABLE} fois de suite`);
 
 const dayMonth = date => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
@@ -125,7 +132,7 @@ function queueItems(leads, { agent, now, nowMs, booked = new Set(), agentNames, 
   for (const lead of leads) {
     // Leads given to this agent never vanish: when out of the queue, say why.
     const given = lead.assignedToId === agent.id;
-    if (booked.has(lead.id)) { if (given) closed.push({ lead, reason: 'Déjà booké' }); continue; }
+    if (booked.has(lead.id)) { if (given) closed.push({ lead, reason: bookedReason(booked.get?.(lead.id)) }); continue; }
     if (!isOpenLead(lead)) { if (given) closed.push({ lead, reason: closedReason(lead) }); continue; }
     const recall = pendingRecall(lead);
     if (recall && !includeRecalls) { if (given) later.push({ lead, dueAt: recallAt(recall), reason: `Rappel prévu le ${dayMonth(recallAt(recall))} à ${recallAt(recall).slice(11, 16)} (to-do Rappel)` }); continue; }

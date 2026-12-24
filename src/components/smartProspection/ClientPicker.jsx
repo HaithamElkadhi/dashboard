@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { choiceGroups, spreadEvenly } from '../../lib/smartProspection.js';
+import { choiceGroups, spreadEvenly, bookedReason } from '../../lib/smartProspection.js';
 
 const leadName = lead => [lead.firstName, lead.lastName].filter(Boolean).join(' ') || lead.phone;
 const selectClass = 'min-h-9 rounded-md border border-border bg-surface px-2 py-1 text-sm focus:border-brand focus:outline-none';
@@ -22,7 +22,7 @@ export async function sendGroups(api, campaignId, groups) {
 }
 
 // Status tabs; each tab lists its prospects: tick who joins the campaign and pick who calls them.
-export default function ClientPicker({ buckets, agents, current = new Map(), onChange }) {
+export default function ClientPicker({ buckets, agents, current = new Map(), booked = new Map(), onChange }) {
   const [choice, setChoice] = useState(() => new Map());
   const [tab, setTab] = useState(buckets[0]?.key || ''), [query, setQuery] = useState('');
   const groups = useMemo(() => choiceGroups(choice), [choice]);
@@ -73,7 +73,8 @@ export default function ClientPicker({ buckets, agents, current = new Map(), onC
             <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
               <input type="checkbox" checked={on} onChange={() => (on ? drop([lead.id]) : pick([lead.id]))} />
               <span className="min-w-0">
-                <span className="block truncate text-sm font-medium text-text-strong">{leadName(lead)}</span>
+                <span className="flex items-center gap-2"><span className="truncate text-sm font-medium text-text-strong">{leadName(lead)}</span>
+                  {booked.has(lead.id) && <span title="Ce client ne sera pas dans la file d’appels : il a déjà un booking." className="flex-none rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">{bookedReason(booked.get(lead.id))}</span>}</span>
                 <span className="block truncate text-xs text-text-muted">{[lead.phone, lead.city, last && `dernier appel ${dayFr(last.at)} : ${last.label || [last.reachable, last.detail].filter(Boolean).join(' – ')}`, lead.assignedTo && `→ ${lead.assignedTo}`].filter(Boolean).join(' · ')}</span>
               </span>
             </label>

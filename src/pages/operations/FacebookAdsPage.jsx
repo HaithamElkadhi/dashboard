@@ -260,7 +260,12 @@ export default function FacebookAdsPage() {
   })), [leads, matchOf]);
   // Running campaigns that include the signed-in user; the session works on the first one.
   const myCampaigns = useMemo(() => campaigns.filter(campaign => isRunning(campaign) && campaign.agents.some(agent => agent.id === user?.id)), [campaigns, user]);
-  const bookedIds = useMemo(() => new Set([...flags].filter(([, flag]) => flag.booked).map(([id]) => id)), [flags]);
+  // Leads with a booking that is not cancelled → their latest booking. Smart Prospection keeps them out of the queue and says why.
+  const bookedIds = useMemo(() => new Map(leads.flatMap(lead => {
+    if (!flags.get(lead.id)?.booked) return [];
+    const live = matchOf(lead).bookings.find(booking => booking.bookingStatus !== 'Cancelled');
+    return live ? [[lead.id, live]] : [];
+  })), [leads, flags, matchOf]);
   // Leads waiting in my queue for each of my campaigns.
   const myQueueSizes = useMemo(() => new Map(myCampaigns.map(campaign => [campaign.id, buildQueue(leads.filter(lead => lead.source === campaign.source), {
     agent: { id: user?.id, name: user?.displayName }, now: tunisNow(), nowMs: Date.now(), booked: bookedIds,

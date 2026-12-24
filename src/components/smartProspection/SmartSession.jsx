@@ -162,7 +162,7 @@ export default function SmartSession({ campaign, leads, booked, bookedToday, cur
     </div>
   </div>;
 
-  const closedSummary = Object.entries(closed.reduce((acc, item) => ({ ...acc, [item.reason]: (acc[item.reason] || 0) + 1 }), {})).map(([reason, n]) => `${n} ${reason.toLowerCase()}`).join(', ');
+  const closedSummary = Object.entries(closed.reduce((acc, item) => ({ ...acc, [item.reason]: (acc[item.reason] || 0) + 1 }), {})).map(([reason, n]) => `${n} ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`).join(', ');
   const laterShown = later.filter(item => item.lead.id !== current?.lead.id);
   const closedShown = closed.filter(item => item.lead.id !== current?.lead.id);
   const aside = <aside className="flex min-w-0 flex-[1_1_300px] flex-col gap-6">

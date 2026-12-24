@@ -345,3 +345,12 @@ test('every client assigned to the agent is either in the queue, held back, or c
     ['booked', 'Déjà booké'], ['refused', 'Non intéressé'], ['converted', 'Déjà converti en lead Students'], ['threeMisses', 'Injoignable 3 fois de suite'],
   ]);
 });
+
+test('a booked client says which booking keeps it out of the queue', async () => {
+  const { queueOverview } = await import('../src/lib/smartProspection.js');
+  const agent = { id: 'u1', name: 'Nada' };
+  const lead = { id: 'w', source: 'X', assignedToId: 'u1', status: '', history: [], createdAt: '2026-12-01' };
+  const booked = new Map([['w', { meetingType: 'Intro Call', dateTime: '2026-11-09T16:00:00.000Z' }]]);
+  const { closed } = queueOverview([lead], { agent, now: '2026-12-24T15:00', nowMs: Date.parse('2026-12-24T14:00:00.000Z'), booked });
+  assert.deepEqual(closed.map(item => item.reason), ['Déjà booké : Intro Call du 09/11']);
+});
