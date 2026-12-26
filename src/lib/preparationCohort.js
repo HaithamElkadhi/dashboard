@@ -1,7 +1,7 @@
 import { readPreparationMeeting } from './preparationMeeting.js';
 import { PF } from './config.js';
 import { normalizeIntake } from './schoolYears.js';
-import { ADMISSION_REQUIREMENTS_FIELD } from './admissionRequirements.js';
+import { ADMISSION_REQUIREMENTS_FIELD, readSavedSelection } from './admissionRequirements.js';
 import { readPreparationTest } from './preparationTest.js';
 import { readPreparationDv } from './preparationDv.js';
 import { readPreparationDeposit } from './preparationDeposit.js';
@@ -45,9 +45,7 @@ export function preparationStats(records, accountsById) {
     if (readPreparationMeeting(fields).done) stats[1].done++;
     if (fields[ADMISSION_REQUIREMENTS_FIELD]) {
       try {
-        const saved = JSON.parse(fields[ADMISSION_REQUIREMENTS_FIELD]);
-        if (saved.version !== 1 || !saved.profile || !Array.isArray(saved.documents)) throw new Error();
-        if (saved.documents.length > 0) stats[2].done++;
+        if (readSavedSelection(JSON.parse(fields[ADMISSION_REQUIREMENTS_FIELD])).length) stats[2].done++;
       } catch { stats[2].unknown++; }
     }
     if (fields[MOUSAD9A_FIELD] === true) stats[3].done++;

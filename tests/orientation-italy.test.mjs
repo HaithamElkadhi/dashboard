@@ -14,9 +14,10 @@ import {
   fetchOrientationRequests,
   normalizeProposalRecord,
   saveOrientationToAirtable,
-  saveProposalToAirtable,
 } from '../src/lib/airtable.js';
 import { PF } from '../src/lib/config.js';
+import { proposalSections } from '../src/lib/proposalItaly/sections.js';
+import { buildProposalEmailBody } from '../src/lib/proposalItaly/emailBody.js';
 
 const originalFetch = globalThis.fetch;
 globalThis.window ??= { dispatchEvent() {} };
@@ -153,7 +154,7 @@ test('round trip: save then load gives back every orientation field', async () =
     buildConversationPrompt(toOrientationProfile(data, NOW), { now: NOW }));
 });
 
-test('Proposal compatibility: the Proposal reads the saved scores and its save keeps the Orientation fields', async () => {
+test('Proposal compatibility: the diploma text and list stay in step with the Orientation rows', async () => {
   const { record } = fakeAirtable();
   await saveOrientationToAirtable(samirPageState());
   const proposal = normalizeProposalRecord(structuredClone(record));
@@ -162,10 +163,6 @@ test('Proposal compatibility: the Proposal reads the saved scores and its save k
     proposal.studentProfile.academicRecords.map(({ diploma, score, maxScore }) => ({ diploma, score, maxScore })),
     [{ diploma: 'Bac', score: '17', maxScore: '20' }, { diploma: 'Licence', score: '3.4', maxScore: '4' }]
   );
-  const before = record.fields[OF.diplomasJson];
-  await saveProposalToAirtable(proposal);
-  assert.equal(record.fields[OF.diplomasJson], before);
-  assert.ok(record.fields[OF.experienceJson].includes('SAGEMCOM'));
 });
 
 test('migration: a Proposal-only prospect loads one row per diploma with its score/max', async () => {
@@ -207,4 +204,19 @@ test('fetchOrientationRequests lists prospects with orientation answers and no r
   assert.ok(missing.includes('Nationality') && !missing.includes('Full name'));
   assert.equal(list[1].fullName, 'Ali Ben');
   assert.equal(list[1].contact, 'ali@x.tn');
+});
+
+test('Proposal content follows the Orientation file, without finances, services or dates', () => {
+  const data = samirPageState();
+  data.studyPreferences.projectBudget = '9000';
+  data.services = { selected: ['Visa'], note: 'secret service' };
+  data.validUntil = '2027-01-31';
+  const sections = proposalSections(data);
+  assert.deepEqual(sections.map((s) => s.title), ['Student information', 'Current status', 'Diplomas', 'Professional experience', 'Study project in Italy', 'Languages', 'Note']);
+  const rows = Object.fromEntries(sections.flatMap((s) => s.rows));
+  assert.equal(rows.Age, '22');
+  assert.equal(rows.Licence, "Computer science\nENET'Com Sfax\n2023 - ongoing\nAverage: 3.4 / 4 (GPA 3.40)\nSubjects: Algorithms 16");
+  assert.equal(rows['Experience 1'], 'Web developer, SAGEMCOM\n2026 - ongoing\nWeb');
+  assert.equal(rows['What the student wants to study'], 'AI');
+  assert.doesNotMatch(JSON.stringify(sections) + buildProposalEmailBody(data), /9000|secret service|Visa|2027-01-31|31\/01\/2027/);
 });

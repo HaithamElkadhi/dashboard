@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import handler, { mailingSenders } from '../api/_lib/mailing.js';
 import { validateMailInput, renderMailText, parseMailCc } from '../src/lib/mailing.js';
 import { PF, FIN, TABLES } from '../src/lib/config.js';
-import { ONBOARDING_TEMPLATE_ID } from '../src/lib/mailingSystemTemplates.js';
+import { ADMISSION_TEMPLATE_ID, ONBOARDING_TEMPLATE_ID, ONBOARDING_TEXT_TEMPLATE_ID } from '../src/lib/mailingSystemTemplates.js';
 import { describeProposal,describeInvoices } from '../src/lib/mailingStudentAttachments.js';
-import { ONBOARDING_DEFAULT_ATTACHMENTS } from '../src/lib/mailingAttachments.js';
+import { ADMISSION_DEFAULT_ATTACHMENTS, ONBOARDING_DEFAULT_ATTACHMENTS } from '../src/lib/mailingAttachments.js';
 import { readFileSync } from 'node:fs';
 const originalFetch = globalThis.fetch;
 
@@ -78,6 +78,32 @@ test('system onboarding renders canonical escaped HTML and inline logo using sto
  assert.equal(response.code,200);const payload=JSON.parse(calls.find(call=>call.url.includes('api.resend.com')).body);
  assert.ok(payload.html);assert.ok(payload.text);assert.ok(!payload.html.includes('<script>'));assert.ok(!payload.html.includes('<img src=x>'));assert.ok(!payload.html.includes('Injected client body'));assert.equal(payload.subject,'Injected subject');
  assert.ok(payload.html.includes('cid:jeexpert-logo'));assert.ok(payload.attachments.some(file=>file.content_id==='jeexpert-logo'&&file.content_type==='image/png'));
+});
+test('plain-text onboarding sends text only, without HTML or logo, and stays protected',async()=>{
+ const calls=mock(),send={...input,action:'send',studentId:'recStudent',systemTemplateId:ONBOARDING_TEXT_TEMPLATE_ID,variables:{formule:'Premium',date_echeance:'2026-10-30',montant_a_payer:'1200'},idempotencyKey:'system-request-1234',body:'Injected client body',attachments:undefined};
+ let response=res();await handler(req(send),response,env);
+ assert.equal(response.code,200);const payload=JSON.parse(calls.find(call=>call.url.includes('api.resend.com')).body);
+ assert.equal(payload.html,undefined);assert.ok(payload.text.startsWith('Bonjour Ada,\n'));assert.ok(!/<[a-z]|\{\{|Injected/i.test(payload.text));
+ for(const value of ['Premium','30/10/2026','TND'])assert.ok(payload.text.includes(value),value);
+ for(const value of ['2 500 DT','https://student.jeexpert.com'])assert.ok(!payload.text.includes(value),value);
+ assert.deepEqual(payload.attachments.map(file=>file.filename),ONBOARDING_DEFAULT_ATTACHMENTS.filter(file=>file.systemFile!=='onboarding-manual').map(file=>file.filename));
+ for(const patch of [{variables:{}},{action:'save-template',id:ONBOARDING_TEXT_TEMPLATE_ID,systemTemplateId:undefined,input:{...input,name:'Overwrite'}}]){response=res();await handler(req({...send,...patch}),response,env);assert.equal(response.code,400);}
+});
+test('admission email sends the student list generated from saved ticks, and is refused without it',async()=>{
+ const calls=mock(),normal=globalThis.fetch;let saved=JSON.stringify({version:2,selected:['photo','cv']});
+ globalThis.fetch=async(url,init)=>String(url).includes('/recStudent')?{ok:true,json:async()=>({id:'recStudent',fields:{[PF.fullName]:'Ada Lovelace',[PF.name]:'Ada',[PF.email]:'ada@example.com',fldsMJ7gvO2Qz9UzT:saved}})}:normal(url,init);
+ const get=req({},'GET');get.url+='?studentId=recStudent';let response=res();await handler(get,response,env);
+ const list=response.body.admissionAttachment;assert.equal(list.count,2);assert.equal(list.filename,'Documents admission - Ada Lovelace.pdf');
+ const send={...input,action:'send',studentId:'recStudent',systemTemplateId:ADMISSION_TEMPLATE_ID,idempotencyKey:'admission-request-1234',attachments:[...ADMISSION_DEFAULT_ATTACHMENTS,list]};
+ response=res();await handler(req(send),response,env);assert.equal(response.code,200);
+ const payload=JSON.parse(calls.find(call=>call.url.includes('api.resend.com')).body);
+ assert.equal(payload.html,undefined);assert.ok(payload.text.startsWith('Bonjour Ada,\n'));assert.ok(!/\{\{|À compléter|TND/.test(payload.text));
+ assert.ok(payload.text.includes('40 DT par document'));
+ assert.deepEqual(payload.attachments.map(file=>file.filename),[...ADMISSION_DEFAULT_ATTACHMENTS.map(file=>file.filename),list.filename]);
+ for(const file of payload.attachments)assert.equal(Buffer.from(file.content,'base64').subarray(0,5).toString(),'%PDF-');
+ for(const patch of [{attachments:[]},{attachments:[{...list,studentId:'recOther'}]},{attachments:[{...list,filename:'forged.pdf'}]},{systemTemplateId:undefined}]){response=res();await handler(req({...send,...patch}),response,env);assert.equal(response.code,400);}
+ saved=undefined;response=res();await handler(req(send),response,env);assert.equal(response.code,400);
+ assert.equal(calls.filter(call=>call.url.includes('api.resend.com')).length,1);
 });
 test('system unknown ID, absent variables and immutable model save are rejected before sending',async()=>{
  const calls=mock();

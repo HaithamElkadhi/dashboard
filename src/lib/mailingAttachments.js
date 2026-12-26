@@ -1,7 +1,12 @@
 // Metadata only: the PDFs remain private in the Operations server bundle.
 export const MAX_SYSTEM_ATTACHMENT_BYTES = 6 * 1024 * 1024;
 export const ONBOARDING_DEFAULT_ATTACHMENTS = Object.freeze([
-  Object.freeze({ systemFile: 'onboarding-contract', filename: 'Contrat_JEEXPERT_FR_AR 1.pdf', size: 469801 }),
+  Object.freeze({ systemFile: 'onboarding-terms', filename: 'Conditions_generales_JEEXPERT_FR_AR.pdf', size: 266793 }),
   Object.freeze({ systemFile: 'onboarding-manual', filename: 'Manuel_Portal.pdf', size: 1433132 }),
-  Object.freeze({ systemFile: 'onboarding-brochure', filename: 'Brochure_Services_JEEXPERT 1 1.pdf', size: 585879 }),
+  Object.freeze({ systemFile: 'onboarding-brochure', filename: 'JEEXPERT_Nos_services.pdf', size: 1903985 }),
 ]);
+export const ADMISSION_DEFAULT_ATTACHMENTS = Object.freeze([
+  Object.freeze({ systemFile: 'admission-authentication-guide', filename: 'Guide_authentification_diplomes_Tunisie.pdf', size: 78315 }),
+  Object.freeze({ systemFile: 'admission-translators', filename: 'Traducteurs_assermentes_italien.pdf', size: 216406 }),
+]);
+export const SYSTEM_ATTACHMENTS = Object.freeze([...ONBOARDING_DEFAULT_ATTACHMENTS, ...ADMISSION_DEFAULT_ATTACHMENTS]);

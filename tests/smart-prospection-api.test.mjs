@@ -279,3 +279,15 @@ test('a recorded call keeps the channel it was made from', async () => {
     assert.equal(writes.find(write => write.path.includes(FACEBOOK_CALLS_TABLE)).body.records[0].fields[C.channel], expected);
   }
 });
+
+test('CRM sources are listed by converted student only', async () => {
+  const writes = mock({ role: 'Editor', leads: [
+    leadRecord('recL1AAAAAAAAAAAA', { [F.source]: 'TT02', [F.convertedStudentId]: 'recStudentA' }),
+    leadRecord('recL2AAAAAAAAAAAA', { [F.source]: undefined, [F.convertedStudentId]: 'recStudentB' }),
+    leadRecord('recL3AAAAAAAAAAAA'),
+  ] });
+  const res = response(); await crmHandler({ ...request(null, 'GET'), url: '/api/facebook-ads?sources' }, res, env);
+  assert.equal(res.code, 200);
+  assert.deepEqual(res.body, { sources: { recStudentA: 'TT02', recStudentB: 'FB01' } });
+  assert.equal(writes.length, 0);
+});

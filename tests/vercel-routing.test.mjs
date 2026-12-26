@@ -8,7 +8,7 @@ test('Vercel API remains below the Hobby function limit', () => assert.ok(files(
 test('Operations bundles the private default mailing PDFs', () => {
   const config = JSON.parse(readFileSync('vercel.json', 'utf8'));
   assert.equal(config.functions['api/operations.js'].includeFiles, '{api/_lib/mailing-defaults/*.pdf,public/fonts/poppins/*.ttf,public/images/jeexpert-content/logo-pdf.png}');
-  assert.equal(readdirSync('api/_lib/mailing-defaults').filter(name => name.endsWith('.pdf')).length, 3);
+  assert.equal(readdirSync('api/_lib/mailing-defaults').filter(name => name.endsWith('.pdf')).length, 5);
 });
 test('grouped public routes map to existing handlers', () => {
   const config=JSON.parse(readFileSync('vercel.json','utf8'));

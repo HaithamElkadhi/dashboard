@@ -7,5 +7,5 @@ function documentName(value) {
 
 export function availableRequiredDocuments(required, existing, source = 'Academic') {
   const uploaded = new Set(existing.filter(doc => doc.source === source && doc.files?.length).map(doc => documentName(doc.name)));
-  return required.filter(doc => !uploaded.has(documentName(doc.name)));
+  return required.filter(doc => ![doc.name, ...(doc.aliases || [])].some(name => uploaded.has(documentName(name))));
 }

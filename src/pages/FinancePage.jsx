@@ -234,6 +234,7 @@ export default function FinancePage() {
         currency: paiement.currency,
         status: paiement.status,
         purpose: paiement.purpose,
+        purposeComment: paiement.purposeComment,
         dueDate: paiement.dueDate,
         paymentDate: paiement.paymentDate,
         paymentMethod: paiement.paymentMethod,

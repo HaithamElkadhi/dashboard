@@ -60,6 +60,8 @@ export const PF = {
   dateCandidate: 'fld16Wc0eAV7vISzS', // date — "📅 Date Candidate"
   dateStudent: 'fld4J0VFnAiOza61n', // date — "📅 Date Student"
   dateLost: 'fldPUxKxYe4zDSLSq', // date — "📅 Date Lost"
+  source: 'fldHGjtTuOx7edGjj', // singleSelect — "Source"
+  heardAbout: 'fldLV49Le4NdHQ3zX', // singleLineText — "How did you hear about us"
   interestLevel: 'fldfGWfKdWXRjzBR6', // singleSelect — "Niveau d'intérêt"
   // Follow-up: latest contact date + append-only log ("DD/MM/YYYY — motif" per line)
   lastContact: 'fldMNqg6mBhMVRlaE', // date — "Dernier contact"
@@ -184,6 +186,7 @@ export const FIN = {
   currency: 'fldjJfDqfKn8UXXk2', // singleSelect
   status: 'fldlCsQTRymR9vWee', // singleSelect
   purpose: 'fld9KboGTSzoziodS', // multipleSelects
+  purposeComment: 'fldoVVUtke5hKKU3d', // singleLineText — printed on invoice/receipt
   dueDate: 'fldGCAnWh8Yb1gnpA', // date
   paymentDate: 'fldKabgKdceocbDRc', // date
   paymentMethod: 'fldRXyV7ll1jgMwyW', // singleLineText

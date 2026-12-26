@@ -166,7 +166,7 @@ function MultiSelectFilter({ label, options, selected, onChange }) {
 }
 
 function purposeCell(p) {
-  if (!p.purpose || p.purpose.length === 0) {
+  if (!p.purpose?.length && !p.purposeComment) {
     return <span className="text-xs text-text-muted">—</span>;
   }
   return (
@@ -174,6 +174,9 @@ function purposeCell(p) {
       {p.purpose.map((label) => (
         <Badge key={label} label={label} bg="#F1EFE8" text="#5F5E5A" />
       ))}
+      {p.purposeComment && (
+        <span className="w-full break-words text-xs text-text-muted">{p.purposeComment}</span>
+      )}
     </div>
   );
 }

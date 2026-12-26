@@ -1,13 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import Modal from '../Modal.jsx';
 import ProposalSummary from './ProposalSummary.jsx';
-import ProposalHeader from '../operations/proposalItaly/ProposalHeader.jsx';
-import StudentInfo from '../operations/proposalItaly/StudentInfo.jsx';
-import ClientProfileSection from '../operations/proposalItaly/ClientProfileSection.jsx';
-import StudyPreferencesSection from '../operations/proposalItaly/StudyPreferencesSection.jsx';
-import FinancialSituationSection from '../operations/proposalItaly/FinancialSituationSection.jsx';
-import ServicesSection from '../operations/proposalItaly/ServicesSection.jsx';
-import { fetchProposalFromProspect, saveProposalToAirtable } from '../../lib/airtable.js';
+import StudentFileFields from '../operations/orientationItaly/StudentFileFields.jsx';
+import StudentFileProgress from '../operations/orientationItaly/StudentFileProgress.jsx';
+import { fetchOrientationFromProspect, saveOrientationToAirtable } from '../../lib/airtable.js';
+import { orientationCompletion } from '../../lib/orientationItaly/orientationMapping.js';
 import { generateProposalItalyPDF } from '../../lib/proposalItaly/pdf.js';
 import { buildProposalEmailBody } from '../../lib/proposalItaly/emailBody.js';
 import { ArrowLeftIcon, DownloadIcon, MailIcon, PencilIcon, SaveIcon } from '../icons.jsx';
@@ -23,8 +20,8 @@ const primaryBtn =
   'inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-2 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-60';
 
 // Proposal — Italy for one prospect, loaded from Airtable. Opens on an
-// organised read-only view; "Modify" edits it in place with the Proposal
-// page's own form sections and saves back to Airtable; also Download PDF and
+// organised read-only view; "Modify" edits it in place with the same student
+// file form as Orientation — Italy and saves back to Airtable; also Download PDF and
 // Send by email.
 export default function ProposalViewModal({ prospect, onClose, onSaved }) {
   const [data, setData] = useState(null);
@@ -39,7 +36,7 @@ export default function ProposalViewModal({ prospect, onClose, onSaved }) {
 
   useEffect(() => {
     let cancelled = false;
-    fetchProposalFromProspect(prospect.id)
+    fetchOrientationFromProspect(prospect.id)
       .then((loaded) => {
         if (cancelled) return;
         setData(loaded);
@@ -51,6 +48,8 @@ export default function ProposalViewModal({ prospect, onClose, onSaved }) {
     };
   }, [prospect.id]);
 
+  const current = mode === 'edit' ? draft : data;
+  const completion = useMemo(() => (current ? orientationCompletion(current) : null), [current]);
   const html = useMemo(() => (data ? buildProposalEmailBody(data) : ''), [data]);
 
   const handleDownload = async () => {
@@ -104,17 +103,16 @@ export default function ProposalViewModal({ prospect, onClose, onSaved }) {
     setSent('');
     setMode('edit');
   };
-  const updateDraft = (updates) => setDraft((prev) => ({ ...prev, ...updates }));
 
   const handleSave = async () => {
-    if (!draft.studentName?.trim() || !draft.email?.trim()) {
-      setSaveError('Student name and email are required.');
+    if (!draft.studentName?.trim()) {
+      setSaveError('Full name is required.');
       return;
     }
     setBusy('save');
     setSaveError('');
     try {
-      const result = await saveProposalToAirtable(draft);
+      const result = await saveOrientationToAirtable(draft);
       const saved = { ...draft, prospectRecordId: result.prospectRecordId };
       setData(saved);
       onSaved?.(result.prospectRecordId);
@@ -201,27 +199,17 @@ export default function ProposalViewModal({ prospect, onClose, onSaved }) {
               Proposal sent to {sent}.
             </p>
           )}
+          <div className="mb-4"><StudentFileProgress completion={completion} /></div>
           <ProposalSummary data={data} />
         </>
       )}
 
       {draft && mode === 'edit' && (
         <div className="space-y-5">
-          <ProposalHeader data={draft} onChange={updateDraft} />
-          <StudentInfo data={draft} onChange={updateDraft} />
-          <ClientProfileSection
-            data={draft.studentProfile}
-            onChange={(studentProfile) => updateDraft({ studentProfile })}
-          />
-          <StudyPreferencesSection
-            data={draft.studyPreferences}
-            onChange={(studyPreferences) => updateDraft({ studyPreferences })}
-          />
-          <FinancialSituationSection
-            data={draft.studyPreferences}
-            onChange={(studyPreferences) => updateDraft({ studyPreferences })}
-          />
-          <ServicesSection data={draft.services} onChange={(services) => updateDraft({ services })} />
+          <StudentFileProgress completion={completion} />
+          <div className="oi oiEmbed">
+            <StudentFileFields data={draft} setData={setDraft} missing={completion.missing} showNeeds />
+          </div>
         </div>
       )}
 

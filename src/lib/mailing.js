@@ -1,4 +1,4 @@
-import { ONBOARDING_DEFAULT_ATTACHMENTS } from './mailingAttachments.js';
+import { SYSTEM_ATTACHMENTS } from './mailingAttachments.js';
 
 export const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024;
 export const MAX_ATTACHMENT_COUNT = 20;
@@ -24,14 +24,14 @@ export function validateMailInput(input, { template = false, system = false } = 
   const studentDocuments = new Set();
   for (const file of attachments) {
     if (file?.studentDocument) {
-      if (!system || template || !['proposal','invoice'].includes(file.studentDocument) || !/^rec[A-Za-z0-9]+$/.test(file.studentId || '') || typeof file.filename!=='string' || !file.filename.trim() || file.filename.length>200 || /[\r\n/\\]/.test(file.filename) || file.content || file.id || file.systemFile || file.studentDocument==='invoice' && (!/^rec[A-Za-z0-9]+$/.test(file.paymentId || '') || file.invoiceAttachmentId && !/^att[A-Za-z0-9]+$/.test(file.invoiceAttachmentId))) throw new Error('Document étudiant invalide.');
+      if (!system || template || !['proposal','invoice','admission'].includes(file.studentDocument) || !/^rec[A-Za-z0-9]+$/.test(file.studentId || '') || typeof file.filename!=='string' || !file.filename.trim() || file.filename.length>200 || /[\r\n/\\]/.test(file.filename) || file.content || file.id || file.systemFile || file.studentDocument==='invoice' && (!/^rec[A-Za-z0-9]+$/.test(file.paymentId || '') || file.invoiceAttachmentId && !/^att[A-Za-z0-9]+$/.test(file.invoiceAttachmentId))) throw new Error('Document étudiant invalide.');
       const key=`${file.studentDocument}:${file.studentId}:${file.paymentId || ''}:${file.invoiceAttachmentId || ''}`;
       if(studentDocuments.has(key))throw new Error('Document étudiant sélectionné plusieurs fois.');
       studentDocuments.add(key);
       continue;
     }
     if (file?.systemFile) {
-      const stored = ONBOARDING_DEFAULT_ATTACHMENTS.find(item => item.systemFile === file.systemFile);
+      const stored = SYSTEM_ATTACHMENTS.find(item => item.systemFile === file.systemFile);
       if (!system || template || !stored || stored.filename !== file.filename || file.content || file.id || systemFiles.has(file.systemFile)) throw new Error('Pièce jointe système invalide.');
       systemFiles.add(file.systemFile);
       continue;
@@ -44,7 +44,7 @@ export function validateMailInput(input, { template = false, system = false } = 
     size += file.content.length * 3 / 4 - (file.content.endsWith('==') ? 2 : file.content.endsWith('=') ? 1 : 0);
   }
   if (size > MAX_ATTACHMENT_BYTES) throw new Error('Les pièces jointes dépassent 3 Mo au total.');
-  return { ...(template ? { name: input.name.trim() } : {}), subject: input.subject.trim(), body: input.body, cc: parseMailCc(input.cc).join(', '), fromKey: input.fromKey, attachments: attachments.map(file => file.studentDocument ? {studentDocument:file.studentDocument,studentId:file.studentId,filename:file.filename,...(file.studentDocument==='invoice'?{paymentId:file.paymentId,...(file.invoiceAttachmentId?{invoiceAttachmentId:file.invoiceAttachmentId}:{})}:{})} : file.systemFile ? { ...ONBOARDING_DEFAULT_ATTACHMENTS.find(item => item.systemFile === file.systemFile) } : file.id ? { id: file.id, filename: file.filename, templateId: file.templateId } : { filename: file.filename.trim(), content: file.content }) };
+  return { ...(template ? { name: input.name.trim() } : {}), subject: input.subject.trim(), body: input.body, cc: parseMailCc(input.cc).join(', '), fromKey: input.fromKey, attachments: attachments.map(file => file.studentDocument ? {studentDocument:file.studentDocument,studentId:file.studentId,filename:file.filename,...(file.studentDocument==='invoice'?{paymentId:file.paymentId,...(file.invoiceAttachmentId?{invoiceAttachmentId:file.invoiceAttachmentId}:{})}:{})} : file.systemFile ? { ...SYSTEM_ATTACHMENTS.find(item => item.systemFile === file.systemFile) } : file.id ? { id: file.id, filename: file.filename, templateId: file.templateId } : { filename: file.filename.trim(), content: file.content }) };
 }
 export function renderMailText(text, student) {
   const values = { fullName: student.fullName || '', firstName: student.firstName || student.fullName?.split(/\s+/)[0] || '', email: student.email || '' };

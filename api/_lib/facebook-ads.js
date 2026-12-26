@@ -85,6 +85,7 @@ export default async function facebookAds(req, res, env = process.env) {
     if (req.method === 'GET') {
       if (new URL(req.url, 'http://internal').searchParams.has('users')) return res.json({ users: await activeUsers(env) });
       if (new URL(req.url, 'http://internal').searchParams.has('senders')) return res.json({ senders: Object.entries(senders).filter(([, address]) => address).map(([key, address]) => ({ key, address })) });
+      if (new URL(req.url, 'http://internal').searchParams.has('sources')) return res.json({ sources: Object.fromEntries((await list()).filter(lead => lead.convertedStudentId).map(lead => [lead.convertedStudentId, lead.source])) });
       const [leads, calls] = await Promise.all([list(), listRecords(FACEBOOK_CALLS_TABLE)]);
       const history = new Map();
       for (const call of calls.map(callFromRecord)) {

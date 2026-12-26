@@ -154,48 +154,17 @@ function asArray(v) {
   return Array.isArray(v) ? v : [v];
 }
 
-// Proposal — Italy completeness: share of the proposal fields that are filled
-// on the prospect. Contact details (email / phone) come with every lead, so
-// they don't count — an untouched proposal is 0%. Optional extras like notes
-// or the alternative field don't count either.
-const PROPOSAL_COMPLETENESS_FIELDS = [
-  ['Nationality', 'nationality'],
-  ['Current status', 'currentStatus'],
-  ['Academic level', 'lastAcademicLevel'],
-  ['Obtained diplomas', 'obtainedDiplomas'],
-  ['Academic records', 'academicRecordDescription'],
-  ['Field of previous studies', 'previousStudies'],
-  ['Year of graduation', 'yearOfGraduation'],
-  ['Languages', 'languages'],
-  ['Language records', 'languageRecordDescription'],
-  ['Target degree', 'entryLevel'],
-  ['Intended intake', 'intendedIntake'],
-  ['Primary field of study', 'primaryFieldOfStudy'],
-  ['Program languages', 'programLanguages'],
-  ['City preference', 'cityPreferenceType'],
-  ['Financing plan', 'financingPlan'],
-  ['Financial guarantor', 'financialGuarantor'],
-  ['Blocked account', 'blockedAccount'],
-  ['Support from abroad', 'supportFromAbroad'],
-  ['Available budget', 'availableBudget'],
-  ['Selected services', 'selectedServices'],
+// Fields read for the Proposal percentage: same student file as Orientation — Italy.
+const STUDENT_FILE_FIELDS = [
+  'nationality', 'birthday', 'orientationDeclaredAge', 'currentStatus', 'lastAcademicLevel', 'obtainedDiplomas',
+  'orientationDiplomas', 'academicRecordDescription', 'languages', 'languageRecordDescription',
+  'entryLevel', 'intendedIntake', 'primaryFieldOfStudy', 'programLanguages',
 ];
-const PROPOSAL_COMPLETENESS_FIELD_IDS = [...PROPOSAL_COMPLETENESS_FIELDS.map(([, k]) => PF[k]), PF.background];
 
-function isFilled(v) {
-  if (v == null) return false;
-  if (Array.isArray(v)) return v.length > 0;
-  if (typeof v === 'number') return true;
-  return String(v).trim() !== '';
-}
-
-/** @returns {{ percent: number, missing: string[] }} */
-function proposalCompleteness(f) {
-  const missing = PROPOSAL_COMPLETENESS_FIELDS.filter(([, k]) => !isFilled(k === 'previousStudies' ? previousStudies(f, PF.previousStudies, PF.background) : f[PF[k]])).map(
-    ([label]) => label
-  );
-  const total = PROPOSAL_COMPLETENESS_FIELDS.length;
-  return { percent: Math.round(((total - missing.length) / total) * 100), missing };
+/** Same percentage as Orientation — Italy. @returns {{ percent: number, missing: string[] }} */
+function proposalCompleteness(record) {
+  const { pct, missing, hasScore } = orientationCompletion(orientationDataFromRecord(record));
+  return { percent: pct, missing: hasScore ? missing : [...missing, 'Diploma average'] };
 }
 
 /** Re-read one prospect's completeness (after saving its proposal). */
@@ -204,7 +173,7 @@ export async function fetchProspectCompleteness(recordId) {
     `${PROXY_BASE}/${BASE_ID}/${TABLES.prospects}/${recordId}?returnFieldsByFieldId=true`
   );
   if (!res.ok) await parseError(res);
-  return proposalCompleteness((await res.json()).fields || {});
+  return proposalCompleteness(await res.json());
 }
 
 // Intended Intake options exist in two spellings ("26 - 27 " and "2026/2027");
@@ -271,9 +240,11 @@ function normalizeProspect(record, payMap) {
     whatsappLink: f[PF.whatsappLink] || '',
     phone: f[PF.phone] || '',
     whatsappNumber: f[PF.whatsappNumber] || '',
-    proposal: proposalCompleteness(f),
+    proposal: proposalCompleteness(record),
     lastContact: f[PF.lastContact] || null,
     interestLevel: f[PF.interestLevel] || '',
+    source: f[PF.source] || '',
+    heardAbout: String(f[PF.heardAbout] || '').trim(),
     intakes: [...new Set(asArray(f[PF.intendedIntake]).map(normalizeIntake).filter(Boolean))],
     intakeRaw: asArray(f[PF.intendedIntake]),
     ...readStudyProject(f[PF.entryLevel], f[PF.programLanguages], f[PF.studyFieldCategory]),
@@ -456,11 +427,13 @@ export async function fetchDashboardData() {
     PF.lastContact,
     PF.contactHistory,
     PF.interestLevel,
+    PF.source,
+    PF.heardAbout,
     PF.phone,
     PF.whatsappNumber,
     ...STAGE_DATE_KEYS.map((k) => PF[k]),
     PF.studyFieldCategory,
-    ...PROPOSAL_COMPLETENESS_FIELD_IDS,
+    ...STUDENT_FILE_FIELDS.map((k) => PF[k]),
   ];
   const paymentFields = [
     FIN.reference,
@@ -675,6 +648,7 @@ function normalizePaiement(record) {
     currency: f[FIN.currency] || 'EUR',
     status: f[FIN.status] || '',
     purpose: asArray(f[FIN.purpose]),
+    purposeComment: f[FIN.purposeComment] || '',
     dueDate: f[FIN.dueDate] || null,
     paymentDate: f[FIN.paymentDate] || null,
     paymentMethod: f[FIN.paymentMethod] || '',
@@ -714,6 +688,9 @@ function toPaiementFields(input) {
   if (input.currency !== undefined) fields[FIN.currency] = input.currency;
   if (input.status !== undefined) fields[FIN.status] = input.status;
   if (input.purpose !== undefined) fields[FIN.purpose] = input.purpose || [];
+  if (input.purposeComment !== undefined) {
+    fields[FIN.purposeComment] = (input.purposeComment || '').trim();
+  }
   if (input.dueDate !== undefined) fields[FIN.dueDate] = input.dueDate || null;
   if (input.paymentDate !== undefined) {
     fields[FIN.paymentDate] = input.paymentDate || null;
@@ -1535,40 +1512,6 @@ async function updateProspectRecord(recordId, fields) {
   return recordId;
 }
 
-/**
- * Upsert a Prospect from Proposal Italy form data. Academic / language
- * records are stored as the two description fields on the prospect (same as
- * the /italy form) — the old linked Academic/Language Records tables no longer
- * exist. Full Name is formula — we write Name + Surname instead.
- *
- * @returns {{ prospectRecordId: string, created: boolean }}
- */
-export async function saveProposalToAirtable(data) {
-  if (!data?.studentName?.trim()) {
-    throw new Error('Student name is required to save to Airtable');
-  }
-  if (!data.prospectRecordId && !data.email?.trim()) {
-    throw new Error('Email is required to save to Airtable');
-  }
-
-  const fields = toProposalProspectFields(data);
-  let prospectRecordId = data.prospectRecordId || null;
-  let created = false;
-
-  if (!prospectRecordId) {
-    prospectRecordId = await findProspectIdByEmail(data.email);
-  }
-
-  if (prospectRecordId) {
-    await updateProspectRecord(prospectRecordId, fields);
-  } else {
-    prospectRecordId = await createProspectRecord(fields);
-    created = true;
-  }
-
-  return { prospectRecordId, created };
-}
-
 // ─── Proposal — Italy: load a Prospect back into the form ──────────────────
 
 const norm = (v) => String(v ?? '').trim().toLowerCase();
@@ -1588,20 +1531,10 @@ function fromAirtable(map, raw, extraValues = []) {
 const first = (v) => (Array.isArray(v) ? v[0] : v) ?? '';
 
 /**
- * Fetch a Prospect and map every Proposal field back to form data — the
+ * Map every Proposal field of a Prospect record back to form data — the
  * reverse of toProposalProspectFields. Academic / language rows are rebuilt
  * from the description fields; the descriptions themselves are kept verbatim.
  */
-export async function fetchProposalFromProspect(recordId) {
-  const res = await fetch(
-    `${PROXY_BASE}/${BASE_ID}/${TABLES.prospects}/${recordId}?returnFieldsByFieldId=true`
-  );
-  if (!res.ok) await parseError(res);
-  const record = await res.json();
-  const data = normalizeProposalRecord(record);
-  return { ...data, proposalDate: data.proposalDate || emptyProposalData().proposalDate };
-}
-
 export function normalizeProposalRecord(record) {
   const f = record.fields || {};
   const base = emptyProposalData();
@@ -1688,7 +1621,8 @@ export function normalizeProposalRecord(record) {
 
 // ─── Orientation — Italy: same Prospect fields as the Proposal + Orientation fields ──
 
-// Proposal-only keys the Orientation page never shows, so never writes.
+// Former Proposal fields (finances, services, dates): no longer in the form, so never
+// written. Values already in Airtable stay there.
 const ORIENTATION_SKIPPED_FIELDS = [
   'financingPlan',
   'financialGuarantor',
@@ -1711,7 +1645,7 @@ export async function fetchOrientationFromProspect(recordId) {
   return orientationDataFromRecord(await res.json());
 }
 
-function orientationDataFromRecord(record) {
+export function orientationDataFromRecord(record) {
   const proposal = normalizeProposalRecord(record);
   const orientation = orientationFromRecord(record, proposal, PF);
   return { ...proposal, orientation, orientationReports: asArray(record.fields?.[PF.orientationReport]) };
@@ -1756,7 +1690,7 @@ export async function fetchOrientationRequests() {
     .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
 }
 
-/** Upsert the Prospect from the Orientation page (find by email when there is no record id). */
+/** Upsert the Prospect from the Orientation page or the Proposal (find by email when there is no record id). */
 export async function saveOrientationToAirtable(data) {
   if (!data?.studentName?.trim()) {
     throw new Error('Student name is required to save to Airtable');
