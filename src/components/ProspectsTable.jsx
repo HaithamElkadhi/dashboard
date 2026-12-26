@@ -8,10 +8,13 @@ import { EmptyState, SkeletonRows } from './states.jsx';
 import { usePagination } from '../hooks/usePagination.js';
 import { chipStyle, dotStyle } from '../lib/colors.js';
 import { formatEUR, formatTND } from '../lib/format.js';
-import { EyeIcon, FileCheckIcon, FileTextIcon, FolderIcon, ListChecksIcon, PencilIcon, TrashIcon, WalletIcon, WhatsAppIcon } from './icons.jsx';
+import { EyeIcon } from './icons.jsx';
+import StudentActionsMenu from './prospects/StudentActionsMenu.jsx';
+import { studentSource } from '../lib/studentSource.js';
+import { contactDate } from '../lib/contactActivity.js';
 import { formatShortDate } from '../lib/taskDates.js';
 import { parseContactHistory } from '../lib/airtable.js';
-import { ADMITTED_SITUATION, ENGAGED_SITUATION, INTEREST_LEVELS } from '../lib/config.js';
+import { INTEREST_LEVELS } from '../lib/config.js';
 import { candidateAdmission, candidateAdmissionColors, candidatePayment } from '../lib/candidateStatuses.js';
 import { formatContactDate } from './prospects/ContactLogModal.jsx';
 
@@ -117,6 +120,20 @@ function StageDateCell({ p, field, onChange }) {
 }
 
 const EMPTY = {};
+
+// Where the lead comes from and the day it was added (same date as the sort order).
+function SourceCell({ p, crmSources }) {
+  const source = studentSource(p, crmSources);
+  const added = contactDate(p.createdTime) || p.dateLead;
+  return (
+    <div className="max-w-44">
+      <div className={`break-words text-sm ${source ? 'font-medium text-text-strong' : 'text-text-muted'}`}>
+        {source || (crmSources === null ? 'Chargement…' : crmSources === false ? 'Source indisponible' : 'Non renseignée')}
+      </div>
+      {added && <div className="text-xs tabular-nums text-text-muted">{formatShortDate(added)}</div>}
+    </div>
+  );
+}
 
 const INTEREST_TONES = {
   Élevé: 'border-emerald-200 bg-emerald-50 text-emerald-800',
@@ -309,51 +326,6 @@ function StudentName({ prospect, onFiche }) {
 
 const actionIcon = 'inline-grid size-9 shrink-0 place-items-center rounded-lg border border-border transition hover:border-border-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-navy';
 
-function CandidatureButton({ prospect, onCandidature }) {
-  if (!onCandidature || !prospect.situations.some(status => status === ENGAGED_SITUATION || status === ADMITTED_SITUATION)) return null;
-
-  return (
-    <button
-      type="button"
-      onClick={() => onCandidature(prospect)}
-      title="Candidature"
-      aria-label={`Candidature de ${prospect.fullName}`}
-      className={`${actionIcon} bg-violet-50 text-violet-700`}
-    >
-      <FileCheckIcon size={17} className="fill-violet-200" />
-    </button>
-  );
-}
-
-function DossierLink({ prospect }) {
-  return (
-    <a
-      href={`/operations/documents?studentId=${encodeURIComponent(prospect.id)}`}
-      target="_blank"
-      rel="noopener noreferrer"
-      title="Dossier"
-      aria-label={`Dossier de ${prospect.fullName}`}
-      className={`${actionIcon} bg-amber-50`}
-    >
-      <FolderIcon size={16} className="fill-amber-300 text-amber-700" />
-    </a>
-  );
-}
-
-function PreparationButton({ prospect, onPreparation }) {
-  return (
-    <button
-      type="button"
-      aria-label={`Préparation du dossier de ${prospect.fullName}`}
-      onClick={() => onPreparation(prospect)}
-      title="Préparation"
-      className={`${actionIcon} bg-sky-50 text-sky-700`}
-    >
-      <ListChecksIcon size={17} />
-    </button>
-  );
-}
-
 function LostDetails({ prospect }) {
   return (
     <div className="space-y-1 text-sm">
@@ -509,7 +481,8 @@ function candidateCells(p, { candidateView, colors, onContact, onPreparation, on
   ];
 }
 
-function ProspectCard({ p, colors, showSituation, showLostDetails, onEdit, onDelete, onBourse, onProposal, onFiche, onContact, onInterest, onWhatsApp, onIntakeChange, onDateChange, intakeYears = [], proposalMode, onPreparation, onCandidature, candidateView, onFavorites, onStudyProject }) {
+function ProspectCard({ p, colors, showSituation, showLostDetails, actions, onInterest, onIntakeChange, onDateChange, intakeYears = [], proposalMode, showSource, crmSources, candidateView, onStudyProject }) {
+  const { onFiche, onContact, onPreparation, onFavorites } = actions;
   const { readOnly } = useAuth();
   return (
     <div className="p-4">
@@ -534,58 +507,7 @@ function ProspectCard({ p, colors, showSituation, showLostDetails, onEdit, onDel
                   {p.nbrApplications || 0} appli.
                 </span>
               )}
-              {(p.whatsappLink || p.phone || p.whatsappNumber) && (
-                <button
-                  type="button"
-                  onClick={() => onWhatsApp?.(p)}
-                  title="WhatsApp"
-                  aria-label={`WhatsApp ${p.fullName}`}
-                  className={`${actionIcon} bg-green-50 text-green-700`}
-                >
-                  <WhatsAppIcon size={13} />
-                </button>
-              )}
-
-              {onEdit && (
-                <button data-write={readOnly ? undefined : ''}
-                  type="button"
-                  onClick={() => onEdit(p)}
-                  title={readOnly ? 'Details' : 'Modifier'}
-                  className={`${actionIcon} bg-sky-50 text-sky-700`}
-                >
-                  {readOnly ? <EyeIcon size={13} /> : <PencilIcon size={13} />}
-                </button>
-              )}
-              {onProposal && (
-                <button
-                  type="button"
-                  onClick={() => onProposal(p)}
-                  title="Proposal"
-                  className={`${actionIcon} bg-indigo-50 text-indigo-700`}
-                >
-                  <FileTextIcon size={13} />
-                </button>
-              )}
-              {onBourse && (
-                <button
-                  type="button"
-                  onClick={() => onBourse(p)}
-                  title="Bourse"
-                  className={`${actionIcon} bg-emerald-50 text-emerald-700`}
-                >
-                  <WalletIcon size={13} />
-                </button>
-              )}
-              {onDelete && (
-                <button data-write=""
-                  type="button"
-                  onClick={() => onDelete(p)}
-                  title="Supprimer"
-                  className={`${actionIcon} bg-red-50 text-red-700`}
-                >
-                  <TrashIcon size={13} />
-                </button>
-              )}
+              <StudentActionsMenu prospect={p} actions={actions} />
             </div>
           </div>
           {showSituation && (
@@ -596,11 +518,6 @@ function ProspectCard({ p, colors, showSituation, showLostDetails, onEdit, onDel
         </div>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <DossierLink prospect={p} />
-        {onPreparation && <PreparationButton prospect={p} onPreparation={onPreparation} />}
-        <CandidatureButton prospect={p} onCandidature={onCandidature} />
-      </div>
       {showLostDetails && (
         <dl className="mt-3">
           <Field label="Motif et note Lost"><LostDetails prospect={p} /></Field>
@@ -608,6 +525,13 @@ function ProspectCard({ p, colors, showSituation, showLostDetails, onEdit, onDel
       )}
       {proposalMode ? (
         <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2.5">
+          {showSource && (
+            <div className="col-span-2">
+              <Field label="Source et date d’ajout">
+                <SourceCell p={p} crmSources={crmSources} />
+              </Field>
+            </div>
+          )}
           <div className="col-span-2">
             <Field label="Intérêt">
               <InterestCell p={p} onChange={onInterest} />
@@ -704,10 +628,12 @@ function SkeletonCards({ count = 6 }) {
   ));
 }
 
-function ProspectRow({ p, colors, showSituation, showLostDetails, onEdit, onDelete, onBourse, onProposal, onFiche, onContact, onInterest, onWhatsApp, onIntakeChange, onDateChange, intakeYears = [], proposalMode, onPreparation, onCandidature, candidateView, onFavorites, onStudyProject }) {
+function ProspectRow({ p, colors, showSituation, showLostDetails, actions, onInterest, onIntakeChange, onDateChange, intakeYears = [], proposalMode, showSource, crmSources, candidateView, onStudyProject }) {
+  const { onFiche, onContact, onPreparation, onFavorites } = actions;
   const { readOnly } = useAuth();
   return (
     <tr className="border-b border-border transition hover:bg-canvas/60">
+      {showSource && <td className="px-4 py-3"><SourceCell p={p} crmSources={crmSources} /></td>}
       <td className="px-4 py-3">
         <div className="flex items-center gap-3">
           <Avatar
@@ -820,61 +746,8 @@ function ProspectRow({ p, colors, showSituation, showLostDetails, onEdit, onDele
         </>
       )}
       <td className="px-4 py-3">
-        <div className="flex items-center justify-end gap-1.5">
-          {(p.whatsappLink || p.phone || p.whatsappNumber) && (
-            <button
-              type="button"
-              onClick={() => onWhatsApp?.(p)}
-              title="WhatsApp"
-              aria-label={`WhatsApp ${p.fullName}`}
-              className={`${actionIcon} bg-green-50 text-green-700`}
-            >
-              <WhatsAppIcon size={14} />
-            </button>
-          )}
-          <DossierLink prospect={p} />
-          {onPreparation && <PreparationButton prospect={p} onPreparation={onPreparation} />}
-          <CandidatureButton prospect={p} onCandidature={onCandidature} />
-              {onEdit && (
-            <button data-write={readOnly ? undefined : ''}
-              type="button"
-              onClick={() => onEdit(p)}
-              title={readOnly ? 'Details' : 'Modifier'}
-              className={`${actionIcon} bg-sky-50 text-sky-700`}
-            >
-              {readOnly ? <EyeIcon size={14} /> : <PencilIcon size={14} />}
-            </button>
-          )}
-          {onProposal && (
-            <button
-              type="button"
-              onClick={() => onProposal(p)}
-              title="Proposal"
-              className={`${actionIcon} bg-indigo-50 text-indigo-700`}
-            >
-              <FileTextIcon size={14} />
-            </button>
-          )}
-          {onBourse && (
-            <button
-              type="button"
-              onClick={() => onBourse(p)}
-              title="Bourse"
-              className={`${actionIcon} bg-emerald-50 text-emerald-700`}
-            >
-              <WalletIcon size={14} />
-            </button>
-          )}
-          {onDelete && (
-            <button data-write=""
-              type="button"
-              onClick={() => onDelete(p)}
-              title="Supprimer"
-              className={`${actionIcon} bg-red-50 text-red-700`}
-            >
-              <TrashIcon size={14} />
-            </button>
-          )}
+        <div className="flex justify-end">
+          <StudentActionsMenu prospect={p} actions={actions} />
         </div>
       </td>
     </tr>
@@ -887,23 +760,16 @@ export default function ProspectsTable({
   colors,
   showSituation = true,
   showLostDetails = false,
-  onEdit,
-  onDelete,
-  onBourse,
-  onProposal,
-  onFiche,
-  onContact,
+  actions,
   onInterest,
-  onWhatsApp,
   onIntakeChange,
   onDateChange,
-  onPreparation,
-  onCandidature,
   candidateView,
-  onFavorites,
   onStudyProject,
   intakeYears = [],
   proposalMode = false,
+  showSource = false,
+  crmSources,
 }) {
   const palette = {
     situation: colors?.situation || EMPTY,
@@ -916,7 +782,8 @@ export default function ProspectsTable({
   const baseColumns = candidateView === 'followup' ? CANDIDATURE_TWO_COLUMNS
     : candidateView === 'overview' ? CANDIDATE_COLUMNS
     : proposalMode ? PROPOSAL_COLUMNS : showSituation ? ALL_TAB_COLUMNS : BASE_COLUMNS;
-  const columns = showLostDetails ? [baseColumns[0], 'Motif et note Lost', ...baseColumns.slice(1)] : baseColumns;
+  const columns = showLostDetails ? [baseColumns[0], 'Motif et note Lost', ...baseColumns.slice(1)]
+    : showSource ? ['Source et date d’ajout', ...baseColumns] : baseColumns;
 
   const resetKey = useMemo(
     () => `${rows.length}:${rows[0]?.id ?? ''}:${rows[rows.length - 1]?.id ?? ''}:${showSituation}:${proposalMode}`,
@@ -930,7 +797,7 @@ export default function ProspectsTable({
       {/* Desktop / tablet: full table */}
       <div className="scroll-thin hidden overflow-x-auto md:block">
         <table
-          className={`w-full border-collapse text-left ${proposalMode ? 'min-w-[880px]' : showSituation ? 'min-w-[1400px]' : 'min-w-[1120px]'}`}
+          className={`w-full border-collapse text-left ${showSource ? 'min-w-[1040px]' : proposalMode ? 'min-w-[880px]' : showSituation ? 'min-w-[1400px]' : 'min-w-[1120px]'}`}
         >
           <thead>
             <tr className="border-b border-border">
@@ -961,23 +828,16 @@ export default function ProspectsTable({
                   colors={palette}
                   showSituation={showSituation}
                   showLostDetails={showLostDetails}
-                  onEdit={onEdit}
-                  onDelete={onDelete}
-                  onBourse={onBourse}
-                  onProposal={onProposal}
-                  onFiche={onFiche}
-                  onContact={onContact}
+                  actions={actions}
                   onInterest={onInterest}
-                  onWhatsApp={onWhatsApp}
                   onIntakeChange={onIntakeChange}
                   onDateChange={onDateChange}
-                  onPreparation={onPreparation}
-                  onCandidature={onCandidature}
-                      candidateView={candidateView}
-                    onFavorites={onFavorites}
-                      onStudyProject={onStudyProject}
+                  candidateView={candidateView}
+                  onStudyProject={onStudyProject}
                   intakeYears={intakeYears}
                   proposalMode={proposalMode}
+                  showSource={showSource}
+                  crmSources={crmSources}
                 />
               ))
             )}
@@ -999,23 +859,16 @@ export default function ProspectsTable({
               colors={palette}
               showSituation={showSituation}
               showLostDetails={showLostDetails}
-              onEdit={onEdit}
-              onDelete={onDelete}
-              onBourse={onBourse}
-              onProposal={onProposal}
-              onFiche={onFiche}
-              onContact={onContact}
+              actions={actions}
               onInterest={onInterest}
-              onWhatsApp={onWhatsApp}
               onIntakeChange={onIntakeChange}
               onDateChange={onDateChange}
-              onPreparation={onPreparation}
-              onCandidature={onCandidature}
-                      candidateView={candidateView}
-                    onFavorites={onFavorites}
-                      onStudyProject={onStudyProject}
+              candidateView={candidateView}
+              onStudyProject={onStudyProject}
               intakeYears={intakeYears}
               proposalMode={proposalMode}
+              showSource={showSource}
+              crmSources={crmSources}
             />
           ))
         )}

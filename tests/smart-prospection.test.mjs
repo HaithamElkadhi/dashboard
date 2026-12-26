@@ -224,8 +224,8 @@ test('agents keep their own goals, others fall back to the campaign goal', async
   const { agentGoal } = await import('../src/lib/smartProspection.js');
   const campaign = campaignFromRecord({ id: 'recCamp', fields: { [K.agents]: JSON.stringify([{ ...AMEL, goalCalls: 60, goalInterested: 8 }, BILEL]), [K.goalCalls]: 40, [K.goalInterested]: 5 } });
   assert.deepEqual(campaign.agents[0], { ...AMEL, goalCalls: 60, goalInterested: 8 });
-  assert.deepEqual(agentGoal(campaign, AMEL.id), { calls: 60, interested: 8 });
-  assert.deepEqual(agentGoal(campaign, BILEL.id), { calls: 40, interested: 5 });
+  assert.deepEqual(agentGoal(campaign, AMEL.id), { calls: 60, interested: 8, booked: 0 });
+  assert.deepEqual(agentGoal(campaign, BILEL.id), { calls: 40, interested: 5, booked: 0 });
 });
 
 test('campaignError refuses a bad agent goal', () => {
@@ -283,4 +283,74 @@ test('milestoneCrossed reports 25/50/75/100 % steps', async () => {
   assert.equal(milestoneCrossed(10, 11, 40), null);
   assert.equal(milestoneCrossed(39, 40, 40), 100);
   assert.equal(milestoneCrossed(0, 1, 0), null);
+});
+
+test('picked prospects: even spread to the least loaded agent, grouped for sending', async () => {
+  const { spreadEvenly, choiceGroups } = await import('../src/lib/smartProspection.js');
+  const spread = spreadEvenly(['a', 'b', 'c'], ['u1', 'u2'], new Map([['u1', 2]]));
+  assert.deepEqual([...spread], [['a', 'u2'], ['b', 'u2'], ['c', 'u1']]);
+  assert.deepEqual([...spreadEvenly(['a'], [])], [['a', null]]);
+  assert.deepEqual(choiceGroups(new Map([['a', 'u1'], ['b', null], ['c', 'u1']])), [{ agentId: 'u1', leadIds: ['a', 'c'] }, { agentId: null, leadIds: ['b'] }]);
+});
+
+test('a reached lead with no status comes back the next day, and laterQueue says when each held lead returns', async () => {
+  const { buildQueue, laterQueue } = await import('../src/lib/smartProspection.js');
+  const agent = { id: 'u1', name: 'Nada' };
+  const now = '2026-12-24T15:00', nowMs = Date.parse('2026-12-24T14:00:00.000Z');
+  const mine = extra => ({ source: 'X', assignedToId: 'u1', status: '', createdAt: '2026-12-01', ...extra });
+  const leads = [
+    mine({ id: 'noStatusYesterday', history: [{ at: '2026-12-23T09:00:00.000Z', reachable: 'Joignable', detail: 'Disponible pour parler' }] }),
+    mine({ id: 'noStatusToday', history: [{ at: '2026-12-24T09:00:00.000Z', reachable: 'Joignable', detail: 'Disponible pour parler' }] }),
+    mine({ id: 'hotToday', status: 'Intéressé', history: [{ at: '2026-12-24T09:00:00.000Z', reachable: 'Joignable', detail: 'Disponible pour parler' }] }),
+    mine({ id: 'unreachableNow', history: [{ at: '2026-12-24T13:00:00.000Z', reachable: 'Injoignable', detail: 'Sonne' }] }),
+    mine({ id: 'recallLater', history: [{ at: '2026-12-24T09:00:00.000Z', reachable: 'Joignable', detail: 'Rappeler', recallDate: '2026-12-26', recallTime: '10:00' }] }),
+  ];
+  assert.deepEqual(buildQueue(leads, { agent, now, nowMs }).map(item => item.lead.id), ['noStatusYesterday']);
+  const later = laterQueue(leads, { agent, now, nowMs });
+  assert.deepEqual(later.map(item => [item.lead.id, item.reason]), [
+    ['unreachableNow', 'Injoignable, nouvel essai vers 18:00'],
+    ['noStatusToday', 'Appelé aujourd’hui, relance demain'],
+    ['hotToday', 'Appelé aujourd’hui, relance demain'],
+    ['recallLater', 'Rappel prévu le 26/12 à 10:00'],
+  ]);
+});
+
+test('agents keep a booking goal; agentGoal gives 0 bookings when none is set', async () => {
+  const { campaignFromRecord, agentGoal, campaignError, CAMPAIGN_FIELDS: K } = await import('../src/lib/smartProspection.js');
+  const campaign = campaignFromRecord({ id: 'recC', fields: { [K.agents]: JSON.stringify([{ id: 'u1', name: 'Nada', goalCalls: 10, goalInterested: 3, goalBooked: 1 }, { id: 'u2', name: 'Amel' }]), [K.goalCalls]: 40, [K.goalInterested]: 5 } });
+  assert.deepEqual(agentGoal(campaign, 'u1'), { calls: 10, interested: 3, booked: 1 });
+  assert.deepEqual(agentGoal(campaign, 'u2'), { calls: 40, interested: 5, booked: 0 });
+  const base = { name: 'C', source: 'X', goalCalls: 1, goalInterested: 0, status: 'Active' };
+  assert.equal(campaignError({ ...base, agents: [{ id: 'u1', name: 'Nada', goalBooked: -1 }] }), 'Objectif de bookings de Nada : un nombre entier ≥ 0.');
+});
+
+test('every client assigned to the agent is either in the queue, held back, or closed with a reason', async () => {
+  const { queueOverview } = await import('../src/lib/smartProspection.js');
+  const agent = { id: 'u1', name: 'Nada' };
+  const now = '2026-12-24T15:00', nowMs = Date.parse('2026-12-24T14:00:00.000Z');
+  const mine = extra => ({ source: 'X', assignedToId: 'u1', status: '', createdAt: '2026-12-01', history: [], ...extra });
+  const miss = { at: '2026-12-20T09:00:00.000Z', reachable: 'Injoignable', detail: 'Sonne' };
+  const leads = [
+    mine({ id: 'booked' }),
+    mine({ id: 'refused', status: 'Non intéressé' }),
+    mine({ id: 'converted', convertedStudentId: 'recS' }),
+    mine({ id: 'threeMisses', history: [miss, miss, miss] }),
+    mine({ id: 'recallOther', history: [{ at: '2026-12-23T09:00:00.000Z', reachable: 'Joignable', detail: 'Rappeler', recallDate: '2026-12-24', recallTime: '09:00', recallAssignee: 'Amel' }] }),
+    mine({ id: 'someoneElse', assignedToId: 'u2' }),
+  ];
+  const { due, later, closed } = queueOverview(leads, { agent, now, nowMs, booked: new Set(['booked']), agentNames: new Set(['Nada', 'Amel']) });
+  assert.deepEqual(due, []);
+  assert.deepEqual(later.map(item => [item.lead.id, item.reason]), [['recallOther', 'Rappel confié à Amel']]);
+  assert.deepEqual(closed.map(item => [item.lead.id, item.reason]), [
+    ['booked', 'Déjà booké'], ['refused', 'Non intéressé'], ['converted', 'Déjà converti en lead Students'], ['threeMisses', 'Injoignable 3 fois de suite'],
+  ]);
+});
+
+test('a booked client says which booking keeps it out of the queue', async () => {
+  const { queueOverview } = await import('../src/lib/smartProspection.js');
+  const agent = { id: 'u1', name: 'Nada' };
+  const lead = { id: 'w', source: 'X', assignedToId: 'u1', status: '', history: [], createdAt: '2026-12-01' };
+  const booked = new Map([['w', { meetingType: 'Intro Call', dateTime: '2026-11-09T16:00:00.000Z' }]]);
+  const { closed } = queueOverview([lead], { agent, now: '2026-12-24T15:00', nowMs: Date.parse('2026-12-24T14:00:00.000Z'), booked });
+  assert.deepEqual(closed.map(item => item.reason), ['Déjà booké : Intro Call du 09/11']);
 });

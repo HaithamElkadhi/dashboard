@@ -17,6 +17,7 @@ import PreCandidaturesModal from '../components/prospects/PreCandidaturesModal.j
 import SituationFilter from '../components/prospects/SituationFilter.jsx';
 import Toast from '../components/Toast.jsx';
 import { fetchProspectCompleteness, normalizeIntake, updateInterestLevel } from '../lib/airtable.js';
+import { fetchCrmSources } from '../lib/studentSource.js';
 import { ErrorState } from '../components/states.jsx';
 import { LOST_REASONS, SITUATION_CHOICES, ADMITTED_SITUATION } from '../lib/config.js';
 import { chipStyle } from '../lib/colors.js';
@@ -36,8 +37,7 @@ const LAST_SITUATION_TAB = 'Lost';
 
 const UNKNOWN = 'Unknown';
 
-// On these tabs the row action is "Proposal" instead of "Bourse" — scholarship
-// work only starts once the student has signed.
+// These tabs show the proposal columns (interest, proposal progress).
 const PROPOSAL_TABS = ['Lead', 'Prospect'];
 
 // School-year filter (Intended Intake), available on every tab.
@@ -120,6 +120,15 @@ export default function ProspectsPage() {
   // Tous tab only: combine several situations (empty = all).
   const [situationFilter, setSituationFilter] = useState([]);
   const isProposalTab = PROPOSAL_TABS.includes(activeTab);
+  const isLeadTab = activeTab === FIRST_SITUATION_TAB;
+  // Source of the leads converted from the CRM: null while loading, false when unavailable.
+  const [crmSources, setCrmSources] = useState(null);
+  useEffect(() => {
+    if (!isLeadTab || status !== 'ready') return undefined;
+    let active = true;
+    fetchCrmSources().then(sources => active && setCrmSources(sources), () => active && setCrmSources(previous => previous || false));
+    return () => { active = false; };
+  }, [isLeadTab, status, lastUpdated]);
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState(null);
   const [bourseEditing, setBourseEditing] = useState(null);
@@ -695,6 +704,8 @@ export default function ProspectsPage() {
               showSituation={activeTab === 'all'}
               showLostDetails={isLostTab}
               proposalMode={isProposalTab}
+              showSource={isLeadTab}
+              crmSources={crmSources}
               colors={{
                 situation: schema?.situation?.colors,
                 scholarship: schema?.scholarship?.colors,
@@ -702,19 +713,21 @@ export default function ProspectsPage() {
                 admission: schema?.admission?.colors,
                 universitaly: schema?.universitaly?.colors,
               }}
-              onEdit={setEditing}
+              actions={{
+                onFiche: setFicheFor,
+                onEdit: setEditing,
+                onContact: setContactFor,
+                onWhatsApp: setWhatsappFor,
+                onProposal: setProposalFor,
+                onFavorites: setFavoritesFor,
+                onCandidature: setCandidatureFor,
+                onPreparation: setPreparationFor,
+                onBourse: setBourseEditing,
+                onDelete: handleDelete,
+              }}
               onStudyProject={(prospect, input) => update(prospect.id, input)}
-              onDelete={handleDelete}
-              onBourse={isProposalTab || isCandidateView ? undefined : setBourseEditing}
-              onProposal={isProposalTab ? setProposalFor : undefined}
-              onFiche={isProposalTab ? setFicheFor : undefined}
-              onContact={setContactFor}
               onInterest={handleInterestChange}
-              onWhatsApp={setWhatsappFor}
-              onPreparation={activeTab === ADMISSION_TAB ? setPreparationFor : undefined}
-              onCandidature={setCandidatureFor}
               candidateView={activeTab === ADMISSION_TAB ? 'overview' : activeTab === CANDIDATURE_TWO_TAB ? 'followup' : undefined}
-              onFavorites={setFavoritesFor}
               onIntakeChange={handleIntakeChange}
               onDateChange={handleDateChange}
               intakeYears={intakeYears}
@@ -723,7 +736,7 @@ export default function ProspectsPage() {
         </div>
       </div>
 
-      {activeTab === ADMISSION_TAB && preparationFor && (
+      {preparationFor && (
         <PreparationModal prospect={preparationFor} onClose={() => setPreparationFor(null)} />
       )}
       {favoritesFor && (

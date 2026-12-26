@@ -1,7 +1,6 @@
 import { jsPDF } from 'jspdf';
 import { prepareBrand, drawBrandHeader, drawBrandFooter, brandTable, PDF_BRAND, PDF_FONT } from '../pdfBrand.js';
-import { formatDocDate } from '../financeDocs/constants.js';
-import { DEGREE_LABELS, CITY_LABELS, FINANCING_PLAN_LABELS, YES_NO_LABELS, GUARANTOR_LABELS, toGpa } from './emailBody.js';
+import { proposalSections } from './sections.js';
 
 // Build separately from downloading so previews and layout checks use the same PDF.
 export async function buildProposalItalyPdf(data, options = {}) {
@@ -22,39 +21,7 @@ export async function buildProposalItalyPdf(data, options = {}) {
       rowPageBreak: 'avoid',
     }) + 7;
   };
-  const list = value => value?.length ? value.join(', ') : '-';
-  const label = (map, value) => map[value] || value || '-';
-  section('01  /  PROPOSAL INFORMATION', [
-    ['Proposal date', formatDocDate(data.proposalDate)], ['Valid until', formatDocDate(data.validUntil)],
-  ]);
-  section('02  /  STUDENT INFORMATION', [
-    ['Full name', data.studentName], ['Email', data.email], ['Phone', data.phone], ['Nationality', data.nationality],
-  ]);
-  const profile = data.studentProfile || {};
-  section('03  /  STUDENT PROFILE', [
-    ['Current status', profile.currentStatus], ['Academic level', profile.academicLevel],
-    ['Obtained diploma', list(profile.obtainedDiploma)], ['Year of graduation', profile.yearOfGraduation],
-    ['Field of previous studies', profile.fieldOfPreviousStudies], ['Current occupation', profile.currentOccupation],
-    ['Languages', list(profile.languages)], ['Note', profile.note],
-  ]);
-  if (profile.academicRecords?.length) section('03B  /  ACADEMIC RECORDS', profile.academicRecords.map((record, index) => [
-    `Record ${index + 1}`,
-    `Diploma: ${record.diploma || '-'}\nScore: ${record.score || '-'} / ${record.maxScore || '-'}\nGPA: ${toGpa(record.score, record.maxScore) || '-'}`,
-  ]));
-  if (profile.languageRecords?.length) section('03C  /  LANGUAGE DETAILS', profile.languageRecords.map((record, index) => [
-    `Language ${index + 1}`, `Language: ${record.language || '-'}\nLevel: ${record.level || '-'}\nCertificate: ${record.certificate || '-'}`,
-  ]));
-  const prefs = data.studyPreferences || {};
-  section('04  /  STUDY PREFERENCES', [
-    ['Target degree level', label(DEGREE_LABELS, prefs.targetDegreeLevel)], ['Intended intake', prefs.intendedIntake],
-    ['Field of study (primary)', prefs.fieldOfStudyPrimary], ['Alternative field', prefs.alternativeField],
-    ['Program language', list(prefs.programLanguages)], ['Financing plan', label(FINANCING_PLAN_LABELS, prefs.financingPlan)],
-    ['Blocked account', label(YES_NO_LABELS, prefs.blockedAccount)], ['Support from abroad', label(YES_NO_LABELS, prefs.hasAbroadSupport)],
-    ['Abroad support details', prefs.abroadSupportDetails], ['Financial guarantor', label(GUARANTOR_LABELS, prefs.financialGuarantor)],
-    ['Available budget', prefs.projectBudget], ['City preference', label(CITY_LABELS, prefs.cityPreferenceType)],
-    ['Preferred city / university', prefs.preferredCityUniversity],
-  ]);
-  section('05  /  SERVICES', [ ['Services selected', list(data.services?.selected)], ['Note', data.services?.note] ]);
+  proposalSections(data).forEach(({ title, rows }, index) => section(`${String(index + 1).padStart(2, '0')}  /  ${title.toUpperCase()}`, rows));
   drawBrandFooter(doc);
   return doc;
 }

@@ -42,6 +42,7 @@ function emptyForm() {
     dueDate: '',
     paymentDate: '',
     purpose: [],
+    purposeComment: '',
     comment: '',
     exemptionReason: '',
     billingAddress: '',
@@ -76,6 +77,7 @@ export default function PaiementModal({
       dueDate: paiement.dueDate || '',
       paymentDate: paiement.paymentDate || '',
       purpose: paiement.purpose || [],
+      purposeComment: paiement.purposeComment || '',
       comment: paiement.comment || '',
       exemptionReason: paiement.exemptionReason || '',
       billingAddress: paiement.billingAddress || '',
@@ -123,6 +125,7 @@ export default function PaiementModal({
         dueDate: form.dueDate || null,
         paymentDate: form.paymentDate || null,
         purpose: form.purpose,
+        purposeComment: form.purposeComment,
         comment: form.comment,
         exemptionReason: form.exemptionReason,
         billingAddress: form.billingAddress,
@@ -303,6 +306,15 @@ export default function PaiementModal({
             </div>
           </Field>
 
+          <Field label="Commentaire du motif (affiché sur la facture)">
+            <input data-write=""
+              className={inputClass}
+              value={form.purposeComment}
+              onChange={set('purposeComment')}
+              placeholder="Précise le motif, avec ou sans Purpose sélectionné…"
+            />
+          </Field>
+
           {form.status === 'Exonéré' && (
             <Field label="Raison d'exonération">
               <textarea data-write=""
@@ -328,7 +340,7 @@ export default function PaiementModal({
               className={inputClass}
               value={form.comment}
               onChange={set('comment')}
-              placeholder="Notes internes…"
+              placeholder="Notes (reprises sur le reçu, pas sur la facture)…"
             />
           </Field>
 

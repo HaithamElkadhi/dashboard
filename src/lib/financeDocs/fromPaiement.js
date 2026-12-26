@@ -31,8 +31,11 @@ function invoicePaymentMethods(paiement, currency) {
     : { bankTransferItaly: true, bankTransferTunisia: false, other: false };
 }
 
-function purposeLabel(paiement) {
-  return (paiement.purpose || []).filter(Boolean).join(', ');
+// Selected purposes and/or the free-text comment. `paiement.comment` holds
+// staff notes, which must not reach the invoice, so it is never used here.
+export function purposeLabel(paiement) {
+  const purposes = (paiement.purpose || []).filter(Boolean).join(', ');
+  return [purposes, (paiement.purposeComment || '').trim()].filter(Boolean).join(' — ');
 }
 
 let itemSeq = 0;

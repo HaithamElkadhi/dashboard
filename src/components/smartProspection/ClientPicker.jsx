@@ -1,20 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { allocate, evenSplit } from '../../lib/smartProspection.js';
+import { choiceGroups, spreadEvenly, bookedReason } from '../../lib/smartProspection.js';
 
 const leadName = lead => [lead.firstName, lead.lastName].filter(Boolean).join(' ') || lead.phone;
-const numberClass = 'w-16 rounded-md border border-border bg-surface px-2 py-1 text-right text-sm focus:border-brand focus:outline-none';
-
-/** Leads chosen in each sub-list, then shared: first N to each agent, the rest waits. */
-export function pickedGroups(buckets, state, agents) {
-  const byAgent = new Map([...agents.map(agent => [agent.id, []]), [null, []]]);
-  for (const bucket of buckets) {
-    const row = state[bucket.key];
-    if (!row?.on) continue;
-    const ids = bucket.leads.filter(lead => !row.excluded.has(lead.id)).map(lead => lead.id);
-    for (const [id, agentId] of allocate(ids, agents.map(agent => [agent.id, row.counts[agent.id] || 0]))) byAgent.get(agentId).push(id);
-  }
-  return [...byAgent].filter(([, leadIds]) => leadIds.length).map(([agentId, leadIds]) => ({ agentId, leadIds }));
-}
+const selectClass = 'min-h-9 rounded-md border border-border bg-surface px-2 py-1 text-sm focus:border-brand focus:outline-none';
+const dayFr = value => value ? new Date(value).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', timeZone: 'Africa/Tunis' }) : '';
 
 /** Sends the chosen leads to the campaign in requests of at most 200 leads. */
 export async function sendGroups(api, campaignId, groups) {
@@ -32,84 +21,78 @@ export async function sendGroups(api, campaignId, groups) {
   return { attached, assigned };
 }
 
-// Sub-lists by status: tick the ones that join the campaign, then say how many go to each agent.
-export default function ClientPicker({ buckets, agents, current = new Map(), onChange }) {
-  const [state, setState] = useState({});
-  const [open, setOpen] = useState(null);
-  const row = key => state[key] || { on: false, excluded: new Set(), counts: {} };
-  const chosen = bucket => bucket.leads.filter(lead => !row(bucket.key).excluded.has(lead.id)).length;
-  const update = (key, change) => setState(previous => ({ ...previous, [key]: { ...row(key), ...change(row(key)) } }));
-  const groups = useMemo(() => pickedGroups(buckets, state, agents), [buckets, state, agents]);
+// Status tabs; each tab lists its prospects: tick who joins the campaign and pick who calls them.
+export default function ClientPicker({ buckets, agents, current = new Map(), booked = new Map(), onChange }) {
+  const [choice, setChoice] = useState(() => new Map());
+  const [tab, setTab] = useState(buckets[0]?.key || ''), [query, setQuery] = useState('');
+  const groups = useMemo(() => choiceGroups(choice), [choice]);
   const report = useRef(onChange); report.current = onChange;
   useEffect(() => { report.current(groups); }, [groups]);
+  useEffect(() => { if (!buckets.some(bucket => bucket.key === tab)) setTab(buckets[0]?.key || ''); }, [buckets, tab]);
+
+  const agentIds = agents.map(agent => agent.id);
+  // Who has how many (already held + chosen here), to keep the split even.
+  const load = () => { const counts = new Map(agentIds.map(id => [id, current.get(id) || 0])); for (const agentId of choice.values()) if (counts.has(agentId)) counts.set(agentId, counts.get(agentId) + 1); return counts; };
+  const pick = ids => setChoice(previous => { const next = new Map(previous); for (const [id, agentId] of spreadEvenly(ids.filter(id => !next.has(id)), agentIds, load())) next.set(id, agentId); return next; });
+  const drop = ids => setChoice(previous => { const next = new Map(previous); for (const id of ids) next.delete(id); return next; });
+  const assign = (id, agentId) => setChoice(previous => new Map(previous).set(id, agentId));
+  const resplit = ids => setChoice(previous => { const next = new Map(previous); for (const id of ids) next.delete(id);
+    const counts = new Map(agentIds.map(agentId => [agentId, current.get(agentId) || 0])); for (const agentId of next.values()) if (counts.has(agentId)) counts.set(agentId, counts.get(agentId) + 1);
+    for (const [id, agentId] of spreadEvenly(ids, agentIds, counts)) next.set(id, agentId); return next; });
 
   const total = buckets.reduce((sum, bucket) => sum + bucket.leads.length, 0);
-  const allOn = buckets.length > 0 && buckets.every(bucket => row(bucket.key).on);
-  const setCount = (bucket, agentId, value) => update(bucket.key, current => {
-    const others = agents.filter(agent => agent.id !== agentId).reduce((sum, agent) => sum + (current.counts[agent.id] || 0), 0);
-    const n = Math.max(0, Math.min(chosen(bucket) - others, Math.floor(Number(value) || 0)));
-    return { counts: { ...current.counts, [agentId]: n } };
-  });
-  const even = bucket => update(bucket.key, () => ({ on: true, counts: evenSplit(chosen(bucket), agents.map(agent => agent.id)) }));
-  const shareAll = () => setState(previous => Object.fromEntries(buckets.map(bucket => {
-    const current = previous[bucket.key] || { excluded: new Set() };
-    const count = bucket.leads.filter(lead => !current.excluded.has(lead.id)).length;
-    return [bucket.key, { ...current, on: true, counts: evenSplit(count, agents.map(agent => agent.id)) }];
-  })));
-  const waiting = groups.find(group => group.agentId === null)?.leadIds.length || 0;
-
   if (!total) return <p className="text-sm text-text-muted">Aucun client ouvert à ajouter pour cette source.</p>;
+  const bucket = buckets.find(item => item.key === tab) || buckets[0];
+  const words = query.trim().toLowerCase();
+  const shown = bucket.leads.filter(lead => !words || [leadName(lead), lead.phone, lead.city].join(' ').toLowerCase().includes(words));
+  const shownIds = shown.map(lead => lead.id), chosenHere = shownIds.filter(id => choice.has(id));
+  const allShown = shownIds.length > 0 && chosenHere.length === shownIds.length;
+  const countOf = agentId => groups.find(group => group.agentId === agentId)?.leadIds.length || 0;
+
   return <div className="space-y-3">
-    <div className="flex flex-wrap items-center gap-3">
-      <label className="flex items-center gap-2 text-sm font-medium text-text-strong">
-        <input type="checkbox" checked={allOn} onChange={() => setState(previous => Object.fromEntries(buckets.map(bucket => [bucket.key, { ...(previous[bucket.key] || { excluded: new Set(), counts: {} }), on: !allOn }])))} />
-        Tout sélectionner ({total} clients)
-      </label>
-      {agents.length > 0 && <button type="button" className="text-sm font-medium text-brand hover:underline" onClick={shareAll}>Tout répartir équitablement</button>}
+    <div role="tablist" aria-label="Statuts" className="flex flex-wrap gap-2">
+      {buckets.map(item => { const on = item.key === bucket.key, picked = item.leads.filter(lead => choice.has(lead.id)).length;
+        return <button key={item.key} type="button" role="tab" aria-selected={on} onClick={() => { setTab(item.key); setQuery(''); }}
+          className={`inline-flex min-h-10 items-center gap-2 rounded-full border px-3 text-sm ${on ? 'border-brand bg-brand text-white' : 'border-border bg-surface text-text-strong hover:bg-canvas'}`}>
+          {item.label}<span className={`rounded-full px-2 text-xs font-semibold ${on ? 'bg-white/20' : 'bg-canvas text-text-muted'}`}>{picked ? `${picked}/` : ''}{item.leads.length}</span>
+        </button>; })}
     </div>
-    <div className="overflow-x-auto rounded-lg border border-border">
-      <table className="w-full text-sm">
-        <thead className="bg-canvas text-xs uppercase text-text-muted"><tr>
-          <th className="px-3 py-2 text-left">Sous-liste</th><th className="px-2 py-2 text-right">Clients</th>
-          {agents.map(agent => <th key={agent.id} className="px-2 py-2 text-right">{agent.name}</th>)}
-          <th className="px-2 py-2 text-right">En attente</th><th />
-        </tr></thead>
-        <tbody>{buckets.map(bucket => { const r = row(bucket.key), n = chosen(bucket);
-          const given = agents.reduce((sum, agent) => sum + (r.counts[agent.id] || 0), 0);
-          return [<tr key={bucket.key} className={`border-t border-border ${r.on ? '' : 'text-text-muted'}`}>
-            <td className="px-3 py-2"><label className="flex items-center gap-2 font-medium"><input type="checkbox" checked={r.on} onChange={() => update(bucket.key, current => ({ on: !current.on }))} />{bucket.label}</label></td>
-            <td className="px-2 py-2 text-right">{n < bucket.leads.length ? `${n}/${bucket.leads.length}` : n}</td>
-            {agents.map(agent => <td key={agent.id} className="px-2 py-2 text-right">
-              <input type="number" min="0" aria-label={`${bucket.label} pour ${agent.name}`} className={numberClass} disabled={!r.on} value={r.counts[agent.id] || 0} onChange={event => setCount(bucket, agent.id, event.target.value)} />
-            </td>)}
-            <td className="px-2 py-2 text-right">{r.on ? n - given : '—'}</td>
-            <td className="whitespace-nowrap px-2 py-2 text-right">
-              {agents.length > 0 && <button type="button" className="mr-3 text-xs font-medium text-brand hover:underline" onClick={() => even(bucket)}>Égal</button>}
-              <button type="button" aria-expanded={open === bucket.key} className="text-xs font-medium text-brand hover:underline" onClick={() => setOpen(open === bucket.key ? null : bucket.key)}>{open === bucket.key ? 'Masquer' : 'Voir'}</button>
-            </td>
-          </tr>,
-          open === bucket.key && <tr key={`${bucket.key}-list`} className="border-t border-border bg-canvas/50"><td colSpan={agents.length + 4} className="px-3 py-2">
-            <div className="max-h-56 space-y-1 overflow-y-auto">
-              {bucket.leads.map(lead => <label key={lead.id} className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={!r.excluded.has(lead.id)} onChange={() => update(bucket.key, current => {
-                  const excluded = new Set(current.excluded);
-                  if (excluded.has(lead.id)) excluded.delete(lead.id); else excluded.add(lead.id);
-                  return { excluded, counts: {} };
-                })} />
-                <span className="font-medium text-text-strong">{leadName(lead)}</span>
-                <span className="text-xs text-text-muted">{[lead.phone, lead.city, lead.assignedTo && `→ ${lead.assignedTo}`].filter(Boolean).join(' · ')}</span>
-              </label>)}
-            </div>
-            <p className="mt-1 text-xs text-text-muted">Décocher un client remet les nombres de cette sous-liste à zéro.</p>
-          </td></tr>];
-        })}</tbody>
-      </table>
+
+    <div className="rounded-lg border border-border">
+      <div className="flex flex-wrap items-center gap-3 border-b border-border bg-canvas px-3 py-2">
+        <label className="flex items-center gap-2 text-sm font-medium text-text-strong">
+          <input type="checkbox" checked={allShown} onChange={() => (allShown ? drop(shownIds) : pick(shownIds))} />
+          Tout cocher ({shownIds.length})
+        </label>
+        {agents.length > 1 && chosenHere.length > 0 && <button type="button" className="text-sm font-medium text-brand hover:underline" onClick={() => resplit(chosenHere)}>Répartir équitablement</button>}
+        {bucket.leads.length > 8 && <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Rechercher nom, téléphone, ville" aria-label="Rechercher un prospect" className={`${selectClass} ml-auto w-56`} />}
+      </div>
+      <ul className="max-h-80 divide-y divide-border overflow-y-auto">
+        {shown.map(lead => { const on = choice.has(lead.id), last = lead.history?.[0];
+          return <li key={lead.id} className={`flex flex-wrap items-center gap-3 px-3 py-2 ${on ? 'bg-brand/5' : ''}`}>
+            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+              <input type="checkbox" checked={on} onChange={() => (on ? drop([lead.id]) : pick([lead.id]))} />
+              <span className="min-w-0">
+                <span className="flex items-center gap-2"><span className="truncate text-sm font-medium text-text-strong">{leadName(lead)}</span>
+                  {booked.has(lead.id) && <span title="Ce client ne sera pas dans la file d’appels : il a déjà un booking." className="flex-none rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">{bookedReason(booked.get(lead.id))}</span>}</span>
+                <span className="block truncate text-xs text-text-muted">{[lead.phone, lead.city, last && `dernier appel ${dayFr(last.at)} : ${last.label || [last.reachable, last.detail].filter(Boolean).join(' – ')}`, lead.assignedTo && `→ ${lead.assignedTo}`].filter(Boolean).join(' · ')}</span>
+              </span>
+            </label>
+            {on && (agents.length
+              ? <select aria-label={`Qui appelle ${leadName(lead)}`} className={selectClass} value={choice.get(lead.id) ?? ''} onChange={event => assign(lead.id, event.target.value || null)}>
+                {agents.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+                <option value="">En attente</option>
+              </select>
+              : <span className="text-xs text-text-muted">En attente</span>)}
+          </li>; })}
+        {!shown.length && <li className="px-3 py-4 text-sm text-text-muted">Aucun prospect ne correspond.</li>}
+      </ul>
     </div>
+
     <p className="text-sm text-text-muted">
-      {agents.map(agent => { const added = groups.find(group => group.agentId === agent.id)?.leadIds.length || 0;
-        return <span key={agent.id} className="mr-4"><strong className="text-text-strong">{agent.name}</strong> : {current.has(agent.id) ? `${current.get(agent.id)} + ` : ''}{added}</span>; })}
-      <span><strong className="text-text-strong">En attente</strong> : {waiting}</span>
+      <strong className="text-text-strong">{choice.size} client(s) choisis</strong>
+      {agents.map(agent => <span key={agent.id} className="ml-4"><strong className="text-text-strong">{agent.name}</strong> : {current.get(agent.id) ? `${current.get(agent.id)} + ` : ''}{countOf(agent.id)}</span>)}
+      {countOf(null) > 0 && <span className="ml-4"><strong className="text-text-strong">En attente</strong> : {countOf(null)}</span>}
     </p>
-    <p className="text-xs text-text-muted">Les premiers clients de chaque sous-liste (les plus récents) vont aux agents ; les autres entrent dans la campagne en attente et pourront être attribués plus tard.</p>
   </div>;
 }

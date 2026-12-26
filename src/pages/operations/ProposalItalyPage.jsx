@@ -1,17 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import Modal from '../../components/Modal.jsx';
-import ProposalHeader from '../../components/operations/proposalItaly/ProposalHeader.jsx';
-import StudentInfo from '../../components/operations/proposalItaly/StudentInfo.jsx';
-import ClientProfileSection from '../../components/operations/proposalItaly/ClientProfileSection.jsx';
-import StudyPreferencesSection from '../../components/operations/proposalItaly/StudyPreferencesSection.jsx';
-import FinancialSituationSection from '../../components/operations/proposalItaly/FinancialSituationSection.jsx';
-import ServicesSection from '../../components/operations/proposalItaly/ServicesSection.jsx';
+import StudentFileFields from '../../components/operations/orientationItaly/StudentFileFields.jsx';
+import StudentFileProgress from '../../components/operations/orientationItaly/StudentFileProgress.jsx';
 import ProspectSearchModal from '../../components/operations/proposalItaly/ProspectSearchModal.jsx';
 import { emptyProposalData } from '../../lib/proposalItaly/initialData.js';
 import { generateProposalItalyPDF } from '../../lib/proposalItaly/pdf.js';
 import { buildProposalEmailBody } from '../../lib/proposalItaly/emailBody.js';
-import { fetchProposalFromProspect, saveProposalToAirtable } from '../../lib/airtable.js';
+import { emptyOrientationData, orientationCompletion } from '../../lib/orientationItaly/orientationMapping.js';
+import { fetchOrientationFromProspect, saveOrientationToAirtable } from '../../lib/airtable.js';
 import {
   ArrowLeftIcon,
   CheckCircleIcon,
@@ -22,17 +19,10 @@ import {
   SearchIcon,
 } from '../../components/icons.jsx';
 
-const FORM_SECTIONS = [
-  { id: 'proposal-info', label: 'Proposal Info' },
-  { id: 'student-info', label: 'Student Info' },
-  { id: 'student-profile', label: 'Student Profile' },
-  { id: 'study-preferences', label: 'Study Preferences' },
-  { id: 'financial-situation', label: 'Financial Situation' },
-  { id: 'services', label: 'Services' },
-];
+const emptyPage = () => ({ ...emptyProposalData(), orientation: emptyOrientationData() });
 
 export default function ProposalItalyPage() {
-  const [data, setData] = useState(emptyProposalData);
+  const [data, setData] = useState(emptyPage);
   const [generating, setGenerating] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
@@ -49,17 +39,7 @@ export default function ProposalItalyPage() {
     subject: 'Your Study Proposal – Jeexpert',
   });
 
-  const updateData = (updates) => setData((prev) => ({ ...prev, ...updates }));
-
-  const completionChecks = [
-    Boolean(data.proposalDate),
-    Boolean(data.studentName && data.email),
-    Boolean(data.studentProfile.academicLevel || data.studentProfile.obtainedDiploma.length > 0),
-    Boolean(data.studyPreferences.targetDegreeLevel || data.studyPreferences.fieldOfStudyPrimary),
-    Boolean(data.studyPreferences.financingPlan || data.studyPreferences.projectBudget),
-    Boolean(data.services.selected.length > 0),
-  ];
-  const completedSections = completionChecks.filter(Boolean).length;
+  const completion = useMemo(() => orientationCompletion(data), [data]);
 
   const handleSaveAirtable = async () => {
     if (!data.studentName?.trim() || (!data.prospectRecordId && !data.email?.trim())) {
@@ -68,7 +48,7 @@ export default function ProposalItalyPage() {
     }
     setSavingAirtable(true);
     try {
-      const result = await saveProposalToAirtable(data);
+      const result = await saveOrientationToAirtable(data);
       setData((prev) => ({ ...prev, prospectRecordId: result.prospectRecordId }));
       window.alert(
         result.created
@@ -87,7 +67,7 @@ export default function ProposalItalyPage() {
     setSearchOpen(false);
     setLoadingProspect(true);
     try {
-      const loaded = await fetchProposalFromProspect(prospect.id);
+      const loaded = await fetchOrientationFromProspect(prospect.id);
       setData(loaded);
       setLoadedProspect(loaded.studentName || prospect.fullName);
     } catch (err) {
@@ -232,57 +212,12 @@ export default function ProposalItalyPage() {
           </p>
         )}
 
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-sm font-semibold text-text-strong">Proposal Progress</p>
-          <p className="text-xs text-text-muted">
-            {completedSections}/{FORM_SECTIONS.length} sections done
-          </p>
-        </div>
-        <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
-          {FORM_SECTIONS.map((section, idx) => (
-            <a
-              key={section.id}
-              href={`#${section.id}`}
-              className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
-                completionChecks[idx]
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                  : 'border-border bg-canvas text-text-muted'
-              }`}
-            >
-              {completionChecks[idx] ? <CheckCircleIcon size={12} /> : <span>{idx + 1}</span>}
-              {section.label}
-            </a>
-          ))}
-        </div>
+        <StudentFileProgress completion={completion} />
       </div>
 
-      <div className="mx-auto max-w-4xl space-y-6">
-        <div id="proposal-info">
-          <ProposalHeader data={data} onChange={updateData} />
-        </div>
-        <div id="student-info">
-          <StudentInfo data={data} onChange={updateData} />
-        </div>
-        <div id="student-profile">
-          <ClientProfileSection
-            data={data.studentProfile}
-            onChange={(studentProfile) => updateData({ studentProfile })}
-          />
-        </div>
-        <div id="study-preferences">
-          <StudyPreferencesSection
-            data={data.studyPreferences}
-            onChange={(studyPreferences) => updateData({ studyPreferences })}
-          />
-        </div>
-        <div id="financial-situation">
-          <FinancialSituationSection
-            data={data.studyPreferences}
-            onChange={(studyPreferences) => updateData({ studyPreferences })}
-          />
-        </div>
-        <div id="services">
-          <ServicesSection data={data.services} onChange={(services) => updateData({ services })} />
+      <div className="oi oiEmbed mx-auto max-w-4xl">
+        <div className="card">
+          <StudentFileFields data={data} setData={setData} missing={completion.missing} showNeeds={Boolean(loadedProspect)} />
         </div>
       </div>
 
@@ -337,7 +272,7 @@ export default function ProposalItalyPage() {
       {emailOpen && (
         <Modal
           title="Send proposal by email"
-          subtitle="Includes student info, profile, study preferences and services."
+          subtitle="Includes the whole student file, without the empty fields."
           onClose={() => setEmailOpen(false)}
         >
           <form onSubmit={handleSendEmail} className="space-y-4">

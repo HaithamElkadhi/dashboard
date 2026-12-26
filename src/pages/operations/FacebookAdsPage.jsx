@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { usePageRefreshRegistration } from '../../contexts/PageRefreshContext.jsx';
@@ -22,7 +22,7 @@ import ImportModal from '../../components/facebookAds/ImportModal.jsx';
 import EmailModal from '../../components/prospection/EmailModal.jsx';
 import CampaignsPanel, { smartProspectionApi } from '../../components/smartProspection/CampaignsPanel.jsx';
 import SmartSession from '../../components/smartProspection/SmartSession.jsx';
-import { tunisDay, isRunning } from '../../lib/smartProspection.js';
+import { tunisDay, tunisNow, isRunning, buildQueue } from '../../lib/smartProspection.js';
 
 async function facebookAdsApi(body) {
   const response = await fetch('/api/facebook-ads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -31,10 +31,20 @@ async function facebookAdsApi(body) {
   return result;
 }
 
-function LeadFields({ value, onChange, className }) {
+// `sources`: [[code, number of leads]] already in the CRM, offered in the Source field (a new code can still be typed).
+function LeadFields({ value, onChange, className, sources = [] }) {
   const set = key => event => onChange({ ...value, [key]: event.target.value });
+  const listId = useId();
+  const current = String(value.source ?? '').trim().toUpperCase();
   return <div className={className}>
-    <Field label="Source"><input className={`${inputClass} uppercase`} maxLength={20} placeholder="FB01" value={value.source ?? ''} onChange={set('source')} /></Field>
+    <Field label="Source">
+      <input className={`${inputClass} uppercase`} maxLength={20} placeholder="FB01" list={listId} autoComplete="off" value={value.source ?? ''} onChange={set('source')} />
+      <datalist id={listId}>{sources.map(([code, count]) => <option key={code} value={code}>{count} lead(s)</option>)}</datalist>
+      {sources.length > 0 && <div className="mt-1.5 flex flex-wrap gap-1.5" aria-label="Sources existantes">
+        {sources.slice(0, 8).map(([code]) => <button key={code} type="button" onClick={() => onChange({ ...value, source: code })}
+          className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${current === code ? 'border-brand bg-brand text-white' : 'border-border bg-canvas text-text-muted hover:text-text-strong'}`}>{code}</button>)}
+      </div>}
+    </Field>
     <Field label="Téléphone *"><input className={inputClass} type="tel" inputMode="tel" autoComplete="off" placeholder="+216 …" value={value.phone} onChange={set('phone')} required /></Field>
     <Field label="Nom"><input className={inputClass} value={value.lastName} onChange={set('lastName')} /></Field>
     <Field label="Prénom"><input className={inputClass} value={value.firstName} onChange={set('firstName')} /></Field>
@@ -128,6 +138,7 @@ export default function FacebookAdsPage() {
   const [editing, setEditing] = useState(null), [deleting, setDeleting] = useState(null), [busy, setBusy] = useState(false), [modalError, setModalError] = useState('');
   const [contacting, setContacting] = useState(null), [notice, setNotice] = useState('');
   const [booking, setBooking] = useState(null), [booked, setBooked] = useState(null);
+  const [bookingChoice, setBookingChoice] = useState(null); // CRM lead with no Students record: create the lead first, or book without it
   const [converting, setConverting] = useState(null), [converted, setConverted] = useState(null);
   const [emailFor, setEmailFor] = useState(null), [importing, setImporting] = useState(false);
   const [campaigns, setCampaigns] = useState([]), [view, setView] = useState('leads'); // 'leads' | 'campaigns' | 'session'
@@ -233,10 +244,17 @@ export default function FacebookAdsPage() {
     diplomas: lead.diplomas || [], studyFields: lead.studyFields || [], note: lead.note || '', status: lead.status || '' } }); };
   const setEditField = (key, value) => setEditing(previous => ({ ...previous, form: { ...previous.form, [key]: value } }));
   const label = lead => [lead.firstName, lead.lastName].filter(Boolean).join(' ') || lead.phone;
-  // Same booking form as the Bookings page, pre-filled from the Facebook lead.
+  // Same booking form as the Bookings page, pre-filled from the CRM lead and linked to its Students record,
+  // so a booking never adds a second lead: an existing student is linked, otherwise the lead is created first.
+  const bookingFor = (lead, student) => ({ studentName: label(lead), phone: lead.phone || '', email: lead.email || '', notes: 'Lead CRM', selected: { name: label(lead) },
+    prospect: { key: `prospect:${student.id}`, recordId: student.id, fullName: student.fullName || label(lead), badgeId: '', source: 'Prospect' } });
   const openBooking = lead => {
     setNotice(''); setBooked(null); setConverted(null);
-    setBooking(lead ? { studentName: [lead.firstName, lead.lastName].filter(Boolean).join(' '), phone: lead.phone || '', notes: 'Lead Facebook Ads' } : { notes: 'Lead Facebook Ads' });
+    if (!lead) { setBooking({ notes: 'Lead CRM' }); return; }
+    const full = leads.find(item => item.id === lead.id) || lead;
+    const studentId = full.convertedStudentId || findExistingStudent(full, studentIndex)?.student.id;
+    if (studentId) { setBooking(bookingFor(full, students.find(student => student.id === studentId) || { id: studentId })); return; }
+    setBookingChoice(full);
   };
 
   // Tabs: all leads first, then one per status, then leads without a status.
@@ -258,8 +276,22 @@ export default function FacebookAdsPage() {
     const match = matchOf(lead);
     return [lead.id, { booked: match.bookings.length > 0, converted: !!(lead.convertedStudentId || match.existing) }];
   })), [leads, matchOf]);
-  const myCampaign = useMemo(() => campaigns.find(campaign => isRunning(campaign) && campaign.agents.some(agent => agent.id === user?.id)), [campaigns, user]);
-  const bookedIds = useMemo(() => new Set([...flags].filter(([, flag]) => flag.booked).map(([id]) => id)), [flags]);
+  // Running campaigns that include the signed-in user; the session works on the first one.
+  const myCampaigns = useMemo(() => campaigns.filter(campaign => isRunning(campaign) && campaign.agents.some(agent => agent.id === user?.id)), [campaigns, user]);
+  // Leads with a booking that is not cancelled → their latest booking. Smart Prospection keeps them out of the queue and says why.
+  const bookedIds = useMemo(() => new Map(leads.flatMap(lead => {
+    if (!flags.get(lead.id)?.booked) return [];
+    const live = matchOf(lead).bookings.find(booking => booking.bookingStatus !== 'Cancelled');
+    return live ? [[lead.id, live]] : [];
+  })), [leads, flags, matchOf]);
+  // Leads waiting in my queue for each of my campaigns.
+  const myQueueSizes = useMemo(() => new Map(myCampaigns.map(campaign => [campaign.id, buildQueue(leads.filter(lead => lead.source === campaign.source), {
+    agent: { id: user?.id, name: user?.displayName }, now: tunisNow(), nowMs: Date.now(), booked: bookedIds,
+    agentNames: new Set(campaign.agents.map(agent => agent.name)), includeRecalls: campaign.includeRecalls,
+  }).length])), [myCampaigns, leads, user, bookedIds]);
+  // The campaign the agent picked, else the first one with someone to call.
+  const [sessionCampaignId, setSessionCampaignId] = useState('');
+  const myCampaign = myCampaigns.find(campaign => campaign.id === sessionCampaignId) || myCampaigns.find(campaign => myQueueSizes.get(campaign.id)) || myCampaigns[0];
   // Bookings created today (Tunis) on each agent's assigned leads.
   const bookedTodayByAgent = useMemo(() => {
     const today = tunisDay(new Date().toISOString()), counts = new Map();
@@ -334,13 +366,17 @@ export default function FacebookAdsPage() {
     </div>
 
     {(user?.isAdmin || (canWrite && myCampaign)) && <div role="tablist" aria-label="Vue du CRM" className="flex flex-wrap gap-1 rounded-xl bg-canvas p-1">
-      {[['leads', 'Leads', true], ['campaigns', `Campagnes${campaigns.length ? ` (${campaigns.length})` : ''}`, user?.isAdmin], ['session', 'Ma prospection ▶', canWrite && myCampaign]]
+      {[['leads', 'Leads', true], ['campaigns', `Campagnes${campaigns.length ? ` (${campaigns.length})` : ''}`, user?.isAdmin], ['session', `Ma prospection (${myCampaigns.length})`, canWrite && myCampaign]]
         .filter(([, , shown]) => shown).map(([id, text]) => <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => { setNotice(''); setView(id); }}
           className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${view === id ? 'bg-surface text-brand shadow-sm' : 'text-text-muted hover:text-text-strong'}`}>{text}</button>)}
     </div>}
 
-    {view === 'session' && myCampaign ? <SmartSession campaign={myCampaign} leads={leads} booked={bookedIds} bookedToday={bookedTodayByAgent.get(user.id) || 0} currentUser={user}
-      notice={booked && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Booking créé pour {booked.studentName || 'ce lead'}. <Link to={`/bookings?booking=${booked.id}`} className="font-medium underline">Voir le booking</Link></p>}
+    {view === 'session' && myCampaign ? <SmartSession key={myCampaign.id} campaign={myCampaign} campaigns={myCampaigns} queueSizes={myQueueSizes} onSwitchCampaign={setSessionCampaignId} leads={leads} booked={bookedIds} bookedToday={bookedTodayByAgent.get(user.id) || 0} currentUser={user}
+      notice={<>
+        {booked && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Booking créé pour {booked.studentName || 'ce lead'}. <Link to={`/bookings?booking=${booked.id}`} className="font-medium underline">Voir le booking</Link></p>}
+        {converted && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{converted.name} ajouté comme lead dans Students.{converted.id && <> <Link to={`/prospects?open=${converted.id}`} className="font-medium underline">Voir la fiche</Link></>}</p>}
+      </>}
+      canConvert={lead => !convertBlocked(lead)} onConvert={lead => { setBooked(null); setConverted(null); setConverting({ ...leads.find(item => item.id === lead.id), ...lead }); }}
       onRefresh={refreshSession}
       onLeadSaved={({ lead, call }) => setLeads(previous => previous.map(item => item.id === lead.id ? { ...lead, history: [call, ...(item.history || [])] } : item))}
       onBook={openBooking} onWhatsApp={setWhatsappFor} onClose={() => setView('leads')} />
@@ -463,16 +499,17 @@ export default function FacebookAdsPage() {
     </Modal>}
     {adding && <Modal title="Ajouter un lead" onClose={() => { if (!saving) setAdding(false); }}>
       <form onSubmit={register} className="space-y-4" noValidate>
-        <LeadFields className="grid grid-cols-1 gap-3 sm:grid-cols-2" value={form} onChange={setForm} />
+        <LeadFields className="grid grid-cols-1 gap-3 sm:grid-cols-2" sources={sources} value={form} onChange={setForm} />
         <ErrorMessage>{formError}</ErrorMessage>
         <div className="flex justify-end gap-2"><button type="button" className={buttonClass} disabled={saving} onClick={() => setAdding(false)}>Annuler</button><button type="submit" className={primaryClass} disabled={saving}>{saving ? 'Enregistrement…' : 'Enregistrer'}</button></div>
       </form>
     </Modal>}
-    {converting && <AddLeadModal title="Convertir en lead" initial={facebookLeadToLeadForm(converting)} onClose={() => setConverting(null)}
+    {converting && <AddLeadModal title={converting.thenBook ? 'Créer le lead avant le booking' : 'Convertir en lead'} initial={facebookLeadToLeadForm(converting)} onClose={() => setConverting(null)}
       onSaved={async id => {
         const source = converting;
         setConverted({ id, name: label(source) }); setConverting(null);
         if (!id) return;
+        if (source.thenBook) setBooking(bookingFor(source, { id, fullName: label(source) }));
         try {
           const { lead } = await facebookAdsApi({ action: 'converted', id: source.id, studentId: id });
           setLeads(previous => previous.map(item => item.id === lead.id ? { ...lead, history: item.history } : item));
@@ -480,15 +517,31 @@ export default function FacebookAdsPage() {
       }} />}
     {emailFor && <EmailModal endpoint="/api/facebook-ads" lead={{ ...emailFor, name: label(emailFor) }} onClose={() => setEmailFor(null)} />}
     {importing && <ImportModal onClose={() => setImporting(false)} onImported={created => setLeads(previous => [...created.map(lead => ({ ...lead, history: [] })), ...previous])} />}
+    {bookingChoice && <Modal title="Booking pour un prospect CRM" subtitle={`${label(bookingChoice)} · ${bookingChoice.phone}`} onClose={() => setBookingChoice(null)}>
+      <div className="space-y-3">
+        <p className="text-sm text-text-muted">Ce prospect n’existe pas encore dans Students.</p>
+        <button type="button" className="block w-full rounded-xl border border-border p-4 text-left hover:bg-canvas"
+          onClick={() => { const lead = bookingChoice; setBookingChoice(null); setConverting({ ...lead, thenBook: true }); }}>
+          <span className="block font-semibold text-text-strong">Créer le lead puis booker</span>
+          <span className="mt-1 block text-sm text-text-muted">Le prospect est ajouté dans Students et le booking lui est lié. Conseillé s’il est intéressé.</span>
+        </button>
+        <button type="button" className="block w-full rounded-xl border border-border p-4 text-left hover:bg-canvas"
+          onClick={() => { const lead = bookingChoice; setBookingChoice(null); setBooking({ studentName: label(lead), phone: lead.phone || '', email: lead.email || '', notes: 'Prospect CRM (pas encore dans Students)', selected: { name: label(lead), note: 'Prospect CRM, sans fiche Students' } }); }}>
+          <span className="block font-semibold text-text-strong">Booker sans créer de lead</span>
+          <span className="mt-1 block text-sm text-text-muted">Le booking garde le nom et le téléphone, sans fiche Students. Le CRM le reconnaît quand même comme booké.</span>
+        </button>
+      </div>
+    </Modal>}
     {booking && <QuickBookingModal initial={booking} onClose={() => setBooking(null)} onCreated={created => setBooked(created)} />}
-    {contacting && <ContactModal lead={contacting} currentUser={user} onClose={() => setContacting(null)} onSaved={({ lead, call, task }) => {
+    {contacting && <ContactModal lead={contacting} currentUser={user} canConvert={lead => !convertBlocked(lead)} onClose={() => setContacting(null)} onSaved={({ lead, call, task }, { convert } = {}) => {
       setLeads(previous => previous.map(item => item.id === lead.id ? { ...lead, history: [call, ...(item.history || [])] } : item));
       setContacting(null);
+      if (convert) { setBooked(null); setConverted(null); setConverting({ ...lead, history: [call, ...(contacting.history || [])] }); }
       setNotice(task ? `Contact enregistré. Tâche « ${task.title} » ajoutée dans Rappel pour ${task.assignee}.` : `Contact enregistré : ${lead.lastContact}.`);
     }} />}
     {editing && <Modal title="Modifier le lead" size="lg" onClose={() => { if (!busy) setEditing(null); }}>
       <form onSubmit={saveEdit} className="space-y-4" noValidate>
-        <LeadFields className="grid grid-cols-1 gap-3 sm:grid-cols-2" value={editing.form} onChange={next => setEditing(previous => ({ ...previous, form: next }))} />
+        <LeadFields className="grid grid-cols-1 gap-3 sm:grid-cols-2" sources={sources} value={editing.form} onChange={next => setEditing(previous => ({ ...previous, form: next }))} />
         <CheckGroup legend="Diplômes" options={DIPLOMAS} value={editing.form.diplomas} onChange={value => setEditField('diplomas', value)} />
         <CheckGroup legend="Domaine d’étude" options={STUDY_FIELDS} value={editing.form.studyFields} onChange={value => setEditField('studyFields', value)} />
         <Field label="Note"><textarea className={`${inputClass} min-h-24`} value={editing.form.note} onChange={event => setEditField('note', event.target.value)} /></Field>

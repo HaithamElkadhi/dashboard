@@ -1,9 +1,10 @@
 import { formatInvoiceTotals } from './mailingInvoiceTotals.js';
 import { PF } from './config.js';
 import { ONBOARDING_HTML } from './mailingTemplates/onboardingHtml.js';
-import { ONBOARDING_DEFAULT_ATTACHMENTS } from './mailingAttachments.js';
+import { ADMISSION_DEFAULT_ATTACHMENTS, ONBOARDING_DEFAULT_ATTACHMENTS } from './mailingAttachments.js';
 
 export const ONBOARDING_TEMPLATE_ID = 'system-onboarding';
+export const ONBOARDING_TEXT_TEMPLATE_ID = 'system-onboarding-text';
 const ONBOARDING_TEXT = `Bonjour {{prenom_etudiant}} {{nom_etudiant}},
 
 Bienvenue chez JEEXPERT ! Nous sommes heureux de vous accompagner dans votre projet d’études en Italie.
@@ -36,10 +37,101 @@ contact@jeexpert-study.com · https://www.jeexpert-study.com
 WhatsApp Italie : +39 352 088 0880
 Bureau Tunisie : Bureau 3/4, 11 Avenue Habib Thameur, 1000 Tunis
 Jeexpert Team - +393520880880`;
+// Welcome email written like a personal message: sent as text only (no HTML
+// part, no logo) so it doesn't look like marketing.
+// The steps repeat the attached general conditions (articles 2, 4, 6 and 10): update both together.
+const ONBOARDING_PLAIN_TEXT = `Bonjour {{prenom_etudiant}},
+
+Bienvenue chez JEEXPERT ! Votre projet d’études en Italie nous tient à cœur, et nous sommes ravis de vous accompagner : orientation, admission dans une université publique, bourse, visa et installation sur place.
+
+Pour démarrer, deux étapes suffisent :
+
+1. Lisez les conditions générales jointes. Elles expliquent nos services, le tarif et les engagements de chacun. Ce document est à consulter : vous n’avez rien à signer dessus.
+2. Effectuez votre premier paiement en suivant les instructions de la facture :
+   - Motif : {{formule}}
+   - Montant : {{montant_avec_devise}}
+   - Échéance : {{date_echeance}}
+
+Dès que votre paiement est confirmé, nous lançons votre accompagnement. Un manager dédié suit votre dossier et vous propose des formations adaptées à votre profil. Aucune candidature n’est déposée sans votre accord écrit.
+
+Nous préparons chaque dossier avec soin, mais les décisions d’admission, de bourse et de visa appartiennent aux universités, aux organismes de bourse et au consulat.
+
+Vos documents en pièces jointes
+
+- Conditions générales (français et arabe)
+- Facture du premier paiement
+- Présentation de nos services
+
+Une question ? Nous sommes là pour vous aider.
+
+- E-mail : contact@jeexpert-study.com
+- WhatsApp Tunisie : +216 50 511 915
+- WhatsApp Italie : +39 352 088 0880
+- Rendez-vous : https://book.jeexpert.com/
+
+Merci pour votre confiance et à très bientôt,
+
+L’équipe JEEXPERT
+www.jeexpert-study.com
+Bureau 3/4, 11 Avenue Habib Thameur, 1000 Tunis`;
+// Only the documents this email lists; the invoice is ticked for each student.
+const ONBOARDING_TEXT_ATTACHMENTS = Object.freeze(ONBOARDING_DEFAULT_ATTACHMENTS.filter(file => file.systemFile !== 'onboarding-manual'));
+export const ADMISSION_TEMPLATE_ID = 'system-admission-documents';
+// Always sent with the student's own list, saved in "Documents requis". The 40 DT
+// price repeats article 9 of the general conditions: update both together.
+const ADMISSION_TEXT = `Bonjour {{prenom_etudiant}},
+
+Voici comment préparer vos documents pour votre admission en Italie, en 4 étapes.
+
+1. Réunissez vos documents
+
+Votre liste personnelle est en pièce jointe. Commencez par les documents marqués « Urgent ».
+
+2. Faites la moussadaka de vos diplômes et relevés de notes
+
+La moussadaka est l’authentification de vos documents par l’organisme qui les a délivrés. Le guide joint vous indique où aller et quoi apporter. Faites ensuite des copies conformes à la municipalité.
+
+3. Apostille et traduction en italien : choisissez votre option
+
+Option A : vous le faites vous-même
+Faites l’apostille chez un notaire, puis la traduction chez un traducteur assermenté. La liste des traducteurs est jointe.
+
+Option B : nous le faisons pour vous
+Après la moussadaka, déposez vos copies conformes à notre bureau. Nous nous occupons de l’apostille et de la traduction.
+Prix : 40 DT par document.
+
+4. Remettez-nous tous vos documents
+
+Quand tout est prêt, envoyez-nous tous vos documents en une seule fois par WhatsApp, ou apportez-les à notre bureau.
+
+- WhatsApp Tunisie : +216 50 511 915
+- WhatsApp Italie : +39 352 088 0880
+- Notre adresse : Bureau 3/4, 11 Avenue Habib Thameur, 1000 Tunis
+- Rendez-vous : https://book.jeexpert.com/
+
+Une question ? Écrivez-nous par WhatsApp ou à contact@jeexpert-study.com.
+
+Vos documents en pièces jointes
+
+- Votre liste de documents pour l’admission
+- Guide de la moussadaka
+- Liste des traducteurs assermentés en italien
+
+À très bientôt,
+
+L’équipe JEEXPERT
+www.jeexpert-study.com`;
 export const SYSTEM_MAIL_TEMPLATES = Object.freeze([Object.freeze({
   id: ONBOARDING_TEMPLATE_ID, system: true, name: 'Bienvenue / Onboarding JEEXPERT',
   subject: 'Bienvenue chez JEEXPERT — {{fullName}}', body: ONBOARDING_TEXT, cc: '', fromKey: 'contact', attachments: ONBOARDING_DEFAULT_ATTACHMENTS,
+}), Object.freeze({
+  id: ONBOARDING_TEXT_TEMPLATE_ID, system: true, plainText: true, name: 'Votre dossier Italie : conditions et facture',
+  subject: 'Votre dossier Italie : conditions et facture', body: ONBOARDING_PLAIN_TEXT, cc: '', fromKey: 'contact', attachments: ONBOARDING_TEXT_ATTACHMENTS,
+}), Object.freeze({
+  id: ADMISSION_TEMPLATE_ID, system: true, plainText: true, admissionList: true, name: 'Votre dossier Italie : documents d’admission',
+  subject: 'Votre dossier Italie : documents d’admission', body: ADMISSION_TEXT, cc: '', fromKey: 'contact', attachments: ADMISSION_DEFAULT_ATTACHMENTS,
 })]);
+export const findSystemTemplate = id => SYSTEM_MAIL_TEMPLATES.find(template => template.id === id) || null;
 
 export function normalizeMailingStudent(record) {
   const fields = record.fields || {};
@@ -77,7 +169,9 @@ export function validateOnboardingVariables(value) {
 }
 
 const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
-export function renderOnboarding({ student = {}, variables = {}, logoSrc = 'cid:jeexpert-logo' }) {
+// `html` is null for a plain-text template.
+export function renderOnboarding({ student = {}, variables = {}, logoSrc = 'cid:jeexpert-logo', templateId = ONBOARDING_TEMPLATE_ID }) {
+  const template = findSystemTemplate(templateId);
   const date = /^\d{4}-\d{2}-\d{2}$/.test(variables.date_echeance || '') ? variables.date_echeance.split('-').reverse().join('/') : 'À compléter';
   const amount = String(variables.montant_a_payer || '').replace(/\s/g, '').replace(',', '.');
   const values = {
@@ -88,7 +182,7 @@ export function renderOnboarding({ student = {}, variables = {}, logoSrc = 'cid:
   };
   const replace = (source, html) => source.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, key) => html ? escapeHtml(values[key] ?? '') : values[key] ?? '');
   return {
-    html: replace(ONBOARDING_HTML, true).replace('cid:jeexpert-logo', escapeHtml(logoSrc)),
-    text: replace(ONBOARDING_TEXT, false), variables: values,
+    html: template.plainText ? null : replace(ONBOARDING_HTML, true).replace('cid:jeexpert-logo', escapeHtml(logoSrc)),
+    text: replace(template.body, false), variables: values,
   };
 }

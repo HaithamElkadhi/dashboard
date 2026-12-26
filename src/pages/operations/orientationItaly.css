@@ -2,6 +2,8 @@
    scoped under .oi so nothing leaks into the rest of the dashboard. */
 .oi{--bg:#F3F7FA;--card:#FFFFFF;--ink:#23384C;--head:#06284A;--muted:#5A6E82;--line:#D9E3EC;--navy:#06284A;--azure:#66C6EE;--btn:#06284A;--btnInk:#FFFFFF;--ok:#217A50;--warn:#966000;--bad:#B83232;--okBg:#E6F4EC;--warnBg:#FBF1DC;--badBg:#FBE7E7;--tint:#EEF8FD;
   background:var(--bg);color:var(--ink);font:15px/1.5 Poppins,system-ui,sans-serif;overflow-x:clip;min-height:100%}
+/* student file shown inside the Proposal */
+.oi.oiEmbed{background:transparent;min-height:0;overflow-x:visible}
 .oi *{box-sizing:border-box;min-width:0}
 .oi h1,.oi h2,.oi h3{color:var(--head);font-weight:600;margin:0;line-height:1.15;text-wrap:balance}
 .oi button,.oi input,.oi select,.oi textarea{font:inherit;color:inherit}

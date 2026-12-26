@@ -11,6 +11,7 @@ const cleanAgents = agents => (Array.isArray(agents) ? agents : [])
     id: agent.id, name: String(agent.name || '').trim().slice(0, 100),
     ...(agent.goalCalls !== undefined && agent.goalCalls !== '' ? { goalCalls: Number(agent.goalCalls) } : {}),
     ...(agent.goalInterested !== undefined && agent.goalInterested !== '' ? { goalInterested: Number(agent.goalInterested) } : {}),
+    ...(agent.goalBooked !== undefined && agent.goalBooked !== '' ? { goalBooked: Number(agent.goalBooked) } : {}),
   }))
   .filter((agent, index, list) => list.findIndex(other => other.id === agent.id) === index);
 const WAITING = Symbol('waiting');

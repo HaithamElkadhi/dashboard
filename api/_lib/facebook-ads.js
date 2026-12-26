@@ -5,7 +5,7 @@ import { RAPPEL_LIST } from '../../src/lib/teamLists.js';
 import {
   FACEBOOK_ADS_BASE, FACEBOOK_ADS_TABLE, FACEBOOK_ADS_FIELDS as F, FACEBOOK_CALLS_TABLE, FACEBOOK_CALL_FIELDS as C,
   normalizeFacebookInput, normalizeSource, facebookLeadError, facebookLeadFromRecord, phoneKey,
-  contactError, contactLabel, leadDisplayName, callFromRecord, profileFromInput, profileExtrasError,
+  contactError, contactLabel, leadDisplayName, callFromRecord, profileFromInput, profileExtrasError, recallTask,
 } from '../../src/lib/facebookAds.js';
 import { CAMPAIGNS_TABLE, campaignFromRecord, isOpenLead, pickAssignee } from '../../src/lib/smartProspection.js';
 
@@ -25,11 +25,11 @@ async function activeUsers(env) {
 
 // The recall task lives in the caller's planner, in the team-wide Rappel list,
 // assigned to the chosen person (the same model as Standup tasks).
-async function addRecallTask(user, { title, due, notes, assignee }, env) {
+async function addRecallTask(user, { title, due, notes, assignee, pri = 0 }, env) {
   return serializeWrite(user.id, async () => {
     const states = await plannerRecords(env);
     const previous = states.get(user.id) || emptyState();
-    const task = newTask({ title, listId: RAPPEL_LIST, due, pri: 0, notes, assignee: assignee === user.id ? null : assignee });
+    const task = newTask({ title, listId: RAPPEL_LIST, due, pri, notes, assignee: assignee === user.id ? null : assignee });
     await savePlanner(user.id, { ...previous, tasks: [...previous.tasks, task], updated: Math.max(Date.now(), (previous.updated || 0) + 1) }, env);
     return task;
   });
@@ -85,6 +85,7 @@ export default async function facebookAds(req, res, env = process.env) {
     if (req.method === 'GET') {
       if (new URL(req.url, 'http://internal').searchParams.has('users')) return res.json({ users: await activeUsers(env) });
       if (new URL(req.url, 'http://internal').searchParams.has('senders')) return res.json({ senders: Object.entries(senders).filter(([, address]) => address).map(([key, address]) => ({ key, address })) });
+      if (new URL(req.url, 'http://internal').searchParams.has('sources')) return res.json({ sources: Object.fromEntries((await list()).filter(lead => lead.convertedStudentId).map(lead => [lead.convertedStudentId, lead.source])) });
       const [leads, calls] = await Promise.all([list(), listRecords(FACEBOOK_CALLS_TABLE)]);
       const history = new Map();
       for (const call of calls.map(callFromRecord)) {
@@ -151,7 +152,8 @@ export default async function facebookAds(req, res, env = process.env) {
       return res.json({ lead: facebookLeadFromRecord(result.records[0]) });
     }
     if (body.action === 'contact') {
-      const outcome = { reachable: body.reachable, detail: body.detail, recallDate: body.recallDate, recallTime: body.recallTime, assignee: body.assignee };
+      const outcome = { reachable: body.reachable, detail: body.detail, recallDate: body.recallDate, recallTime: body.recallTime, assignee: body.assignee,
+        recallReason: body.recallReason, recallNote: typeof body.recallNote === 'string' ? body.recallNote.trim() : '' };
       const invalid = contactError(outcome);
       if (invalid) throw authError(400, invalid);
       const talk = outcome.detail === 'Disponible pour parler';
@@ -179,7 +181,8 @@ export default async function facebookAds(req, res, env = process.env) {
         ...(lead.campaignId ? { [C.campaignId]: lead.campaignId } : {}),
         ...(['Téléphone', 'WhatsApp'].includes(body.channel) ? { [C.channel]: body.channel } : {}),
         ...(profile ? { [C.status]: profile.status, [C.note]: profile.note } : {}),
-        ...(recall ? { [C.recallDate]: outcome.recallDate, [C.recallTime]: outcome.recallTime, [C.recallAssignee]: assigneeName } : {}),
+        ...(recall ? { [C.recallDate]: outcome.recallDate, [C.recallTime]: outcome.recallTime, [C.recallAssignee]: assigneeName,
+          [C.note]: [`Motif : ${outcome.recallReason}`, outcome.recallNote].filter(Boolean).join('\n') } : {}),
       } }] }));
       const updated = await queued(() => request(FACEBOOK_ADS_TABLE, 'PATCH', { typecast: false, returnFieldsByFieldId: true,
         records: [{ id: lead.id, fields: { [F.lastContact]: label, [F.lastContactAt]: now,
@@ -187,8 +190,9 @@ export default async function facebookAds(req, res, env = process.env) {
             [F.diplomas]: profile.diplomas, [F.studyFields]: profile.studyFields, [F.status]: profile.status, [F.note]: profile.note } : {}) } }] }));
       let task = null;
       if (recall) {
-        const notes = [`Rappel prévu à ${outcome.recallTime}`, `Facebook Ads Prospection — ${lead.phone}`, lead.city && `Ville : ${lead.city}`, `Contacté par ${user.displayName}`].filter(Boolean).join('\n');
-        task = await addRecallTask(user, { title: `Rappeler ${name || lead.phone} à ${outcome.recallTime} – ${lead.phone}`, due: outcome.recallDate, notes, assignee: outcome.assignee }, env);
+        const fields = recallTask({ name, phone: lead.phone, city: lead.city, source: lead.source, time: outcome.recallTime,
+          reason: outcome.recallReason, note: outcome.recallNote, calledBy: user.displayName });
+        task = await addRecallTask(user, { ...fields, due: outcome.recallDate, assignee: outcome.assignee }, env);
       }
       return res.json({ lead: facebookLeadFromRecord(updated.records[0]), call: callFromRecord(saved.records[0]), task: task && { id: task.id, title: task.title, due: task.due, assignee: assigneeName } });
     }

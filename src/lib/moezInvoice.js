@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { formatMoney } from './format.js';
 import { computeMoezAmount } from './airtable.js';
+import { purposeLabel } from './financeDocs/fromPaiement.js';
 
 export const MOEZ_INVOICE_SCOPES = [
   { key: 'all', label: 'Toutes' },
@@ -123,7 +124,7 @@ export function generateMoezInvoice(paiements, scope) {
   const body = rows.map((p) => [
     p.reference || '—',
     p.fullName || '—',
-    (p.purpose || []).join(', ') || '—',
+    purposeLabel(p) || '—',
     pdfMoney(p.amount, p.currency),
     `${p.taxe || 0}%`,
     pdfMoney(p.netARecevoir, p.currency),

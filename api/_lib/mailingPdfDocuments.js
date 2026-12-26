@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises';
-import { normalizeProposalRecord } from '../../src/lib/airtable.js';
+import { orientationDataFromRecord } from '../../src/lib/airtable.js';
 import { FIN, PF } from '../../src/lib/config.js';
 import { buildProposalItalyPdf } from '../../src/lib/proposalItaly/pdf.js';
+import { buildAdmissionDocumentsPdf } from '../../src/lib/admissionDocumentsPdf.js';
+import { admissionSelection } from '../../src/lib/mailingStudentAttachments.js';
 import { buildInvoicePdf, invoiceFilename } from '../../src/lib/financeDocs/invoicePdf.js';
 import { invoiceFromPaiement } from '../../src/lib/financeDocs/fromPaiement.js';
 import { buildDocFilename } from '../../src/lib/financeDocs/constants.js';
@@ -22,11 +24,15 @@ const first = value => String(array(value)[0] || '');
 const attachment = (doc, filename) => ({ filename, content: Buffer.from(doc.output('arraybuffer')).toString('base64') });
 
 export async function buildMailingProposal(record) {
-  const data = normalizeProposalRecord(record);
+  const data = orientationDataFromRecord(record);
   const doc = await buildProposalItalyPdf(data, { assetLoader });
   return attachment(doc, buildDocFilename('Proposal', {
     clientName: data.studentName, reference: record.id, date: data.proposalDate,
   }));
+}
+
+export async function buildMailingAdmissionList(record, filename) {
+  return attachment(await buildAdmissionDocumentsPdf({ fullName: record.fields?.[PF.fullName] }, admissionSelection(record), { assetLoader }), filename);
 }
 
 // Caller validates access and the payment's prospect record link before building.
@@ -42,6 +48,7 @@ export async function buildMailingInvoice(paymentRecord, studentRecord) {
     email: student[PF.email] || first(f[FIN.email]),
     billingAddress: f[FIN.billingAddress] || '',
     purpose: array(f[FIN.purpose]),
+    purposeComment: f[FIN.purposeComment] || '',
     amount: Number.isFinite(amount) ? amount : 0,
     paymentMethod: f[FIN.paymentMethod] || '',
   });

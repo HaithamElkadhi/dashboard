@@ -96,6 +96,8 @@ export default function BookingFormModal({
   const [confirmBy, setConfirmBy] = useState({ email: true, whatsapp: true });
   const inPerson = mode === BOOKING_MODE_IN_PERSON;
   const [form, setForm] = useState(() => ({ ...emptyForm(statuses, meetingTypes), ...initial }));
+  // Opened from a person (CRM row): show them as already selected instead of the search; « Changer » brings the search back.
+  const [picking, setPicking] = useState(() => !initial?.selected);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
 
@@ -205,6 +207,16 @@ export default function BookingFormModal({
           <ModeChoice onPick={setMode} />
         ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
+          {!picking ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-3">
+              <div className="min-w-0">
+                <span className="block text-xs font-medium uppercase tracking-wide text-emerald-800">Personne sélectionnée</span>
+                <span className="block font-semibold text-text-strong">{form.studentName || initial.selected.name}</span>
+                <span className="block text-sm text-text-muted">{[form.phone, form.prospect ? 'Lié à sa fiche Students' : initial.selected.note].filter(Boolean).join(' · ')}</span>
+              </div>
+              <button type="button" className="text-sm font-medium text-text-muted underline-offset-2 hover:underline" onClick={() => setPicking(true)}>Changer</button>
+            </div>
+          ) : (
           <Field label="Prospect lié">
             <ProspectPicker
               people={people}
@@ -222,6 +234,7 @@ export default function BookingFormModal({
               }}
             />
           </Field>
+          )}
 
           <Field label="Nom étudiant" required>
             <input data-write=""

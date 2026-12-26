@@ -150,7 +150,7 @@ export default function PreparationTimeline({ prospect, onOpenRequired, onUpdate
               {index === 2 && (
                 documentsConfigured ? <p className="mt-2 text-sm font-medium text-emerald-800">Liste des documents renseignée · {checklist.count} pièces</p>
                   : checklistError ? <p role="alert" className="mt-2 text-sm text-red-700">Vérification indisponible. <button type="button" className="min-h-11 rounded underline" onClick={() => setRevision(value => value + 1)}>Réessayer</button></p>
-                  : checklist?.id === prospect.id ? <p className="mt-2 text-sm text-text-muted">Liste des documents à renseigner dans « Required document ».</p>
+                  : checklist?.id === prospect.id ? <p className="mt-2 text-sm text-text-muted">Liste des documents à cocher dans « Documents requis ».</p>
                   : <p role="status" className="mt-2 text-sm text-text-muted">Vérification de la liste des documents…</p>
               )}
               {index === 3 && (

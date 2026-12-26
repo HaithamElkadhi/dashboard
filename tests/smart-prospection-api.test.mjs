@@ -70,7 +70,7 @@ test('a second active campaign on the same source is refused', async () => {
 
 test('creating a campaign assigns no lead by itself and keeps agent goals', async () => {
   const writes = mock({ leads: [leadRecord('recL1AAAAAAAAAAAA'), leadRecord('recL2AAAAAAAAAAAA')] });
-  const agents = [{ ...AMEL, goalCalls: 60, goalInterested: 8 }, BILEL];
+  const agents = [{ ...AMEL, goalCalls: 60, goalInterested: 8, goalBooked: 2 }, BILEL];
   const res = response(); await handler(request({ action: 'create', campaign: { ...newCampaign, agents } }), res, env);
   assert.equal(res.code, 200, res.body?.error);
   assert.equal(res.body.assigned, 0);
@@ -278,4 +278,16 @@ test('a recorded call keeps the channel it was made from', async () => {
     assert.equal(res.code, 200, res.body?.error);
     assert.equal(writes.find(write => write.path.includes(FACEBOOK_CALLS_TABLE)).body.records[0].fields[C.channel], expected);
   }
+});
+
+test('CRM sources are listed by converted student only', async () => {
+  const writes = mock({ role: 'Editor', leads: [
+    leadRecord('recL1AAAAAAAAAAAA', { [F.source]: 'TT02', [F.convertedStudentId]: 'recStudentA' }),
+    leadRecord('recL2AAAAAAAAAAAA', { [F.source]: undefined, [F.convertedStudentId]: 'recStudentB' }),
+    leadRecord('recL3AAAAAAAAAAAA'),
+  ] });
+  const res = response(); await crmHandler({ ...request(null, 'GET'), url: '/api/facebook-ads?sources' }, res, env);
+  assert.equal(res.code, 200);
+  assert.deepEqual(res.body, { sources: { recStudentA: 'TT02', recStudentB: 'FB01' } });
+  assert.equal(writes.length, 0);
 });

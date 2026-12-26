@@ -1,12 +1,12 @@
 import { invoiceSelectionVariables } from '../../src/lib/mailingInvoiceTotals.js';
 import { requireUser, checkOrigin, authError, sendAuthError } from './auth.js';
 import { BASE_ID, TABLES, FIN, DUE_STATUS } from '../../src/lib/config.js';
-import { ONBOARDING_TEMPLATE_ID, SYSTEM_MAIL_TEMPLATES, normalizeMailingStudent, renderOnboarding, validateOnboardingVariables } from '../../src/lib/mailingSystemTemplates.js';
+import { SYSTEM_MAIL_TEMPLATES, findSystemTemplate, normalizeMailingStudent, renderOnboarding, validateOnboardingVariables } from '../../src/lib/mailingSystemTemplates.js';
 import { MAILING_LOGO_BASE64 } from './mailingLogo.js';
 import { readDefaultMailingAttachment } from './mailingDefaultAttachments.js';
 import { MAX_SYSTEM_ATTACHMENT_BYTES } from '../../src/lib/mailingAttachments.js';
-import { describeProposal, describeInvoices, isInvoicePdf } from '../../src/lib/mailingStudentAttachments.js';
-import { buildMailingProposal, buildMailingInvoice } from './mailingPdfDocuments.js';
+import { describeAdmissionList, describeProposal, describeInvoices, isInvoicePdf } from '../../src/lib/mailingStudentAttachments.js';
+import { buildMailingAdmissionList, buildMailingProposal, buildMailingInvoice } from './mailingPdfDocuments.js';
 import { EMAIL_HISTORY_TABLE } from '../../src/lib/contactActivity.js';
 import { MAX_ATTACHMENT_BYTES, isMailEmail, parseMailCc, validateMailInput, renderMailText, normalizeMailTemplate } from '../../src/lib/mailing.js';
 const DEFAULT_ATTACHMENTS_FIELD = 'fldMh2yYS25eewHIM';
@@ -41,6 +41,10 @@ export default async function handler(req, res, env = process.env) {
             if (!descriptor || descriptor.filename!==file.filename) throw authError(400,'Proposal enregistrée introuvable.');
             loaded=await buildMailingProposal(studentRecord);
             loaded.filename=descriptor.filename;
+          } else if (file.studentDocument==='admission') {
+            const descriptor=describeAdmissionList(studentRecord);
+            if (!descriptor || descriptor.filename!==file.filename) throw authError(400,'Liste des documents d’admission introuvable. Enregistrez-la dans Documents requis.');
+            loaded=await buildMailingAdmissionList(studentRecord,descriptor.filename);
           } else {
             const payment=await request(`${TABLES.paiements}/${file.paymentId}?returnFieldsByFieldId=true`);
             if (!payment.fields?.[FIN.prospects]?.includes(studentId)) throw authError(400,'Facture liée à un autre étudiant.');
@@ -99,13 +103,14 @@ export default async function handler(req, res, env = process.env) {
       return student;
     };
     if (req.method === 'GET') {
-      const result = { senders, templates: SYSTEM_MAIL_TEMPLATES.map(template => ({ ...template, reservedAttachmentBytes: Buffer.from(MAILING_LOGO_BASE64, 'base64').length })), history: [] };
+      const result = { senders, templates: SYSTEM_MAIL_TEMPLATES.map(template => ({ ...template, reservedAttachmentBytes: template.plainText ? 0 : Buffer.from(MAILING_LOGO_BASE64, 'base64').length })), history: [] };
       try { result.templates.push(...(await list(table)).map(normalizeMailTemplate)); } catch (error) { result.warning = error.message; }
       const studentId = new URL(req.url, 'http://internal').searchParams.get('studentId');
       if (studentId) {
         const student = await getStudent(studentId);
         result.student = student;
         result.proposalAttachment = describeProposal(studentRecords.get(studentId));
+        result.admissionAttachment = describeAdmissionList(studentRecords.get(studentId));
         result.invoices = [];
         result.payments = [];
         try {
@@ -128,9 +133,9 @@ export default async function handler(req, res, env = process.env) {
       return res.json(result);
     }
     const body = req.body || {};
-    if (body.systemTemplateId && body.systemTemplateId !== ONBOARDING_TEMPLATE_ID) throw authError(400,'Modèle système inconnu.');
-    if (body.action === 'save-template' && (body.id === ONBOARDING_TEMPLATE_ID || body.systemTemplateId)) throw authError(400,'Le modèle système ne peut pas être modifié.');
-    const systemTemplate = body.systemTemplateId === ONBOARDING_TEMPLATE_ID ? SYSTEM_MAIL_TEMPLATES.find(template=>template.id===ONBOARDING_TEMPLATE_ID) : null;
+    const systemTemplate = findSystemTemplate(body.systemTemplateId);
+    if (body.systemTemplateId && !systemTemplate) throw authError(400,'Modèle système inconnu.');
+    if (body.action === 'save-template' && (findSystemTemplate(body.id) || body.systemTemplateId)) throw authError(400,'Le modèle système ne peut pas être modifié.');
     let input; try { input = validateMailInput(body.action === 'save-template' ? body.input : systemTemplate ? {...body,body:systemTemplate.body,attachments:body.attachments ?? systemTemplate.attachments} : body, { template: body.action === 'save-template', system: !!systemTemplate }); } catch (error) { throw authError(400, error.message); }
     const sender = senders.find(item => item.key === input.fromKey);
     if (!sender) throw authError(400, 'Cet expéditeur n’est pas configuré.');
@@ -160,6 +165,7 @@ export default async function handler(req, res, env = process.env) {
     if (body.action !== 'send') throw authError(400, 'Action inconnue.');
     if (!/^[A-Za-z0-9_-]{16,100}$/.test(body.idempotencyKey || '')) throw authError(400, 'Identifiant d’envoi invalide.');
     if (!env.RESEND_API_KEY) throw authError(503, 'Envoi email non configuré.');
+    if (systemTemplate?.admissionList && !input.attachments.some(file => file.studentDocument === 'admission')) throw authError(400, 'Joignez la liste des documents d’admission de l’étudiant.');
     const student = await getStudent(body.studentId);
     const attachments = await resolveAttachments(input.attachments, systemTemplate ? MAX_SYSTEM_ATTACHMENT_BYTES : MAX_ATTACHMENT_BYTES,body.studentId);
     let message = { text: renderMailText(input.body, student) };
@@ -170,11 +176,11 @@ export default async function handler(req, res, env = process.env) {
           const {montant_a_payer,devise,totaux} = invoiceSelectionVariables([...selectedInvoices.values()]);
           Object.assign(inputVariables,{montant_a_payer,devise,totaux});
         }
-        const variables = validateOnboardingVariables(inputVariables);
-        const rendered = renderOnboarding({student,variables,attachments});
-        message = {html:rendered.html,text:rendered.text};
+        const variables = systemTemplate.admissionList ? {} : validateOnboardingVariables(inputVariables);
+        const rendered = renderOnboarding({student,variables,attachments,templateId:systemTemplate.id});
+        message = systemTemplate.plainText ? {text:rendered.text} : {html:rendered.html,text:rendered.text};
       } catch (error) { throw authError(400,error.message); }
-      attachments.push({ filename:'jeexpert-logo.png',content:MAILING_LOGO_BASE64,content_id:'jeexpert-logo',content_type:'image/png' });
+      if (!systemTemplate.plainText) attachments.push({ filename:'jeexpert-logo.png',content:MAILING_LOGO_BASE64,content_id:'jeexpert-logo',content_type:'image/png' });
       if (attachments.reduce((sum,file)=>sum+Buffer.from(file.content,'base64').length,0)>MAX_SYSTEM_ATTACHMENT_BYTES) throw authError(400,'Les pièces jointes et le logo dépassent 6 Mo au total.');
     }
     const subject = renderMailText(input.subject, student);
