@@ -632,6 +632,7 @@ function normalizePaiement(record) {
   const f = record.fields || {};
   return {
     id: record.id,
+    createdTime: record.createdTime || null,
     reference: f[FIN.reference] || '',
     prospectRecordIds: asArray(f[FIN.prospects]),
     fullName: (asArray(f[FIN.fullName])[0] || '').toString(),

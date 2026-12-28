@@ -10,17 +10,18 @@ import ContactModal from '../../components/facebookAds/ContactModal.jsx';
 import { StatusBadge, QualificationBadge, STATUS_STYLES } from '../../components/facebookAds/badges.jsx';
 import DocumentsToolModal from '../../components/facebookAds/DocumentsToolModal.jsx';
 import LeadModal from '../../components/facebookAds/LeadModal.jsx';
-import { FileTextIcon, ReceiptIcon, PencilIcon, TrashIcon, PhoneIcon, WhatsAppIcon, CalendarIcon, MailIcon, MapPinIcon, VideoIcon, SearchIcon, ChevronDownIcon, CheckIcon, PlusIcon, XIcon, ExternalLinkIcon } from '../../components/icons.jsx';
+import { ChartBarIcon, UsersIcon, FileTextIcon, ReceiptIcon, PencilIcon, TrashIcon, PhoneIcon, WhatsAppIcon, CalendarIcon, MailIcon, MapPinIcon, VideoIcon, SearchIcon, ChevronDownIcon, CheckIcon, ClockIcon, PlusIcon, XIcon, ExternalLinkIcon } from '../../components/icons.jsx';
 import QuickBookingModal from '../../components/bookings/QuickBookingModal.jsx';
 import StudentFileModal from '../../components/facebookAds/StudentFileModal.jsx';
 import QualificationModal from '../../components/facebookAds/QualificationModal.jsx';
 import BookingCancelDialog from '../../components/bookings/BookingCancelDialog.jsx';
+import AssignModal from '../../components/facebookAds/AssignModal.jsx';
 import ActivityForm from '../../components/facebookAds/ActivityForm.jsx';
 import LeadFields from '../../components/facebookAds/LeadFields.jsx';
 import { fetchBookings, fetchPaiements, fetchStudentsForMatching, updateBooking } from '../../lib/airtable.js';
-import { indexStudents, findExistingStudent, bookingsForLead } from '../../lib/facebookAdsMatching.js';
+import { indexStudents, findExistingStudent, bookingsForLead, mainBooking, bookingStage } from '../../lib/facebookAdsMatching.js';
 import { formatBookingWhen, isInPerson } from '../../lib/bookings/mode.js';
-import FacebookAdsDashboard from '../../components/facebookAds/Dashboard.jsx';
+import DayReport from '../../components/facebookAds/DayReport.jsx';
 import { ErrorMessage, inputClass, buttonClass, primaryClass } from '../../components/prospection/controls.jsx';
 import { emptyFacebookLead, LOST_SOURCE, normalizeFacebookInput, facebookLeadError, STATUSES, conversionMissing, isStudentLead, paymentTotals, qualification, ACTIVITY_CHANNEL, leadTimeline } from '../../lib/facebookAds.js';
 import WhatsAppCheckModal from '../../components/facebookAds/WhatsAppCheckModal.jsx';
@@ -104,8 +105,14 @@ const cellClass = 'inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg
 const STATUS_TONES = { 'Intéressé': 'text-emerald-700', 'Hésite': 'text-amber-700', 'Non intéressé': 'text-red-700' };
 const BOOKING_STEPS = [['Scheduled', 'Prévu', CalendarIcon, 'text-violet-700'], ['Completed', 'Fait', CheckIcon, 'text-emerald-700'], ['No-show', 'Absent', XIcon, 'text-amber-700']];
 const stepLabel = status => ({ Completed: 'Fait', 'No-show': 'Absent' })[status];
-// The booking the cell shows and changes: the latest one, cancelled ones last.
-const mainBooking = bookings => bookings.find(item => item.bookingStatus !== 'Cancelled') || bookings[0];
+// "Booking" button on top: [stage, label, title of the filtered list, hint, icon, tone].
+const BOOKING_STAGES = [
+  ['upcoming', 'À venir', 'à venir', '', CalendarIcon, 'text-violet-700'],
+  ['past', 'Passé', 'passé, résultat à noter', 'Date passée, résultat à noter', ClockIcon, 'text-sky-700'],
+  ['done', 'Fait', 'fait', '', CheckIcon, 'text-emerald-700'],
+  ['absent', 'Absent', 'marqué absent', '', XIcon, 'text-amber-700'],
+  ['cancelled', 'Annulé', 'annulé', '', XIcon, 'text-red-700'],
+];
 
 // "Booké" with Online / En présence, and every booking's date in a hover tooltip.
 // `groups`: what a click offers; without it the cell is only read.
@@ -203,7 +210,7 @@ function countSources(leads) {
 export default function FacebookAdsPage() {
   const { canWrite, user } = useAuth();
   const [leads, setLeads] = useState([]), [loading, setLoading] = useState(true), [error, setError] = useState(''), [lastUpdated, setLastUpdated] = useState(null);
-  const [form, setForm] = useState(emptyFacebookLead), [saving, setSaving] = useState(false), [formError, setFormError] = useState(''), [adding, setAdding] = useState(false), [showDashboard, setShowDashboard] = useState(false), [viewingHistory, setViewingHistory] = useState(null), [addingActivity, setAddingActivity] = useState(false), [whatsappFor, setWhatsappFor] = useState(null);
+  const [form, setForm] = useState(emptyFacebookLead), [saving, setSaving] = useState(false), [formError, setFormError] = useState(''), [adding, setAdding] = useState(false), [showReport, setShowReport] = useState(false), [viewingHistory, setViewingHistory] = useState(null), [addingActivity, setAddingActivity] = useState(false), [whatsappFor, setWhatsappFor] = useState(null), [giving, setGiving] = useState(null);
   const [query, setQuery] = useState(''), [statusTab, setStatusTab] = useState('all');
   const [bookedFilter, setBookedFilter] = useState('all'), [convertedFilter, setConvertedFilter] = useState('all');
   const [sortBy, setSortBy] = useState('created'), [activityRange, setActivityRange] = useState('all');
@@ -223,7 +230,9 @@ export default function FacebookAdsPage() {
   const [params] = useSearchParams();
   const [sourceFilter, setSourceFilter] = useState(() => params.get('source')?.toUpperCase() || 'all');
   const [qualificationFilter, setQualificationFilter] = useState('all');
-  const [quick, setQuick] = useState(''); // button on top: '' | 'invoice' | 'recall'
+  const [quick, setQuick] = useState(''); // button on top: '' | 'invoice' | 'recall' | a booking stage
+  // The "Mes leads" tab: the same list as "Leads", with only the ones given to me.
+  const [mineOnly, setMineOnly] = useState(false);
   // "Ma prospection": the open task, and its students shown in the CRM table.
   const [openTaskId, setOpenTaskId] = useState('');
 
@@ -248,10 +257,10 @@ export default function FacebookAdsPage() {
 
   // Bookings and Students, to show who is booked and who already exists as a student.
   const [bookings, setBookings] = useState([]), [bookingsLoaded, setBookingsLoaded] = useState(false), [students, setStudents] = useState([]), [studentsLoaded, setStudentsLoaded] = useState(false);
-  const [payments, setPayments] = useState([]);
+  const [payments, setPayments] = useState([]), [paymentsLoaded, setPaymentsLoaded] = useState(false);
   const loadMatches = useCallback(async () => {
     const [nextBookings, nextStudents, nextPayments] = await Promise.all([fetchBookings().catch(() => null), fetchStudentsForMatching().catch(() => null), fetchPaiements().catch(() => null)]);
-    if (nextPayments) setPayments(nextPayments);
+    if (nextPayments) { setPayments(nextPayments); setPaymentsLoaded(true); }
     if (nextBookings) { setBookings(nextBookings); setBookingsLoaded(true); }
     if (nextStudents) { setStudents(nextStudents); setStudentsLoaded(true); }
   }, []);
@@ -410,6 +419,7 @@ export default function FacebookAdsPage() {
         { key: 'booking', label: 'Booking', icon: CalendarIcon, tone: 'text-violet-700', onSelect: () => openBooking(lead) },
         { key: 'orientation', label: 'Orientation (Proposal)', icon: FileTextIcon, tone: 'text-indigo-700', href: studentId && !isSameNameOnly(lead) && orientationUrl(studentId), disabled: !!loadingHint, hint: loadingHint, onSelect: () => openFile(lead, false) },
         { key: 'invoice', label: 'Facturer', icon: ReceiptIcon, tone: 'text-emerald-700', disabled: !!invoiceHint, hint: invoiceHint, onSelect: () => openFile(lead, true) },
+        ...(user?.isAdmin ? [{ key: 'assign', label: 'Assigner', icon: UsersIcon, tone: 'text-violet-700', hint: lead.assignedTo ? `À ${lead.assignedTo}` : '', onSelect: () => { setNotice(''); setGiving(lead); } }] : []),
         { key: 'edit', label: 'Modifier', icon: PencilIcon, tone: 'text-sky-700', onSelect: () => openEdit(lead) },
       ],
       [{ key: 'delete', label: 'Supprimer', icon: TrashIcon, tone: 'text-red-700', danger: true, onSelect: () => { setModalError(''); setDeleting(lead); } }],
@@ -463,13 +473,22 @@ export default function FacebookAdsPage() {
   }, [view, refreshSession]);
   // "Rappels": every recall still to make, late ones included.
   const recalls = useMemo(() => pendingRecalls(leads, tunisNow()), [leads, minute]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Lead id → stage and date of its booking, the one shown in the table.
+  const stages = useMemo(() => new Map(leads.flatMap(lead => {
+    const { bookings: found } = matchOf(lead);
+    return found.length ? [[lead.id, { stage: bookingStage(mainBooking(found), Date.now()), at: mainBooking(found).dateTime || '' }]] : [];
+  })), [leads, matchOf, minute]); // eslint-disable-line react-hooks/exhaustive-deps
+  const stageCount = id => [...stages.values()].filter(item => item.stage === id).length;
+  const quickStage = BOOKING_STAGES.find(([id]) => id === quick);
   const lateCount = [...recalls.values()].filter(item => item.late).length;
   // My tasks, each with my students and my goals; opening one shows the CRM table with these students only.
   const myTasks = useMemo(() => myCampaigns.map(campaign => agentTask(campaign, { id: user?.id, name: user?.displayName }, leads, { booked: bookedIds, now: tunisNow(), nowMs: Date.now() })),
     [myCampaigns, leads, user, bookedIds, minute]); // eslint-disable-line react-hooks/exhaustive-deps
   const task = (view === 'session' && myTasks.find(item => item.campaign.id === openTaskId)) || null;
-  const scope = task ? task.leads : leads;
-  const scopeSources = task ? countSources(scope) : sources;
+  const myLeads = useMemo(() => leads.filter(lead => user?.id && lead.assignedToId === user.id), [leads, user]);
+  const mine = mineOnly && !task;
+  const scope = task ? task.leads : mine ? myLeads : leads;
+  const scopeSources = task || mine ? countSources(scope) : sources;
   const bySource = useMemo(() => sourceFilter === 'all' ? scope : scope.filter(lead => lead.source === sourceFilter), [scope, sourceFilter]);
   const statusTabs = useMemo(() => {
     const leads = bySource;
@@ -502,28 +521,55 @@ export default function FacebookAdsPage() {
     // Most recent activity first; leads never contacted go last, newest added first.
     if (sortBy === 'activity') rows.sort((a, b) => lastActivityAt(b).localeCompare(lastActivityAt(a)) || (b.createdAt || '').localeCompare(a.createdAt || ''));
     if (sortBy === 'recall') rows.sort((a, b) => (recalls.get(a.id)?.at || '9').localeCompare(recalls.get(b.id)?.at || '9'));
+    // Coming bookings: the next one first; the others: the latest first.
+    if (sortBy === 'booking') rows.sort((a, b) => (stages.get(b.id)?.at || '').localeCompare(stages.get(a.id)?.at || '') * (quick === 'upcoming' ? -1 : 1));
     return rows;
-  }, [tabLeads, task, flags, recalls, query, bookedFilter, convertedFilter, sortBy, activityRange, assignedFilter, qualificationFilter]);
-  const filtered = quick ? matching.filter(lead => (quick === 'recall' ? recalls : waitingIds).has(lead.id)) : matching;
+  }, [tabLeads, task, flags, recalls, stages, quick, query, bookedFilter, convertedFilter, sortBy, activityRange, assignedFilter, qualificationFilter]);
+  const filtered = !quick ? matching : matching.filter(lead => (quickStage ? stages.get(lead.id)?.stage === quick : (quick === 'recall' ? recalls : waitingIds).has(lead.id)));
+  // The buttons on top count what the list below can show: every lead, or mine.
+  const inList = useMemo(() => new Set((mineOnly ? myLeads : leads).map(lead => lead.id)), [mineOnly, myLeads, leads]);
+  const listRecalls = [...recalls].filter(([id]) => inList.has(id)), listLate = listRecalls.filter(([, item]) => item.late).length;
+  const listWaiting = [...waitingIds].filter(id => inList.has(id)).length;
+  const listStage = id => [...stages].filter(([lead, item]) => item.stage === id && inList.has(lead)).length;
   const clearFilters = () => { setQuery(''); setSourceFilter('all'); setStatusTab('all'); setQualificationFilter('all'); setBookedFilter('all'); setConvertedFilter('all'); setAssignedFilter('all'); setActivityRange('all'); setQuick(''); setSelected(new Set()); };
   // Opens a task ('' = back to the cards). The table filters start clean on the way in and out.
   const openTask = id => { clearFilters(); setSortBy(id ? 'queue' : 'created'); setNotice(''); setError(''); setBooked(null); setDone(null); setOpenTaskId(id); };
-  const openView = id => { if (openTaskId) openTask(''); setNotice(''); setView(id); };
+  const openView = id => {
+    const toMine = id === 'mine';
+    if (openTaskId) openTask('');
+    else if (toMine !== mineOnly) { clearFilters(); setSortBy('created'); }
+    setMineOnly(toMine); setNotice(''); setView(toMine ? 'leads' : id);
+  };
+  const openTab = view === 'leads' && mineOnly ? 'mine' : view;
+  const filteredLate = filtered.filter(lead => recalls.get(lead.id)?.late).length;
   const quickOn = id => quick === id && view === 'leads';
   const toggleQuick = id => {
     const next = quickOn(id) ? '' : id;
     // Start from every lead, so that no other filter hides one that is waiting.
     if (openTaskId) openTask('');
     else if (next) clearFilters();
-    setQuick(next); setSortBy(next === 'recall' ? 'recall' : 'created');
+    setQuick(next); setSortBy(next === 'recall' ? 'recall' : BOOKING_STAGES.some(([stage]) => stage === next) ? 'booking' : 'created');
     setNotice(''); setView('leads');
   };
+  // For the day report: each booking and invoice of a CRM lead once, and what is left to do (a click shows these leads).
+  const reportBookings = useMemo(() => !showReport ? [] : [...new Map(leads.flatMap(lead => matchOf(lead).bookings.map(booking => [booking.id, { booking, lead }]))).values()], [showReport, leads, matchOf]);
+  const reportInvoices = useMemo(() => !showReport || !paymentsLoaded ? null
+    : [...new Map(leads.flatMap(lead => (paymentsByStudent.get(studentIdOf(lead)) || []).map(payment => [payment.id, { payment, lead }]))).values()], [showReport, paymentsLoaded, leads, paymentsByStudent, students]); // eslint-disable-line react-hooks/exhaustive-deps
+  const showOnly = apply => { setShowReport(false); if (openTaskId) openTask(''); else clearFilters(); setMineOnly(false); setSortBy('created'); setNotice(''); setView('leads'); apply(); };
+  const showQuick = id => showOnly(() => { setQuick(id); setSortBy(id === 'recall' ? 'recall' : id === 'past' ? 'booking' : 'created'); });
+  const neverContacted = leads.filter(lead => !lastActivityAt(lead)).length;
+  const reportTodo = [
+    { key: 'recall', label: lateCount ? `${recalls.size > 1 ? 'rappels' : 'rappel'}, dont ${lateCount} en retard` : recalls.size > 1 ? 'rappels à faire' : 'rappel à faire', count: recalls.size, onSelect: () => showQuick('recall') },
+    { key: 'past', label: stageCount('past') > 1 ? 'réunions passées, résultat à noter' : 'réunion passée, résultat à noter', count: stageCount('past'), onSelect: () => showQuick('past') },
+    { key: 'new', label: neverContacted > 1 ? 'leads jamais contactés' : 'lead jamais contacté', count: neverContacted, onSelect: () => showOnly(() => setActivityRange('none')) },
+    { key: 'invoice', label: waitingIds.size > 1 ? 'leads à facturer' : 'lead à facturer', count: waitingIds.size, onSelect: () => showQuick('invoice') },
+  ];
   // Booked and converted among the leads listed below, filters included.
   const listed = useMemo(() => ({
     booked: filtered.filter(lead => flags.get(lead.id)?.booked).length,
     converted: filtered.filter(lead => flags.get(lead.id)?.converted).length,
   }), [filtered, flags]);
-  const pagination = usePagination(filtered, { resetKey: `${task ? openTaskId : ''}|${quick}|${sourceFilter}|${statusTab}|${query}|${bookedFilter}|${convertedFilter}|${sortBy}|${activityRange}|${assignedFilter}|${qualificationFilter}` });
+  const pagination = usePagination(filtered, { resetKey: `${task ? openTaskId : ''}|${mineOnly}|${quick}|${sourceFilter}|${statusTab}|${query}|${bookedFilter}|${convertedFilter}|${sortBy}|${activityRange}|${assignedFilter}|${qualificationFilter}` });
   // Agents seen on leads, for the "Assigné à" filter.
   const assignees = useMemo(() => [...new Map(leads.filter(lead => lead.assignedToId).map(lead => [lead.assignedToId, lead.assignedTo || lead.assignedToId]))].sort((a, b) => a[1].localeCompare(b[1], 'fr')), [leads]);
   // Assignment targets: agents of the running campaign of the selected source.
@@ -556,19 +602,25 @@ export default function FacebookAdsPage() {
   return <div className="mx-auto max-w-[1500px] space-y-5 px-4 py-5 sm:px-6">
     <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b border-border">
       <div role="tablist" aria-label="Vue du CRM" className="-mb-px flex flex-wrap gap-x-6">
-        {[['leads', 'Leads', 0, true], ['campaigns', 'Tasks', campaigns.length, user?.isAdmin], ['session', 'Ma prospection', myCampaigns.length, canWrite && myTasks.length > 0]]
-          .filter(([, , , shown]) => shown).map(([id, text, count]) => <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => openView(id)}
-            className={`inline-flex min-h-11 items-center gap-2 border-b-[3px] pb-2 pt-1 text-base transition ${view === id ? 'border-[#06284A] font-semibold text-[#06284A]' : 'border-transparent font-medium text-text-muted hover:text-text-strong'}`}>
+        {[['leads', 'Leads', 0, true], ['campaigns', 'Tasks', campaigns.length, user?.isAdmin], ['mine', 'Mes leads', myLeads.length, true], ['session', 'Ma prospection', myCampaigns.length, canWrite && myTasks.length > 0]]
+          .filter(([, , , shown]) => shown).map(([id, text, count]) => <button key={id} type="button" role="tab" aria-selected={openTab === id} onClick={() => openView(id)}
+            className={`inline-flex min-h-11 items-center gap-2 border-b-[3px] pb-2 pt-1 text-base transition ${openTab === id ? 'border-[#06284A] font-semibold text-[#06284A]' : 'border-transparent font-medium text-text-muted hover:text-text-strong'}`}>
             {text}{count > 0 && <span className="rounded-md bg-[#DCE5ED] px-1.5 py-0.5 text-xs font-semibold text-text-strong">{count}</span>}</button>)}
       </div>
       <div className="flex flex-wrap gap-2 pb-2">
-        <button type="button" aria-expanded={showDashboard} aria-controls="fb-dashboard" className={`${buttonClass} ${showDashboard ? 'border-brand text-brand' : ''}`} onClick={() => setShowDashboard(value => !value)}>{showDashboard ? 'Masquer le tableau de bord' : 'Tableau de bord'}</button>
-        {(recalls.size > 0 || quickOn('recall')) && <button type="button" aria-pressed={quickOn('recall')} title={lateCount ? `${lateCount} en retard, ${recalls.size - lateCount} à venir` : 'Rappels à venir'} onClick={() => toggleQuick('recall')}
+        <button type="button" className={`${buttonClass} gap-2`} onClick={() => { refreshAll(); setShowReport(true); }}><ChartBarIcon size={16} />Rapport</button>
+        {(listRecalls.length > 0 || quickOn('recall')) && <button type="button" aria-pressed={quickOn('recall')} title={listLate ? `${listLate} en retard, ${listRecalls.length - listLate} à venir` : 'Rappels à venir'} onClick={() => toggleQuick('recall')}
           className={`${buttonClass} gap-2 ${quickOn('recall') ? '!border-amber-600 !bg-amber-50 !text-amber-900' : ''}`}>
-          Rappels<span className={`rounded-md px-1.5 py-0.5 text-xs font-semibold text-white ${lateCount ? 'bg-red-700' : 'bg-amber-700'}`}>{recalls.size}</span></button>}
+          Rappels<span className={`rounded-md px-1.5 py-0.5 text-xs font-semibold text-white ${listLate ? 'bg-red-700' : 'bg-amber-700'}`}>{listRecalls.length}</span></button>}
+        {bookingsLoaded && <ActionsMenu label={`Filtrer par booking${quickStage && quickOn(quick) ? ` : ${quickStage[1]}` : ''}`}
+          text={quickStage && quickOn(quick) ? <>Booking : {quickStage[1]}</> : <>Booking<span className="rounded-md bg-violet-700 px-1.5 py-0.5 text-xs font-semibold text-white" title="À venir">{listStage('upcoming')}</span></>}
+          triggerClass={`${buttonClass} gap-2 ${quickStage && quickOn(quick) ? '!border-violet-600 !bg-violet-50 !text-violet-900' : ''}`} groups={[
+            BOOKING_STAGES.map(([id, text, , hint, icon, tone]) => ({ key: id, label: `${text} (${listStage(id)})`, hint, icon, tone, current: quickOn(id), onSelect: () => { if (!quickOn(id)) toggleQuick(id); } })),
+            ...(quickStage && quickOn(quick) ? [[{ key: 'all', label: 'Retirer le filtre', icon: XIcon, tone: 'text-text-muted', onSelect: () => toggleQuick(quick) }]] : []),
+          ]} />}
         <button type="button" aria-pressed={quickOn('invoice')} title="Bookés, qualifiés et intéressés, sans facture pour l’instant" onClick={() => toggleQuick('invoice')}
           className={`${buttonClass} gap-2 ${quickOn('invoice') ? '!border-[#217A50] !bg-[#E1F3E8] !text-[#17603D]' : ''}`}>
-          À facturer<span className="rounded-md bg-[#217A50] px-1.5 py-0.5 text-xs font-semibold text-white">{waitingIds.size}</span></button>
+          À facturer<span className="rounded-md bg-[#217A50] px-1.5 py-0.5 text-xs font-semibold text-white">{listWaiting}</span></button>
         <ActionsMenu text="Outils" label="Outils du CRM" triggerClass={`${buttonClass} gap-2`} groups={[[
           { key: 'documents', label: 'Documents requis', hint: 'Liste par diplôme, en PDF ou par mail', icon: FileTextIcon, tone: 'text-indigo-700', onSelect: () => setDocumentsOpen(true) },
         ]]} />
@@ -581,12 +633,11 @@ export default function FacebookAdsPage() {
     : view === 'campaigns' && user?.isAdmin ? <CampaignsPanel campaigns={campaigns} leads={leads} sources={sources} booked={bookedIds}
       onChanged={() => { loadCampaigns(); refresh(); }} /> : <>
     {task && <TaskHeader task={task} onBack={() => openTask('')} />}
-    {showDashboard && <div id="fb-dashboard"><FacebookAdsDashboard leads={scope} loading={loading} /></div>}
 
     <div role="tablist" aria-label="Filtrer par statut" className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border md:grid-cols-5">
       {statusTabs.map(tab => {
         const style = TAB_STYLES[tab.id], open = !quick && statusTab === tab.id;
-        return <button key={tab.id} type="button" role="tab" aria-selected={open} onClick={() => { setQuick(''); if (sortBy === 'recall') setSortBy('created'); setStatusTab(tab.id); }}
+        return <button key={tab.id} type="button" role="tab" aria-selected={open} onClick={() => { setQuick(''); if (['recall', 'booking'].includes(sortBy)) setSortBy('created'); setStatusTab(tab.id); }}
           className={`px-4 py-3 text-left transition focus-visible:relative focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand ${tab.id === 'all' ? 'col-span-2 md:col-span-1' : ''} ${open ? style.open : 'bg-surface text-text-strong hover:bg-canvas'}`}>
           <span className={`flex items-center gap-2 text-sm ${open ? 'font-semibold' : 'font-medium'}`}><span className={`h-2.5 w-2.5 rounded-[3px] ${style.dot}`} aria-hidden="true" />{tab.label}</span>
           <span className="mt-1 flex items-baseline gap-2"><b className="text-2xl font-semibold leading-tight text-[#06284A]">{tab.count}</b>
@@ -614,7 +665,7 @@ export default function FacebookAdsPage() {
       <FilterSelect label="Filtrer par facturation" value={convertedFilter} onChange={setConvertedFilter}>
         <option value="all">Facturation : tous</option><option value="yes">Facturé</option><option value="no">Non facturé</option>
       </FilterSelect>
-      {user?.isAdmin && !task && <FilterSelect label="Filtrer par agent assigné" value={assignedFilter} onChange={setAssignedFilter}>
+      {user?.isAdmin && !task && !mine && <FilterSelect label="Filtrer par agent assigné" value={assignedFilter} onChange={setAssignedFilter}>
         <option value="all">Assigné à : tous</option><option value="none">Non assignés</option>
         {assignees.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
       </FilterSelect>}
@@ -622,7 +673,7 @@ export default function FacebookAdsPage() {
         <option value="all">Activité : toutes</option><option value="today">Aujourd’hui</option><option value="week">Cette semaine</option><option value="month">Ce mois</option><option value="none">Jamais contacté</option>
       </FilterSelect>
       <FilterSelect label="Trier" value={sortBy} onChange={setSortBy}>
-        {task && <option value="queue">Tri : à appeler d’abord</option>}{(quick === 'recall' || sortBy === 'recall') && <option value="recall">Tri : date de rappel</option>}<option value="created">Tri : ajout récent</option><option value="activity">Tri : activité récente</option>
+        {task && <option value="queue">Tri : à appeler d’abord</option>}{(quick === 'recall' || sortBy === 'recall') && <option value="recall">Tri : date de rappel</option>}{(quickStage || sortBy === 'booking') && <option value="booking">Tri : date du booking</option>}<option value="created">Tri : ajout récent</option><option value="activity">Tri : activité récente</option>
       </FilterSelect>
     </div>
     <ErrorMessage>{error}</ErrorMessage>
@@ -630,7 +681,7 @@ export default function FacebookAdsPage() {
     {doneNotice}
     {booked && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Booking créé pour {booked.studentName || 'ce lead'}. <Link to={`/bookings?booking=${booked.id}`} className="font-medium underline">Voir le booking</Link></p>}
     <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-2">
-      <h2 className="text-xl font-semibold text-[#06284A]">{filtered.length} {quick === 'recall' ? `${filtered.length > 1 ? 'rappels' : 'rappel'} à faire${lateCount ? `, dont ${filtered.filter(lead => recalls.get(lead.id)?.late).length} en retard` : ''}` : quick ? (filtered.length > 1 ? 'leads à facturer' : 'lead à facturer') : TAB_STYLES[statusTab].title[filtered.length > 1 ? 1 : 0]}{loading && <span className="ml-3 text-sm font-normal text-text-muted">Chargement…</span>}</h2>
+      <h2 className="text-xl font-semibold text-[#06284A]">{filtered.length} {quick === 'recall' ? `${filtered.length > 1 ? 'rappels' : 'rappel'} à faire${filteredLate ? `, dont ${filteredLate} en retard` : ''}` : quickStage ? `${filtered.length > 1 ? 'leads' : 'lead'} · booking ${quickStage[2]}` : quick ? (filtered.length > 1 ? 'leads à facturer' : 'lead à facturer') : TAB_STYLES[statusTab].title[filtered.length > 1 ? 1 : 0]}{loading && <span className="ml-3 text-sm font-normal text-text-muted">Chargement…</span>}</h2>
       <dl className="flex flex-wrap gap-x-8 gap-y-1"><Gauge label="Bookés" count={listed.booked} total={filtered.length} /><Gauge label="Facturés" count={listed.converted} total={filtered.length} /></dl>
     </div>
     {user?.isAdmin && selected.size > 0 && <div role="region" aria-label="Assignation" className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-brand/30 bg-brand/5 p-3">
@@ -647,7 +698,7 @@ export default function FacebookAdsPage() {
       <button type="button" className={buttonClass} disabled={assigning} onClick={() => assignSelected(null)}>Retirer de la task</button>
       <button type="button" className={`${buttonClass} ml-auto`} onClick={() => setSelected(new Set())}>Désélectionner</button>
     </div>}
-    {!loading && !filtered.length ? <p className="rounded-xl border border-border bg-surface p-8 text-center text-text-muted">{task && !scope.length ? 'Aucun étudiant de cette task ne vous est encore attribué. L’admin peut en ajouter dans l’onglet Tasks.' : !leads.length ? 'Aucun lead pour l’instant.' : quick === 'recall' && !recalls.size ? 'Aucun rappel à faire.' : quick === 'invoice' && !waitingIds.size ? 'Aucun lead à facturer : il faut être booké, qualifié et intéressé.' : query.trim() || qualificationFilter !== 'all' || bookedFilter !== 'all' || convertedFilter !== 'all' || activityRange !== 'all' ? 'Aucun lead ne correspond à la recherche ou aux filtres.' : 'Aucun lead dans cet onglet.'}</p> :
+    {!loading && !filtered.length ? <p className="rounded-xl border border-border bg-surface p-8 text-center text-text-muted">{task && !scope.length ? 'Aucun étudiant de cette task ne vous est encore attribué. L’admin peut en ajouter dans l’onglet Tasks.' : !leads.length ? 'Aucun lead pour l’instant.' : mine && !myLeads.length ? 'Aucun lead ne vous est assigné pour l’instant.' : quick === 'recall' && !listRecalls.length ? 'Aucun rappel à faire.' : quickStage && !listStage(quick) ? `Aucun booking ${quickStage[2]}.` : quick === 'invoice' && !listWaiting ? 'Aucun lead à facturer : il faut être booké, qualifié et intéressé.' : query.trim() || qualificationFilter !== 'all' || bookedFilter !== 'all' || convertedFilter !== 'all' || activityRange !== 'all' ? 'Aucun lead ne correspond à la recherche ou aux filtres.' : 'Aucun lead dans cet onglet.'}</p> :
       <div className="overflow-x-auto rounded-xl border border-border bg-surface">
         <table className="w-full min-w-[1020px] text-left text-sm">
           <thead className="bg-surface text-sm text-text-strong"><tr>
@@ -685,6 +736,11 @@ export default function FacebookAdsPage() {
     </>}
     {whatsappFor && <WhatsAppCheckModal lead={whatsappFor} canWrite={canWrite} onClose={() => setWhatsappFor(null)}
       onSaved={keepLead} />}
+    {giving && <AssignModal lead={giving} name={label(giving)} currentUserId={user?.id} api={smartProspectionApi} onClose={() => setGiving(null)}
+      task={campaigns.find(campaign => campaign.id === giving.campaignId)} counts={new Map(assignees.map(([id]) => [id, leads.filter(lead => lead.assignedToId === id).length]))}
+      onSaved={(changes, person) => { setLeads(previous => previous.map(item => (item.id === giving.id ? { ...item, ...changes } : item))); setGiving(null); setNotice(person ? `${label(giving)} est assigné à ${person.displayName}.` : `${label(giving)} n’est plus assigné.`); }} />}
+    {showReport && <DayReport leads={leads} bookings={reportBookings} invoices={reportInvoices} loading={loading} todo={reportTodo}
+      onOpenLead={lead => { setShowReport(false); openHistory(lead); }} onClose={() => setShowReport(false)} />}
     {viewedLead && <Modal title="Historique" subtitle={`${label(viewedLead)} · ${viewedLead.phone}`} onClose={() => setViewingHistory(null)}>
       {canWrite && <div className="mb-5">{addingActivity
         ? <ActivityForm leadId={viewedLead.id} api={facebookAdsApi} onCancel={() => setAddingActivity(false)}

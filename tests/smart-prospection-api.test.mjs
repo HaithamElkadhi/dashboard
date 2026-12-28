@@ -13,6 +13,7 @@ const request = (body, method = 'POST') => ({ method, url: '/api/smart-prospecti
 
 const AMEL = { id: 'recAmelAAAAAAAAAA', name: 'Amel' };
 const BILEL = { id: 'recBilelAAAAAAAAA', name: 'Bilel' };
+const CHAIMA = { id: 'recChaimaAAAAAAAA', name: 'Chaima' }; // account closed
 const campaignRecord = (id, extra = {}) => ({ id, fields: { [K.name]: 'FB01', [K.source]: 'FB01', [K.agents]: JSON.stringify([AMEL, BILEL]), [K.goalCalls]: 40, [K.status]: 'Active', ...extra } });
 const leadRecord = (id, extra = {}) => ({ id, fields: { [F.phone]: '+21622333444', [F.source]: 'FB01', ...extra } });
 
@@ -22,6 +23,8 @@ function mock({ role = 'Admin', campaigns = [], leads = [], calls = [] } = {}) {
     const path = String(url);
     if (path.includes('tblJ85bJE0loqwNvU')) return { ok: true, json: async () => ({ records: [{ id: 'recSession', fields: { user: ['recActor'], expires_at: new Date(Date.now() + 60000).toISOString() } }] }) };
     if (path.endsWith('/recActor')) return { ok: true, json: async () => ({ id: 'recActor', fields: { username: 'boss', display_name: 'Boss', is_active: true, role } }) };
+    const person = [AMEL, BILEL, CHAIMA].find(item => path.endsWith(`/${item.id}`));
+    if (person) return { ok: true, json: async () => ({ id: person.id, fields: { username: person.name.toLowerCase(), display_name: person.name, is_active: person !== CHAIMA } }) };
     const body = init.body ? JSON.parse(init.body) : undefined;
     if (init.method === 'DELETE') {
       writes.push({ path, method: 'DELETE' });
@@ -78,6 +81,7 @@ test('creating a campaign assigns no lead by itself and keeps agent goals', asyn
   const saved = writes.find(write => write.path.includes(CAMPAIGNS_TABLE)).body.records[0].fields;
   assert.deepEqual(JSON.parse(saved[K.agents]), agents);
   assert.equal(saved[K.mode], 'Manuelle');
+  assert.equal(saved[K.noRecalls], false);
 });
 
 test('removing an agent puts their open leads back in waiting', async () => {
@@ -278,4 +282,33 @@ test('CRM sources are listed by converted student only', async () => {
   assert.equal(res.code, 200);
   assert.deepEqual(res.body, { sources: { recStudentA: 'TT02', recStudentB: 'FB01' } });
   assert.equal(writes.length, 0);
+});
+
+test('giving a lead to someone needs no task; it stays in its task only with an agent of that task', async () => {
+  const camp = 'recCampAAAAAAAAAA';
+  const give = async (userId, extra = {}, agents = [AMEL]) => {
+    const writes = mock({ campaigns: [campaignRecord(camp, { [K.agents]: JSON.stringify(agents) })], leads: [leadRecord('recL1AAAAAAAAAAAA', extra)] });
+    const res = response(); await handler(request({ action: 'give', leadIds: ['recL1AAAAAAAAAAAA'], userId }), res, env);
+    assert.equal(res.code, 200, res.body?.error);
+    const [{ fields }] = leadPatches(writes);
+    return [fields[F.assignedToId], fields[F.assignedTo], fields[F.campaignId]];
+  };
+  assert.deepEqual(await give(BILEL.id), [BILEL.id, 'Bilel', null]);
+  assert.deepEqual(await give(BILEL.id, { [F.campaignId]: camp, [F.assignedToId]: AMEL.id }), [BILEL.id, 'Bilel', null]);
+  assert.deepEqual(await give(BILEL.id, { [F.campaignId]: camp, [F.assignedToId]: AMEL.id }, [AMEL, BILEL]), [BILEL.id, 'Bilel', camp]);
+  assert.deepEqual(await give(null, { [F.campaignId]: camp, [F.assignedToId]: AMEL.id }), [null, null, null]);
+});
+
+test('giving is for admins, to an active account, and only known leads', async () => {
+  const send = async (body, role) => {
+    const writes = mock({ role, leads: [leadRecord('recL1AAAAAAAAAAAA')] });
+    const res = response(); await handler(request({ action: 'give', ...body }), res, env);
+    assert.equal(writes.length, 0);
+    return res.code;
+  };
+  assert.equal(await send({ leadIds: ['recL1AAAAAAAAAAAA'], userId: BILEL.id }, 'Editor'), 403);
+  assert.equal(await send({ leadIds: ['recL1AAAAAAAAAAAA'], userId: CHAIMA.id }), 400);
+  assert.equal(await send({ leadIds: ['recL1AAAAAAAAAAAA'], userId: 'x' }), 400);
+  assert.equal(await send({ leadIds: [], userId: BILEL.id }), 400);
+  assert.equal(await send({ leadIds: ['recL9AAAAAAAAAAAA'], userId: BILEL.id }), 404);
 });

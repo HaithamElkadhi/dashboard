@@ -1,4 +1,4 @@
-import { requireUser, checkOrigin, authError, sendAuthError } from './auth.js';
+import { requireUser, checkOrigin, authError, sendAuthError, airtable, publicUser, USERS_TABLE } from './auth.js';
 import {
   FACEBOOK_ADS_BASE, FACEBOOK_ADS_TABLE, FACEBOOK_ADS_FIELDS as F, FACEBOOK_CALLS_TABLE,
   facebookLeadFromRecord, callFromRecord, normalizeSource, splitHistory,
@@ -22,7 +22,8 @@ function campaignInput(input = {}) {
     name: String(input.name || '').trim().slice(0, 100), source: [...new Set(campaignSources(input).map(normalizeSource))].join(', '), agents: cleanAgents(input.agents),
     goalCalls: Number(input.goalCalls), goalInterested: Number(input.goalInterested || 0),
     start: day(input.start), end: day(input.end), status: input.status,
-    mode: 'manual', // leads never join a task by themselves; also read by versions that still had the automatic mode includeRecalls: input.includeRecalls !== false,
+    includeRecalls: input.includeRecalls !== false,
+    mode: 'manual', // leads never join a task by themselves; also read by versions that still had the automatic mode
   };
 }
 const campaignFields = campaign => ({
@@ -97,8 +98,31 @@ export default async function smartProspection(req, res, env = process.env) {
     };
 
     const body = req.body || {};
-    if (!['create', 'update', 'reassign', 'assign', 'delete', 'attach'].includes(body.action)) throw authError(400, 'Action inconnue.');
+    if (!['create', 'update', 'reassign', 'assign', 'delete', 'attach', 'give'].includes(body.action)) throw authError(400, 'Action inconnue.');
     const existing = await campaigns();
+    // Give: chosen leads go to one person, with or without a task (userId null = to nobody).
+    // A lead stays in its task only when that person works on it.
+    if (body.action === 'give') {
+      const ids = Array.isArray(body.leadIds) ? [...new Set(body.leadIds)].filter(recordId) : [];
+      if (!ids.length || ids.length > 500) throw authError(400, 'Sélectionnez entre 1 et 500 leads.');
+      let person = null;
+      if (body.userId) {
+        const record = recordId(body.userId) && await airtable(`${USERS_TABLE}/${body.userId}`, { env });
+        if (!record?.fields?.is_active) throw authError(400, 'Cette personne n’a pas de compte actif.');
+        person = { id: record.id, name: publicUser(record).displayName };
+      }
+      const wanted = new Set(ids);
+      const leads = (await listRecords(FACEBOOK_ADS_TABLE)).map(facebookLeadFromRecord).filter(lead => wanted.has(lead.id));
+      if (leads.length !== ids.length) throw authError(404, 'Certains leads sont introuvables.');
+      const kept = new Map(); // task id, or null → its leads
+      for (const lead of leads) {
+        const task = person && existing.find(item => item.id === lead.campaignId && item.agents.some(agent => agent.id === person.id));
+        kept.set(task?.id || null, [...(kept.get(task?.id || null) || []), lead.id]);
+      }
+      let assigned = 0;
+      for (const [id, leadIds] of kept) assigned += await assign(new Map(leadIds.map(leadId => [leadId, person])), { id });
+      return res.json({ assigned });
+    }
     // Attach: chosen leads of the campaign's source join it, each with an agent or waiting (agentId null).
     if (body.action === 'attach') {
       const campaign = existing.find(item => item.id === body.id);

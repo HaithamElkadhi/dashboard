@@ -58,3 +58,16 @@ export function bookingsForLead(lead, bookings, studentIds = []) {
       (booking.prospectRecordIds || []).some(id => ids.has(id)))
     .sort((a, b) => String(b.dateTime || '').localeCompare(String(a.dateTime || '')));
 }
+
+/** The booking that counts for a lead: the latest one, cancelled ones last. `bookings` is newest first. */
+export const mainBooking = bookings => bookings.find(item => item.bookingStatus !== 'Cancelled') || bookings[0];
+
+/** Where a booking stands: 'upcoming', 'past' (date gone, result not noted yet), 'done', 'absent' or 'cancelled'. */
+export function bookingStage(booking, nowMs) {
+  const noted = { Completed: 'done', 'No-show': 'absent', Cancelled: 'cancelled' }[booking.bookingStatus];
+  if (noted) return noted;
+  const date = new Date(booking.dateTime || NaN);
+  // Without a fixed time, the booking lasts until the end of its day.
+  if (booking.noTime) date.setHours(23, 59, 59, 999);
+  return date.getTime() < nowMs ? 'past' : 'upcoming';
+}
