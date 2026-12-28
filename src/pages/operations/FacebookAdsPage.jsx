@@ -28,7 +28,7 @@ import ImportModal from '../../components/facebookAds/ImportModal.jsx';
 import EmailModal from '../../components/prospection/EmailModal.jsx';
 import CampaignsPanel, { smartProspectionApi } from '../../components/smartProspection/CampaignsPanel.jsx';
 import MyTasks, { TaskHeader } from '../../components/smartProspection/MyTasks.jsx';
-import { tunisDay, tunisNow, isRunning, agentTask, campaignSources, hasSource } from '../../lib/smartProspection.js';
+import { tunisDay, tunisNow, isRunning, agentTask, campaignSources, hasSource, pendingRecalls } from '../../lib/smartProspection.js';
 import { formatMoney } from '../../lib/format.js';
 import { NEED_LABELS } from '../../lib/orientationItaly/orientationSteps.js';
 
@@ -162,7 +162,7 @@ function AddedEntry({ lead }) {
 }
 
 // Compact cell: the latest call or activity only, with the recall still to do; the full timeline opens in a window.
-function LastContact({ lead, onOpen }) {
+function LastContact({ lead, late, onOpen }) {
   const history = leadTimeline(lead), recall = lead.history?.[0];
   if (!history.length) return <div className="whitespace-nowrap">
     <p className="text-text-muted">Jamais contacté</p>
@@ -175,7 +175,7 @@ function LastContact({ lead, onOpen }) {
       <span className="truncate" title={latest.label}>{latest.detail || latest.label}</span>
     </p>
     <p className="truncate text-xs text-text-muted">{displayDate(latest.at)}{latest.calledBy ? ' · ' + latest.calledBy : ''}</p>
-    {recall?.recallDate && <p className="truncate text-xs text-amber-800">{recallText(recall)}</p>}
+    {recall?.recallDate && <p className={`truncate text-xs ${late ? 'font-medium text-red-700' : 'text-amber-800'}`} title={recallText(recall)}>{late && 'En retard · '}{recallText(recall)}</p>}
     <button type="button" className="mt-1 text-xs font-medium text-brand hover:underline" onClick={onOpen}>
       {history.length > 1 ? `Historique (${history.length})` : 'Détails'}
     </button>
@@ -223,7 +223,7 @@ export default function FacebookAdsPage() {
   const [params] = useSearchParams();
   const [sourceFilter, setSourceFilter] = useState(() => params.get('source')?.toUpperCase() || 'all');
   const [qualificationFilter, setQualificationFilter] = useState('all');
-  const [conversionOnly, setConversionOnly] = useState(false);
+  const [quick, setQuick] = useState(''); // button on top: '' | 'invoice' | 'recall'
   // "Ma prospection": the open task, and its students shown in the CRM table.
   const [openTaskId, setOpenTaskId] = useState('');
 
@@ -453,10 +453,17 @@ export default function FacebookAdsPage() {
   // Recalls become due as time passes, and other people write too: keep an open "Ma prospection" fresh.
   const [minute, setMinute] = useState(0);
   useEffect(() => {
+    const clock = setInterval(() => setMinute(value => value + 1), 60000);
+    return () => clearInterval(clock);
+  }, []);
+  useEffect(() => {
     if (view !== 'session') return undefined;
-    const clock = setInterval(() => setMinute(value => value + 1), 60000), reload = setInterval(refreshSession, 180000);
-    return () => { clearInterval(clock); clearInterval(reload); };
+    const reload = setInterval(refreshSession, 180000);
+    return () => clearInterval(reload);
   }, [view, refreshSession]);
+  // "Rappels": every recall still to make, late ones included.
+  const recalls = useMemo(() => pendingRecalls(leads, tunisNow()), [leads, minute]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lateCount = [...recalls.values()].filter(item => item.late).length;
   // My tasks, each with my students and my goals; opening one shows the CRM table with these students only.
   const myTasks = useMemo(() => myCampaigns.map(campaign => agentTask(campaign, { id: user?.id, name: user?.displayName }, leads, { booked: bookedIds, now: tunisNow(), nowMs: Date.now() })),
     [myCampaigns, leads, user, bookedIds, minute]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -494,18 +501,21 @@ export default function FacebookAdsPage() {
     if (sortBy === 'created' && task) rows.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
     // Most recent activity first; leads never contacted go last, newest added first.
     if (sortBy === 'activity') rows.sort((a, b) => lastActivityAt(b).localeCompare(lastActivityAt(a)) || (b.createdAt || '').localeCompare(a.createdAt || ''));
+    if (sortBy === 'recall') rows.sort((a, b) => (recalls.get(a.id)?.at || '9').localeCompare(recalls.get(b.id)?.at || '9'));
     return rows;
-  }, [tabLeads, task, flags, query, bookedFilter, convertedFilter, sortBy, activityRange, assignedFilter, qualificationFilter]);
-  const filtered = conversionOnly ? matching.filter(lead => waitingIds.has(lead.id)) : matching;
-  const clearFilters = () => { setQuery(''); setSourceFilter('all'); setStatusTab('all'); setQualificationFilter('all'); setBookedFilter('all'); setConvertedFilter('all'); setAssignedFilter('all'); setActivityRange('all'); setConversionOnly(false); setSelected(new Set()); };
+  }, [tabLeads, task, flags, recalls, query, bookedFilter, convertedFilter, sortBy, activityRange, assignedFilter, qualificationFilter]);
+  const filtered = quick ? matching.filter(lead => (quick === 'recall' ? recalls : waitingIds).has(lead.id)) : matching;
+  const clearFilters = () => { setQuery(''); setSourceFilter('all'); setStatusTab('all'); setQualificationFilter('all'); setBookedFilter('all'); setConvertedFilter('all'); setAssignedFilter('all'); setActivityRange('all'); setQuick(''); setSelected(new Set()); };
   // Opens a task ('' = back to the cards). The table filters start clean on the way in and out.
   const openTask = id => { clearFilters(); setSortBy(id ? 'queue' : 'created'); setNotice(''); setError(''); setBooked(null); setDone(null); setOpenTaskId(id); };
   const openView = id => { if (openTaskId) openTask(''); setNotice(''); setView(id); };
-  const toggleConversion = () => {
+  const quickOn = id => quick === id && view === 'leads';
+  const toggleQuick = id => {
+    const next = quickOn(id) ? '' : id;
     // Start from every lead, so that no other filter hides one that is waiting.
     if (openTaskId) openTask('');
-    else if (!conversionOnly || view !== 'leads') clearFilters();
-    setConversionOnly(view !== 'leads' || !conversionOnly);
+    else if (next) clearFilters();
+    setQuick(next); setSortBy(next === 'recall' ? 'recall' : 'created');
     setNotice(''); setView('leads');
   };
   // Booked and converted among the leads listed below, filters included.
@@ -513,7 +523,7 @@ export default function FacebookAdsPage() {
     booked: filtered.filter(lead => flags.get(lead.id)?.booked).length,
     converted: filtered.filter(lead => flags.get(lead.id)?.converted).length,
   }), [filtered, flags]);
-  const pagination = usePagination(filtered, { resetKey: `${task ? openTaskId : ''}|${conversionOnly}|${sourceFilter}|${statusTab}|${query}|${bookedFilter}|${convertedFilter}|${sortBy}|${activityRange}|${assignedFilter}|${qualificationFilter}` });
+  const pagination = usePagination(filtered, { resetKey: `${task ? openTaskId : ''}|${quick}|${sourceFilter}|${statusTab}|${query}|${bookedFilter}|${convertedFilter}|${sortBy}|${activityRange}|${assignedFilter}|${qualificationFilter}` });
   // Agents seen on leads, for the "Assigné à" filter.
   const assignees = useMemo(() => [...new Map(leads.filter(lead => lead.assignedToId).map(lead => [lead.assignedToId, lead.assignedTo || lead.assignedToId]))].sort((a, b) => a[1].localeCompare(b[1], 'fr')), [leads]);
   // Assignment targets: agents of the running campaign of the selected source.
@@ -553,8 +563,11 @@ export default function FacebookAdsPage() {
       </div>
       <div className="flex flex-wrap gap-2 pb-2">
         <button type="button" aria-expanded={showDashboard} aria-controls="fb-dashboard" className={`${buttonClass} ${showDashboard ? 'border-brand text-brand' : ''}`} onClick={() => setShowDashboard(value => !value)}>{showDashboard ? 'Masquer le tableau de bord' : 'Tableau de bord'}</button>
-        <button type="button" aria-pressed={conversionOnly && view === 'leads'} title="Bookés, qualifiés et intéressés, sans facture pour l’instant" onClick={toggleConversion}
-          className={`${buttonClass} gap-2 ${conversionOnly && view === 'leads' ? '!border-[#217A50] !bg-[#E1F3E8] !text-[#17603D]' : ''}`}>
+        {(recalls.size > 0 || quickOn('recall')) && <button type="button" aria-pressed={quickOn('recall')} title={lateCount ? `${lateCount} en retard, ${recalls.size - lateCount} à venir` : 'Rappels à venir'} onClick={() => toggleQuick('recall')}
+          className={`${buttonClass} gap-2 ${quickOn('recall') ? '!border-amber-600 !bg-amber-50 !text-amber-900' : ''}`}>
+          Rappels<span className={`rounded-md px-1.5 py-0.5 text-xs font-semibold text-white ${lateCount ? 'bg-red-700' : 'bg-amber-700'}`}>{recalls.size}</span></button>}
+        <button type="button" aria-pressed={quickOn('invoice')} title="Bookés, qualifiés et intéressés, sans facture pour l’instant" onClick={() => toggleQuick('invoice')}
+          className={`${buttonClass} gap-2 ${quickOn('invoice') ? '!border-[#217A50] !bg-[#E1F3E8] !text-[#17603D]' : ''}`}>
           À facturer<span className="rounded-md bg-[#217A50] px-1.5 py-0.5 text-xs font-semibold text-white">{waitingIds.size}</span></button>
         <ActionsMenu text="Outils" label="Outils du CRM" triggerClass={`${buttonClass} gap-2`} groups={[[
           { key: 'documents', label: 'Documents requis', hint: 'Liste par diplôme, en PDF ou par mail', icon: FileTextIcon, tone: 'text-indigo-700', onSelect: () => setDocumentsOpen(true) },
@@ -572,8 +585,8 @@ export default function FacebookAdsPage() {
 
     <div role="tablist" aria-label="Filtrer par statut" className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border md:grid-cols-5">
       {statusTabs.map(tab => {
-        const style = TAB_STYLES[tab.id], open = !conversionOnly && statusTab === tab.id;
-        return <button key={tab.id} type="button" role="tab" aria-selected={open} onClick={() => { setConversionOnly(false); setStatusTab(tab.id); }}
+        const style = TAB_STYLES[tab.id], open = !quick && statusTab === tab.id;
+        return <button key={tab.id} type="button" role="tab" aria-selected={open} onClick={() => { setQuick(''); if (sortBy === 'recall') setSortBy('created'); setStatusTab(tab.id); }}
           className={`px-4 py-3 text-left transition focus-visible:relative focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand ${tab.id === 'all' ? 'col-span-2 md:col-span-1' : ''} ${open ? style.open : 'bg-surface text-text-strong hover:bg-canvas'}`}>
           <span className={`flex items-center gap-2 text-sm ${open ? 'font-semibold' : 'font-medium'}`}><span className={`h-2.5 w-2.5 rounded-[3px] ${style.dot}`} aria-hidden="true" />{tab.label}</span>
           <span className="mt-1 flex items-baseline gap-2"><b className="text-2xl font-semibold leading-tight text-[#06284A]">{tab.count}</b>
@@ -609,7 +622,7 @@ export default function FacebookAdsPage() {
         <option value="all">Activité : toutes</option><option value="today">Aujourd’hui</option><option value="week">Cette semaine</option><option value="month">Ce mois</option><option value="none">Jamais contacté</option>
       </FilterSelect>
       <FilterSelect label="Trier" value={sortBy} onChange={setSortBy}>
-        {task && <option value="queue">Tri : à appeler d’abord</option>}<option value="created">Tri : ajout récent</option><option value="activity">Tri : activité récente</option>
+        {task && <option value="queue">Tri : à appeler d’abord</option>}{(quick === 'recall' || sortBy === 'recall') && <option value="recall">Tri : date de rappel</option>}<option value="created">Tri : ajout récent</option><option value="activity">Tri : activité récente</option>
       </FilterSelect>
     </div>
     <ErrorMessage>{error}</ErrorMessage>
@@ -617,7 +630,7 @@ export default function FacebookAdsPage() {
     {doneNotice}
     {booked && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Booking créé pour {booked.studentName || 'ce lead'}. <Link to={`/bookings?booking=${booked.id}`} className="font-medium underline">Voir le booking</Link></p>}
     <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-2">
-      <h2 className="text-xl font-semibold text-[#06284A]">{filtered.length} {conversionOnly ? (filtered.length > 1 ? 'leads à facturer' : 'lead à facturer') : TAB_STYLES[statusTab].title[filtered.length > 1 ? 1 : 0]}{loading && <span className="ml-3 text-sm font-normal text-text-muted">Chargement…</span>}</h2>
+      <h2 className="text-xl font-semibold text-[#06284A]">{filtered.length} {quick === 'recall' ? `${filtered.length > 1 ? 'rappels' : 'rappel'} à faire${lateCount ? `, dont ${filtered.filter(lead => recalls.get(lead.id)?.late).length} en retard` : ''}` : quick ? (filtered.length > 1 ? 'leads à facturer' : 'lead à facturer') : TAB_STYLES[statusTab].title[filtered.length > 1 ? 1 : 0]}{loading && <span className="ml-3 text-sm font-normal text-text-muted">Chargement…</span>}</h2>
       <dl className="flex flex-wrap gap-x-8 gap-y-1"><Gauge label="Bookés" count={listed.booked} total={filtered.length} /><Gauge label="Facturés" count={listed.converted} total={filtered.length} /></dl>
     </div>
     {user?.isAdmin && selected.size > 0 && <div role="region" aria-label="Assignation" className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-brand/30 bg-brand/5 p-3">
@@ -634,7 +647,7 @@ export default function FacebookAdsPage() {
       <button type="button" className={buttonClass} disabled={assigning} onClick={() => assignSelected(null)}>Retirer de la task</button>
       <button type="button" className={`${buttonClass} ml-auto`} onClick={() => setSelected(new Set())}>Désélectionner</button>
     </div>}
-    {!loading && !filtered.length ? <p className="rounded-xl border border-border bg-surface p-8 text-center text-text-muted">{task && !scope.length ? 'Aucun étudiant de cette task ne vous est encore attribué. L’admin peut en ajouter dans l’onglet Tasks.' : !leads.length ? 'Aucun lead pour l’instant.' : conversionOnly && !waitingIds.size ? 'Aucun lead à facturer : il faut être booké, qualifié et intéressé.' : query.trim() || qualificationFilter !== 'all' || bookedFilter !== 'all' || convertedFilter !== 'all' || activityRange !== 'all' ? 'Aucun lead ne correspond à la recherche ou aux filtres.' : 'Aucun lead dans cet onglet.'}</p> :
+    {!loading && !filtered.length ? <p className="rounded-xl border border-border bg-surface p-8 text-center text-text-muted">{task && !scope.length ? 'Aucun étudiant de cette task ne vous est encore attribué. L’admin peut en ajouter dans l’onglet Tasks.' : !leads.length ? 'Aucun lead pour l’instant.' : quick === 'recall' && !recalls.size ? 'Aucun rappel à faire.' : quick === 'invoice' && !waitingIds.size ? 'Aucun lead à facturer : il faut être booké, qualifié et intéressé.' : query.trim() || qualificationFilter !== 'all' || bookedFilter !== 'all' || convertedFilter !== 'all' || activityRange !== 'all' ? 'Aucun lead ne correspond à la recherche ou aux filtres.' : 'Aucun lead dans cet onglet.'}</p> :
       <div className="overflow-x-auto rounded-xl border border-border bg-surface">
         <table className="w-full min-w-[1020px] text-left text-sm">
           <thead className="bg-surface text-sm text-text-strong"><tr>
@@ -662,7 +675,7 @@ export default function FacebookAdsPage() {
               <td className="px-2.5 py-3">{matchOf(lead).bookings.length ? <BookingCell bookings={matchOf(lead).bookings} name={label(lead)} groups={canWrite && bookingActions(lead)} />
                 : canWrite && bookingsLoaded ? <button type="button" className={`${cellClass} text-text-muted`} aria-label={`Créer un booking pour ${label(lead)}`} onClick={() => openBooking(lead)}>Non booké<PlusIcon size={14} /></button>
                 : <span className="whitespace-nowrap text-text-muted">{bookingsLoaded ? 'Non booké' : '…'}</span>}</td>
-              <td className="px-2.5 py-3"><LastContact lead={lead} onOpen={() => openHistory(lead)} /></td>
+              <td className="px-2.5 py-3"><LastContact lead={lead} late={recalls.get(lead.id)?.late} onOpen={() => openHistory(lead)} /></td>
               {canWrite && <td className="bg-surface md:sticky md:-right-1 md:shadow-[inset_1px_0_0_#D9E3EC] px-3 py-3"><ActionsMenu label={`Actions pour ${label(lead)}`} groups={rowActions(lead)} /></td>}
             </tr>)}
           </tbody>

@@ -123,6 +123,11 @@ export function distribute(leadIds, agents, load) {
 
 const recallAt = call => `${call.recallDate}T${call.recallTime || '00:00'}`;
 const pendingRecall = lead => { const latest = lead.history?.[0]; return latest?.detail === 'Rappeler' && latest.recallDate ? latest : null; };
+/** Recalls still to make: lead id → { at: 'YYYY-MM-DDTHH:MM', late }. A newer call clears a recall, a refusal too. */
+export const pendingRecalls = (leads, now) => new Map(leads.flatMap(lead => {
+  const recall = lead.status !== 'Non intéressé' && pendingRecall(lead);
+  return recall ? [[lead.id, { at: recallAt(recall), late: recallAt(recall) <= now }]] : [];
+}));
 const KIND_ORDER = { recall: 0, followup: 1, retry: 2, new: 3 };
 
 /** The agent's call queue, in the order the calls should be made. `lead.history` is newest first. */
