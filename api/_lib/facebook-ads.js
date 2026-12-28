@@ -6,8 +6,9 @@ import {
   FACEBOOK_ADS_BASE, FACEBOOK_ADS_TABLE, FACEBOOK_ADS_FIELDS as F, FACEBOOK_CALLS_TABLE, FACEBOOK_CALL_FIELDS as C,
   normalizeFacebookInput, normalizeSource, facebookLeadError, facebookLeadFromRecord, phoneKey,
   contactError, contactLabel, leadDisplayName, callFromRecord, profileFromInput, profileExtrasError, recallTask,
+  FORCED_QUALIFICATIONS, quickChanges, ACTIVITY_CHANNEL, activityInput, splitHistory,
 } from '../../src/lib/facebookAds.js';
-import { CAMPAIGNS_TABLE, campaignFromRecord, isOpenLead, pickAssignee } from '../../src/lib/smartProspection.js';
+import { sendDocumentsMail } from './documentsMail.js';
 
 const recordId = value => /^rec[A-Za-z0-9]{14}$/.test(value || '');
 
@@ -70,35 +71,19 @@ export default async function facebookAds(req, res, env = process.env) {
       return records;
     };
     const list = async () => (await listRecords(FACEBOOK_ADS_TABLE)).map(facebookLeadFromRecord);
-    // Smart Prospection: new leads of a source with an Active campaign go to its least loaded agent.
-    const assigner = async leads => {
-      const campaigns = (await listRecords(CAMPAIGNS_TABLE)).map(campaignFromRecord);
-      const load = new Map();
-      for (const lead of leads) if (lead.assignedToId && isOpenLead(lead)) load.set(lead.assignedToId, (load.get(lead.assignedToId) || 0) + 1);
-      return source => {
-        const picked = pickAssignee(campaigns, source, load);
-        return picked ? { [F.assignedToId]: picked.agent.id, [F.assignedTo]: picked.agent.name, [F.campaignId]: picked.campaign.id } : {};
-      };
-    };
-
     const senders = { default: env.RESEND_FROM, contact: env.RESEND_FROM_CONTACT, ecole: env.RESEND_FROM_CONTACT_Ecole || 'Ecole <maitre@jeexpert-study.com>' };
     if (req.method === 'GET') {
       if (new URL(req.url, 'http://internal').searchParams.has('users')) return res.json({ users: await activeUsers(env) });
       if (new URL(req.url, 'http://internal').searchParams.has('senders')) return res.json({ senders: Object.entries(senders).filter(([, address]) => address).map(([key, address]) => ({ key, address })) });
       if (new URL(req.url, 'http://internal').searchParams.has('sources')) return res.json({ sources: Object.fromEntries((await list()).filter(lead => lead.convertedStudentId).map(lead => [lead.convertedStudentId, lead.source])) });
       const [leads, calls] = await Promise.all([list(), listRecords(FACEBOOK_CALLS_TABLE)]);
-      const history = new Map();
-      for (const call of calls.map(callFromRecord)) {
-        if (!history.has(call.leadId)) history.set(call.leadId, []);
-        history.get(call.leadId).push(call);
-      }
-      for (const entries of history.values()) entries.sort((a, b) => b.at.localeCompare(a.at));
-      return res.json({ leads: leads.map(lead => ({ ...lead, history: history.get(lead.id) || [] }))
+      const entries = splitHistory(calls.map(callFromRecord));
+      return res.json({ leads: leads.map(lead => ({ ...lead, history: [], activities: [], ...entries.get(lead.id) }))
         .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')) });
     }
 
     const body = req.body || {};
-    if (!['create', 'update', 'delete', 'contact', 'converted', 'email', 'import'].includes(body.action)) throw authError(400, 'Action inconnue.');
+    if (!['create', 'update', 'delete', 'contact', 'converted', 'email', 'import', 'documents', 'quick', 'activity'].includes(body.action)) throw authError(400, 'Action inconnue.');
     // Excel / CSV import: up to 10 rows per call; numbers already in the CRM are skipped (so a retried batch creates nothing twice).
     if (body.action === 'import') {
       if (!Array.isArray(body.rows) || !body.rows.length || body.rows.length > 10) throw authError(400, 'Import invalide : 10 lignes maximum par lot.');
@@ -112,7 +97,6 @@ export default async function facebookAds(req, res, env = process.env) {
       return await queued(async () => {
         const current = await list();
         const known = new Set(current.map(item => phoneKey(item.phone)));
-        const assignmentFor = await assigner(current);
         const now = new Date().toISOString();
         const fresh = [], skipped = [];
         for (const lead of rows) {
@@ -120,12 +104,13 @@ export default async function facebookAds(req, res, env = process.env) {
           if (known.has(key)) { skipped.push(lead.phone); continue; }
           known.add(key);
           fresh.push({ fields: { [F.source]: source, [F.phone]: lead.phone, [F.lastName]: lead.lastName, [F.firstName]: lead.firstName, [F.city]: lead.city, [F.age]: lead.age,
-            ...(lead.email ? { [F.email]: lead.email } : {}), [F.registeredBy]: user.displayName, [F.registeredById]: user.id, [F.createdAt]: now, ...assignmentFor(source) } });
+            ...(lead.email ? { [F.email]: lead.email } : {}), [F.registeredBy]: user.displayName, [F.registeredById]: user.id, [F.createdAt]: now } });
         }
         const created = fresh.length ? (await request(FACEBOOK_ADS_TABLE, 'POST', { records: fresh, typecast: false, returnFieldsByFieldId: true })).records : [];
         return res.json({ leads: created.map(facebookLeadFromRecord), skipped });
       });
     }
+    if (body.action === 'documents') return res.json(await sendDocumentsMail(body, { user, senders, env }));
     if (body.action !== 'create' && !recordId(body.id)) throw authError(400, 'Lead invalide.');
     if (body.action === 'email') {
       if (!/^[a-zA-Z0-9-]{8,100}$/.test(body.key || '') || typeof body.subject !== 'string' || !body.subject.trim() || body.subject.length > 200 || /[\r\n]/.test(body.subject)
@@ -140,6 +125,19 @@ export default async function facebookAds(req, res, env = process.env) {
       if (!response.ok) throw authError(503, 'Envoi non confirmé. Réessayez avec le même message.');
       return res.json({ success: true });
     }
+    // Qualification or status changed in the table: nothing else of the lead is written.
+    if (body.action === 'quick') {
+      const [changes, invalid] = quickChanges(body.changes);
+      if (invalid) throw authError(400, invalid);
+      const fields = {
+        ...('age' in changes ? { [F.age]: changes.age } : {}),
+        ...('diplomas' in changes ? { [F.diplomas]: changes.diplomas } : {}),
+        ...('forcedQualification' in changes ? { [F.forcedQualification]: FORCED_QUALIFICATIONS[changes.forcedQualification] || null } : {}),
+        ...('status' in changes ? { [F.status]: changes.status || null } : {}),
+      };
+      const result = await queued(() => request(FACEBOOK_ADS_TABLE, 'PATCH', { typecast: false, returnFieldsByFieldId: true, records: [{ id: body.id, fields }] }));
+      return res.json({ lead: facebookLeadFromRecord(result.records[0]) });
+    }
     if (body.action === 'delete') {
       await queued(() => request(`${FACEBOOK_ADS_TABLE}/${body.id}`, 'DELETE'));
       return res.json({ id: body.id });
@@ -150,6 +148,17 @@ export default async function facebookAds(req, res, env = process.env) {
       const result = await queued(() => request(FACEBOOK_ADS_TABLE, 'PATCH', { typecast: false, returnFieldsByFieldId: true,
         records: [{ id: body.id, fields: { [F.convertedStudentId]: body.studentId, [F.convertedBy]: user.displayName } }] }));
       return res.json({ lead: facebookLeadFromRecord(result.records[0]) });
+    }
+    // An activity written by hand: one more line in the history, the lead itself does not change.
+    if (body.action === 'activity') {
+      const [activity, invalid] = activityInput(body);
+      if (invalid) throw authError(400, invalid);
+      const lead = facebookLeadFromRecord(await request(`${FACEBOOK_ADS_TABLE}/${body.id}?returnFieldsByFieldId=true`));
+      const saved = await queued(() => request(FACEBOOK_CALLS_TABLE, 'POST', { typecast: false, returnFieldsByFieldId: true, records: [{ fields: {
+        [C.result]: activity.type, [C.channel]: ACTIVITY_CHANNEL, [C.note]: activity.note, [C.leadId]: lead.id, [C.phone]: lead.phone, [C.name]: leadDisplayName(lead),
+        [C.calledBy]: user.displayName, [C.calledById]: user.id, [C.calledAt]: activity.at,
+      } }] }));
+      return res.json({ call: callFromRecord(saved.records[0]) });
     }
     if (body.action === 'contact') {
       const outcome = { reachable: body.reachable, detail: body.detail, recallDate: body.recallDate, recallTime: body.recallTime, assignee: body.assignee,
@@ -218,10 +227,10 @@ export default async function facebookAds(req, res, env = process.env) {
       };
       if (body.action === 'create' || body.lead?.source !== undefined) fields[F.source] = normalizeSource(body.lead?.source);
       if (body.action === 'update') {
-        // A lead moved to another source leaves its campaign and joins the new source's one, if any.
+        // A lead moved to another source leaves its task. Only an admin puts leads in a task.
         const previous = existing.find(item => item.id === body.id);
         if (fields[F.source] && fields[F.source] !== previous.source)
-          Object.assign(fields, { [F.assignedToId]: null, [F.assignedTo]: null, [F.campaignId]: null }, (await assigner(existing.filter(item => item.id !== body.id)))(fields[F.source]));
+          Object.assign(fields, { [F.assignedToId]: null, [F.assignedTo]: null, [F.campaignId]: null });
         Object.assign(fields, { [F.diplomas]: extras.diplomas, [F.studyFields]: extras.studyFields, [F.note]: extras.note, [F.status]: extras.status || null });
         const result = await request(FACEBOOK_ADS_TABLE, 'PATCH', { records: [{ id: body.id, fields }], typecast: false, returnFieldsByFieldId: true });
         return res.json({ lead: facebookLeadFromRecord(result.records[0]) });
@@ -229,7 +238,6 @@ export default async function facebookAds(req, res, env = process.env) {
       fields[F.registeredBy] = user.displayName;
       fields[F.registeredById] = user.id;
       fields[F.createdAt] = new Date().toISOString();
-      Object.assign(fields, (await assigner(existing))(fields[F.source]));
       const result = await request(FACEBOOK_ADS_TABLE, 'POST', { records: [{ fields }], typecast: false, returnFieldsByFieldId: true });
       return res.json({ lead: facebookLeadFromRecord(result.records[0]) });
     });

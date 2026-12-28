@@ -29,7 +29,7 @@ import {
   parseLanguageDescription,
 } from './proposalItaly/recordDescriptions.js';
 import { emptyProposalData } from './proposalItaly/initialData.js';
-import { orientationAirtableFields, orientationCompletion, orientationFromRecord } from './orientationItaly/orientationMapping.js';
+import { OF, orientationAirtableFields, orientationCompletion, orientationFromRecord } from './orientationItaly/orientationMapping.js';
 
 // All requests go through the Vite / Vercel proxy at /api/airtable, which
 // injects the Authorization header server-side. Attachment uploads use
@@ -165,15 +165,6 @@ const STUDENT_FILE_FIELDS = [
 function proposalCompleteness(record) {
   const { pct, missing, hasScore } = orientationCompletion(orientationDataFromRecord(record));
   return { percent: pct, missing: hasScore ? missing : [...missing, 'Diploma average'] };
-}
-
-/** Re-read one prospect's completeness (after saving its proposal). */
-export async function fetchProspectCompleteness(recordId) {
-  const res = await fetch(
-    `${PROXY_BASE}/${BASE_ID}/${TABLES.prospects}/${recordId}?returnFieldsByFieldId=true`
-  );
-  if (!res.ok) await parseError(res);
-  return proposalCompleteness(await res.json());
 }
 
 // Intended Intake options exist in two spellings ("26 - 27 " and "2026/2027");
@@ -605,9 +596,9 @@ export async function fetchProspectsForSearch() {
     .filter((p) => p.fullName);
 }
 
-/** Names and phone numbers of every student, to spot people already in Students. */
+/** Names, phone numbers, stage and orientation file progress of every student, to match them with CRM leads. */
 export async function fetchStudentsForMatching() {
-  const records = await fetchAll(TABLES.prospects, [PF.fullName, PF.name, PF.surname, PF.phone, PF.whatsappNumber]);
+  const records = await fetchAll(TABLES.prospects, [PF.fullName, PF.name, PF.surname, PF.phone, PF.whatsappNumber, PF.situation, ...STUDENT_FILE_FIELDS.map((k) => PF[k])]);
   return records.map((r) => {
     const f = r.fields || {};
     return {
@@ -617,6 +608,8 @@ export async function fetchStudentsForMatching() {
       lastName: f[PF.surname] || '',
       phone: f[PF.phone] || '',
       whatsapp: f[PF.whatsappNumber] || '',
+      situations: asArray(f[PF.situation]),
+      orientation: proposalCompleteness(r),
     };
   });
 }
@@ -1352,7 +1345,7 @@ function mapLanguages(list) {
     .filter(Boolean);
 }
 
-async function findProspectIdByEmail(email) {
+export async function findProspectIdByEmail(email) {
   const needle = (email || '').trim().toLowerCase();
   if (!needle) return null;
   const safe = needle.replace(/'/g, "\\'");
@@ -1481,7 +1474,7 @@ async function createProspectRecord(fields) {
   return data.id;
 }
 
-export async function createLeadProspect({ firstName, lastName, profile, preferences, email, phone, interestLevel }) {
+export async function createLeadProspect({ firstName, lastName, profile, preferences, email, phone, interestLevel, declaredAge = null }) {
   const name = firstName.trim();
   const surname = lastName.trim();
   if (!name || !surname) throw new Error('Renseigne le prénom et le nom.');
@@ -1500,6 +1493,7 @@ export async function createLeadProspect({ firstName, lastName, profile, prefere
   if (!email.trim()) delete fields[PF.email];
   if (phone.trim()) fields[PF.whatsappNumber] = phone.trim();
   if (interestLevel) fields[PF.interestLevel] = interestLevel;
+  if (declaredAge != null) fields[OF.declaredAge] = declaredAge;
   return createProspectRecord(fields);
 }
 
@@ -1691,7 +1685,47 @@ export async function fetchOrientationRequests() {
 }
 
 /** Upsert the Prospect from the Orientation page or the Proposal (find by email when there is no record id). */
-export async function saveOrientationToAirtable(data) {
+/** Answers of the form that the user emptied since `previous`: the save skips empty values otherwise. */
+export function clearedOrientationFields(previous, data) {
+  if (!previous) return {};
+  const answers = (d) => ({
+    phone: d.phone,
+    nationality: d.nationality,
+    currentStatus: d.studentProfile.currentStatus,
+    lastAcademicLevel: d.studentProfile.academicLevel,
+    yearOfGraduation: d.studentProfile.yearOfGraduation,
+    currentOccupation: d.studentProfile.currentOccupation,
+    languages: d.studentProfile.languages,
+    languageRecordDescription: d.studentProfile.languages,
+    academicRecordDescription: d.orientation.diplomas,
+    studentRequestNote: d.studentProfile.note,
+    entryLevel: d.studyPreferences.targetDegreeLevel,
+    intendedIntake: d.studyPreferences.intendedIntake,
+    primaryFieldOfStudy: d.studyPreferences.fieldOfStudyPrimary,
+    alternativeField: d.studyPreferences.alternativeField,
+    programLanguages: d.studyPreferences.programLanguages,
+    cityPreferenceType: d.studyPreferences.cityPreferenceType,
+    preferredCityUniversity: d.studyPreferences.preferredCityUniversity,
+  });
+  const empty = (v) => (Array.isArray(v) ? v.length === 0 : String(v ?? '').trim() === '');
+  const before = answers(previous);
+  return Object.fromEntries(Object.entries(answers(data))
+    .filter(([key, v]) => empty(v) && !empty(before[key]))
+    .map(([key]) => [PF[key], null]));
+}
+
+/** Every field this file writes. */
+function orientationFileFields(data) {
+  const fields = toProposalProspectFields(data);
+  ORIENTATION_SKIPPED_FIELDS.forEach((key) => delete fields[PF[key]]);
+  return Object.assign(fields, orientationAirtableFields(data, PF));
+}
+
+/**
+ * `previous`: the file as last loaded or saved. Only what changed since is written (emptied
+ * answers included), so answers the student sent meanwhile with their own form are kept.
+ */
+export async function saveOrientationToAirtable(data, previous = null, names = undefined) {
   if (!data?.studentName?.trim()) {
     throw new Error('Student name is required to save to Airtable');
   }
@@ -1699,15 +1733,21 @@ export async function saveOrientationToAirtable(data) {
     throw new Error('Email is required to save to Airtable');
   }
 
-  const fields = toProposalProspectFields(data);
-  ORIENTATION_SKIPPED_FIELDS.forEach((key) => delete fields[PF[key]]);
-  Object.assign(fields, orientationAirtableFields(data, PF));
+  const fields = orientationFileFields(data);
+  if (previous && data.prospectRecordId) {
+    const before = orientationFileFields(previous);
+    for (const id of Object.keys(fields)) if (JSON.stringify(fields[id]) === JSON.stringify(before[id])) delete fields[id];
+  }
+  Object.assign(fields, clearedOrientationFields(previous, data));
+  // `names`: first and last name known apart; null leaves the record's names alone.
+  if (names) { fields[PF.name] = names.firstName; fields[PF.surname] = names.lastName; }
+  else if (names === null) { delete fields[PF.name]; delete fields[PF.surname]; }
 
   let prospectRecordId = data.prospectRecordId || null;
   let created = false;
   if (!prospectRecordId) prospectRecordId = await findProspectIdByEmail(data.email);
   if (prospectRecordId) {
-    await updateProspectRecord(prospectRecordId, fields);
+    if (Object.keys(fields).length) await updateProspectRecord(prospectRecordId, fields);
     window.dispatchEvent(new Event('students-changed'));
   } else {
     prospectRecordId = await createProspectRecord(fields);
@@ -1737,6 +1777,15 @@ export async function uploadOrientationReport(recordId, file) {
     { contentHost: true }
   );
   return asArray(uploaded?.fields?.[PF.orientationReport]);
+}
+
+/** Removes one PDF from "Orientation — Report"; returns the PDFs that stay. */
+export async function deleteOrientationReport(recordId, attachmentId) {
+  // Read again first, so a PDF added meanwhile by a colleague is kept.
+  const current = (await fetchOrientationFromProspect(recordId)).orientationReports;
+  const kept = current.filter((x) => x.id !== attachmentId);
+  await updateProspectRecord(recordId, { [PF.orientationReport]: kept.map((x) => ({ id: x.id })) });
+  return kept;
 }
 
 // ─── Fiche client (Prospects: personal & contact details) ──────────────────

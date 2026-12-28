@@ -23,6 +23,7 @@ export const FACEBOOK_ADS_FIELDS = Object.freeze({
   assignedToId: 'fldN0MgIbtb5Fzgsn',
   assignedTo: 'fldGIjGGNqmYw0rNk',
   campaignId: 'fldf6GPSaY9Jc9R2K',
+  forcedQualification: 'fldXs809WuDPCEQYd',
 });
 // Leads moved from the old /operations/prospection page.
 export const LOST_SOURCE = 'LOST2026';
@@ -85,15 +86,81 @@ export function facebookLeadToLeadForm(lead) {
   };
 }
 
+/** What a CRM lead becomes in Students (createLeadProspect); Orientation reads the same fields. */
+export function leadToStudent(lead) {
+  const form = facebookLeadToLeadForm(lead);
+  const [primary = '', ...others] = (lead.studyFields || []).filter(item => item !== 'Autre');
+  const note = [
+    form.city && `Ville actuelle : ${form.city}`,
+    lead.diplomas?.includes('Autre') && 'A aussi un autre diplôme (à préciser)',
+    lead.studyFields?.includes('Autre') && 'Intéressé aussi par un autre domaine (à préciser)',
+    form.note && `Suivi CRM :\n${form.note}`,
+  ].filter(Boolean).join('\n');
+  return {
+    firstName: form.firstName, lastName: form.lastName, email: form.email, phone: form.phone,
+    declaredAge: lead.age ?? null, interestLevel: form.interestLevel,
+    profile: { obtainedDiploma: form.diplomas, note },
+    preferences: { fieldOfStudyPrimary: primary, alternativeField: others.join(', ') },
+  };
+}
+
 export const STATUSES = Object.freeze(['Intéressé', 'Hésite', 'Non intéressé']);
 // Any listed diploma except "Autre" means at least the Bac.
 const BAC_OR_HIGHER = DIPLOMAS.filter(item => item !== 'Autre');
 
+/** What the team can decide itself, whatever the age and diplomas say → its Airtable choice. */
+export const FORCED_QUALIFICATIONS = Object.freeze({ qualified: 'Qualifié', unqualified: 'Non qualifié' });
 /** 'qualified' when under 35 with at least the Bac, 'incomplete' while the age is unknown, else 'unqualified'. */
-export function qualification({ age, diplomas = [] } = {}) {
+export function autoQualification({ age, diplomas = [] } = {}) {
   if (!Number.isInteger(age)) return 'incomplete';
   return age < 35 && diplomas.some(item => BAC_OR_HIGHER.includes(item)) ? 'qualified' : 'unqualified';
 }
+/** The team's own decision when there is one, else the calculation. */
+export const qualification = (lead = {}) => lead.forcedQualification || autoQualification(lead);
+
+/** Changes made straight in the CRM table: only the given values. Returns [changes, error]. */
+export function quickChanges(input) {
+  const { age, diplomas, forcedQualification, status } = input && typeof input === 'object' ? input : {}, changes = {};
+  if (age !== undefined) {
+    changes.age = normalizeFacebookInput({ age }).age;
+    if (changes.age !== null && (!Number.isInteger(changes.age) || changes.age < 10 || changes.age > 99)) return [null, 'Âge invalide (10 à 99).'];
+  }
+  if (diplomas !== undefined) {
+    if (!uniqueFrom(diplomas, DIPLOMAS)) return [null, 'Diplômes invalides.'];
+    changes.diplomas = diplomas;
+  }
+  if (forcedQualification !== undefined) {
+    if (forcedQualification !== '' && !Object.hasOwn(FORCED_QUALIFICATIONS, forcedQualification)) return [null, 'Qualification invalide.'];
+    changes.forcedQualification = forcedQualification;
+  }
+  if (status !== undefined) {
+    if (status !== '' && !STATUSES.includes(status)) return [null, 'Statut invalide.'];
+    changes.status = status;
+  }
+  return Object.keys(changes).length ? [changes, ''] : [null, 'Aucune modification.'];
+}
+
+/** Only a booked, qualified and interested contact gets an orientation file or an invoice. Returns the conditions still missing. */
+export function conversionMissing(lead, booked) {
+  return [!booked && 'booké', qualification(lead) !== 'qualified' && 'qualifié', lead.status !== 'Intéressé' && 'intéressé'].filter(Boolean);
+}
+
+/** What a person paid and still owes, from their invoices: [{ kind: 'paid' | 'due' | 'late', currency, amount }]. */
+export function paymentTotals(payments, today) {
+  const totals = new Map();
+  for (const { status, amount, currency, dueDate } of payments) {
+    const late = status === 'En retard' || (status === 'À payer' && !!dueDate && dueDate.slice(0, 10) < today);
+    const kind = status === 'Payé' ? 'paid' : late ? 'late' : status === 'À payer' ? 'due' : '';
+    if (!kind || !(amount > 0)) continue;
+    const key = `${kind}|${currency}`;
+    totals.set(key, { kind, currency, amount: (totals.get(key)?.amount || 0) + amount });
+  }
+  const order = ['paid', 'due', 'late'];
+  return [...totals.values()].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+}
+
+/** A Students record still at the lead stage: the person is followed in the CRM until the first invoice. */
+export const isStudentLead = student => (student.situations || []).every(item => item === 'Lead');
 
 const uniqueFrom = (values, allowed) => Array.isArray(values) && values.every(value => allowed.includes(value)) && new Set(values).size === values.length;
 
@@ -172,6 +239,31 @@ export function callFromRecord(record) {
     calledById: f[FACEBOOK_CALL_FIELDS.calledById] || '', campaignId: f[FACEBOOK_CALL_FIELDS.campaignId] || '',
   };
 }
+// Activities written by hand live in the calls table, marked by their channel. They are kept apart from the calls
+// (`lead.activities`, not `lead.history`): recalls, the list of people to call and the counters only follow real calls.
+export const ACTIVITY_CHANNEL = 'Activité';
+export const ACTIVITY_TYPES = Object.freeze(['Visite au bureau', 'Message WhatsApp', 'Email', 'Document reçu', 'Note']);
+/** { type, at, note } → [clean activity, '' or the message to show]. */
+export function activityInput(input = {}, nowMs = Date.now()) {
+  const type = clean(input.type).slice(0, 60), note = (typeof input.note === 'string' ? input.note : '').trim().slice(0, 2000), time = Date.parse(input.at);
+  if (!type) return [null, 'Choisissez l’activité.'];
+  if (!Number.isFinite(time)) return [null, 'Choisissez la date et l’heure.'];
+  if (time > nowMs + 5 * 60e3) return [null, 'La date ne peut pas être dans le futur. Pour prévoir un appel, utilisez un rappel.'];
+  if (type === 'Note' && !note) return [null, 'Écrivez votre note dans le commentaire.'];
+  return [{ type, note, at: new Date(time).toISOString() }, ''];
+}
+/** Calls-table entries by lead id: { history: calls, activities }, each newest first. */
+export function splitHistory(entries) {
+  const byLead = new Map();
+  for (const entry of entries) {
+    if (!byLead.has(entry.leadId)) byLead.set(entry.leadId, { history: [], activities: [] });
+    byLead.get(entry.leadId)[entry.channel === ACTIVITY_CHANNEL ? 'activities' : 'history'].push(entry);
+  }
+  for (const lists of byLead.values()) for (const list of Object.values(lists)) list.sort((a, b) => b.at.localeCompare(a.at));
+  return byLead;
+}
+/** Everything that happened with a lead, newest first. */
+export const leadTimeline = lead => [...(lead.history || []), ...(lead.activities || [])].sort((a, b) => b.at.localeCompare(a.at));
 export const leadDisplayName = lead => [lead.firstName, lead.lastName].filter(Boolean).join(' ');
 
 export const emptyFacebookLead = () => ({ source: DEFAULT_SOURCE, phone: '', lastName: '', firstName: '', email: '', age: '', city: '' });
@@ -209,6 +301,7 @@ export function facebookLeadFromRecord(record) {
     source: normalizeSource(f[F.source]),
     email: f[F.email] || '',
     assignedToId: f[F.assignedToId] || '', assignedTo: f[F.assignedTo] || '', campaignId: f[F.campaignId] || '',
+    forcedQualification: Object.keys(FORCED_QUALIFICATIONS).find(key => FORCED_QUALIFICATIONS[key] === f[F.forcedQualification]) || '',
   };
 }
 

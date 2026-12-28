@@ -16,6 +16,32 @@ export const CAMPAIGN_FIELDS = Object.freeze({
 });
 export const CAMPAIGN_STATUSES = Object.freeze(['Active', 'En pause', 'Terminée']);
 
+/** A task can take several CRM sources, stored in its source field as "FB01, FB02". */
+export const campaignSources = campaign => String(campaign?.source || '').split(',').map(item => item.trim()).filter(Boolean);
+export const hasSource = (campaign, source) => campaignSources(campaign).includes(source);
+
+export const TASK_STATUSES = Object.freeze({ planned: 'Programmé', running: 'En cours', done: 'Fait' });
+/** What people see: Airtable keeps Active / En pause / Terminée, and the dates count too. */
+export function taskStatus(campaign, today = tunisDay(new Date().toISOString())) {
+  if (campaign.status === 'Terminée') return 'done';
+  if (campaign.status !== 'Active') return 'planned';
+  if (campaign.end && campaign.end < today) return 'done';
+  return campaign.start && campaign.start > today ? 'planned' : 'running';
+}
+/** Fields to save for a chosen status. "En cours" means now, so dates that would contradict it follow. */
+export function statusChange(campaign, status, today = tunisDay(new Date().toISOString())) {
+  if (status !== 'running') return { status: status === 'done' ? 'Terminée' : 'En pause' };
+  return { status: 'Active', start: campaign.start && campaign.start > today ? today : campaign.start, end: campaign.end && campaign.end < today ? '' : campaign.end };
+}
+/** The other task already dealing out one of these sources, with that source; or null. */
+export function sourceConflict(campaign, campaigns, today = tunisDay(new Date().toISOString())) {
+  for (const source of campaignSources(campaign)) {
+    const other = campaigns.find(item => item.id !== campaign.id && item.status === 'Active' && taskStatus(item, today) !== 'done' && hasSource(item, source));
+    if (other) return { source, name: other.name || source };
+  }
+  return null;
+}
+
 const TZ = 'Africa/Tunis';
 // One formatter for the module: building an Intl.DateTimeFormat per call is slow on large call lists.
 const FORMAT = new Intl.DateTimeFormat('en-GB', {
@@ -55,8 +81,8 @@ export function campaignFromRecord(record) {
 }
 /** '' when the campaign can be saved; otherwise the message to show. */
 export function campaignError(campaign, { campaigns = [] } = {}) {
-  const { id, name, source, agents, goalCalls, goalInterested = 0, status } = campaign || {};
-  if (!String(name || '').trim()) return 'Donnez un nom à la campagne.';
+  const { name, source, agents, goalCalls, goalInterested = 0, status } = campaign || {};
+  if (!String(name || '').trim()) return 'Donnez un nom à la task.';
   if (!String(source || '').trim()) return 'Choisissez une source.';
   if (!Array.isArray(agents) || !agents.length) return 'Choisissez au moins un agent.';
   if (!Number.isInteger(goalCalls) || goalCalls < 1) return 'L’objectif d’appels doit être un nombre entier ≥ 1.';
@@ -66,9 +92,9 @@ export function campaignError(campaign, { campaigns = [] } = {}) {
     if (agent.goalInterested !== undefined && (!Number.isInteger(agent.goalInterested) || agent.goalInterested < 0)) return `Objectif d’intéressés de ${agent.name} : un nombre entier ≥ 0.`;
     if (agent.goalBooked !== undefined && (!Number.isInteger(agent.goalBooked) || agent.goalBooked < 0)) return `Objectif de bookings de ${agent.name} : un nombre entier ≥ 0.`;
   }
-  if (!CAMPAIGN_STATUSES.includes(status)) return 'Statut de campagne invalide.';
-  if (status === 'Active' && campaigns.some(other => other.id !== id && other.status === 'Active' && other.source === source))
-    return 'Une autre campagne est déjà active sur cette source.';
+  if (!CAMPAIGN_STATUSES.includes(status)) return 'Statut de task invalide.';
+  const conflict = status === 'Active' && sourceConflict(campaign, campaigns);
+  if (conflict) return `La source ${conflict.source} est déjà utilisée par la task « ${conflict.name} ». Mettez-la sur « Fait » ou choisissez une autre source.`;
   return '';
 }
 
@@ -163,25 +189,6 @@ function queueItems(leads, { agent, now, nowMs, booked = new Set(), agentNames, 
   return { due: items.map(({ sort, ...item }) => item), later, closed };
 }
 
-/** Today's counters for one agent. */
-export function dayStats(calls, { agentId, day, bookedToday = 0 }) {
-  const mine = calls.filter(call => call.calledById === agentId && call.at && tunisDay(call.at) === day);
-  return {
-    calls: mine.length,
-    reached: mine.filter(call => call.reachable === 'Joignable').length,
-    interested: mine.filter(call => call.status === 'Intéressé').length,
-    booked: bookedToday,
-  };
-}
-
-/** Agent for a new lead of `source`: least loaded agent of its Active campaign, or null. Updates `load`. */
-export function pickAssignee(campaigns, source, load, today = tunisDay(new Date().toISOString())) {
-  const campaign = campaigns.find(item => isRunning(item, today) && item.mode !== 'manual' && item.source === source && item.agents.length);
-  if (!campaign) return null;
-  const agent = distribute(['new'], campaign.agents, load).get('new');
-  return { campaign, agent };
-}
-
 /** Active, and today (Tunis 'YYYY-MM-DD') within its optional start / end dates. */
 export const isRunning = (campaign, today = tunisDay(new Date().toISOString())) =>
   campaign.status === 'Active' && (!campaign.start || campaign.start <= today) && (!campaign.end || today <= campaign.end);
@@ -190,9 +197,9 @@ export const isRunning = (campaign, today = tunisDay(new Date().toISOString())) 
 export function assignError(leads, agentId, campaigns, today = tunisDay(new Date().toISOString())) {
   if (!agentId) return '';
   for (const lead of leads) {
-    const campaign = campaigns.find(item => isRunning(item, today) && item.source === lead.source);
-    if (!campaign) return `Aucune campagne en cours pour la source ${lead.source}.`;
-    if (!campaign.agents.some(agent => agent.id === agentId)) return `Cet agent ne fait pas partie de la campagne « ${campaign.name || campaign.source} ».`;
+    const campaign = campaigns.find(item => isRunning(item, today) && hasSource(item, lead.source));
+    if (!campaign) return `Aucune task en cours pour la source ${lead.source}.`;
+    if (!campaign.agents.some(agent => agent.id === agentId)) return `Cet agent ne fait pas partie de la task « ${campaign.name || campaign.source} ».`;
   }
   return '';
 }
@@ -201,6 +208,36 @@ export function assignError(leads, agentId, campaigns, today = tunisDay(new Date
 export function agentGoal(campaign, agentId) {
   const agent = campaign.agents.find(item => item.id === agentId) || {};
   return { calls: agent.goalCalls ?? campaign.goalCalls, interested: agent.goalInterested ?? campaign.goalInterested, booked: agent.goalBooked ?? 0 };
+}
+
+/** Over the whole task: of the clients given to this agent, how many were called, are interested, are booked. */
+export function agentProgress(campaign, agentId, leads, booked) {
+  const mine = leads.filter(lead => lead.campaignId === campaign.id && lead.assignedToId === agentId);
+  const goal = agentGoal(campaign, agentId), since = campaign.start || '';
+  const progress = {
+    called: mine.filter(lead => (lead.history || []).some(call => call.at && tunisDay(call.at) >= since)).length,
+    interested: mine.filter(lead => lead.status === 'Intéressé' || lead.convertedStudentId).length,
+    booked: mine.filter(lead => booked.has(lead.id)).length,
+  };
+  const targets = { called: mine.length, interested: goal.interested || 0, booked: goal.booked || 0 };
+  return { total: mine.length, progress, targets, reached: mine.length > 0 && Object.keys(targets).every(key => progress[key] >= targets[key]) };
+}
+
+/** Leads to look at for one agent of a task. Those given to them through another task (a finished one) stay out; other people's leads are kept for the recalls handed over. */
+export const taskLeads = (campaign, agentId, leads) => leads.filter(lead => hasSource(campaign, lead.source) && (lead.campaignId === campaign.id || lead.assignedToId !== agentId));
+
+const DUE_REASON = { recall: item => `Rappel à ${item.recallAt.slice(11)}`, followup: () => 'Relance', retry: item => `Relance n°${item.attempt}`, new: () => 'Premier appel' };
+/** One task as its agent sees it: every client given to them (to call first, in call order), why, and their goals. */
+export function agentTask(campaign, agent, leads, { booked, now, nowMs }) {
+  const { due, later, closed } = queueOverview(taskLeads(campaign, agent.id, leads), {
+    agent, now, nowMs, booked, agentNames: new Set(campaign.agents.map(item => item.name)), includeRecalls: campaign.includeRecalls,
+  });
+  return {
+    campaign, due, leads: [...due, ...later, ...closed].map(item => item.lead),
+    why: new Map([...due.map(item => [item.lead.id, { due: true, text: `À appeler : ${DUE_REASON[item.kind](item).toLowerCase()}` }]),
+      ...[...later, ...closed].map(item => [item.lead.id, { due: false, text: item.reason }])]),
+    ...agentProgress(campaign, agent.id, leads, booked),
+  };
 }
 
 const BUCKETS = [
@@ -215,10 +252,11 @@ function bucketOf(lead) {
   if (lead.history[0].reachable === 'Injoignable') return 'unreachable';
   return 'other';
 }
-/** The open leads of `source`, in sub-lists by status (each newest first); empty sub-lists are left out. */
+/** The open leads of `source` (one or several), in sub-lists by status (each newest first); empty sub-lists are left out. */
 export function leadBuckets(leads, source) {
+  const wanted = new Set(campaignSources({ source }));
   const groups = new Map(BUCKETS.map(([key]) => [key, []]));
-  for (const lead of leads) if (lead.source === source && isOpenLead(lead)) groups.get(bucketOf(lead)).push(lead);
+  for (const lead of leads) if (wanted.has(lead.source) && isOpenLead(lead)) groups.get(bucketOf(lead)).push(lead);
   return BUCKETS.map(([key, label]) => ({ key, label, leads: groups.get(key).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')) }))
     .filter(bucket => bucket.leads.length);
 }
@@ -234,24 +272,6 @@ export function allocate(leadIds, counts) {
 /** `total` shared as evenly as possible, earlier agents get the remainder. */
 export function evenSplit(total, agentIds) {
   return Object.fromEntries(agentIds.map((id, index) => [id, Math.floor(total / agentIds.length) + (index < total % agentIds.length ? 1 : 0)]));
-}
-
-/** Calls per hour since today's first call, and the Tunis time ('HH:MM') the goal would be reached (null once reached). */
-export function sessionPace(callTimes, goal, nowMs = Date.now()) {
-  if (callTimes.length < 2) return null;
-  const first = Math.min(...callTimes.map(time => Date.parse(time)));
-  const elapsed = nowMs - first;
-  if (elapsed < 10 * 60e3) return null;
-  const rate = callTimes.length / elapsed; // calls per ms
-  const left = goal - callTimes.length;
-  return { perHour: Math.round(rate * 3600e3), finishAt: left > 0 ? tunisNow(new Date(nowMs + left / rate)).slice(11) : null };
-}
-
-/** The 25 / 50 / 75 / 100 % step crossed when going from `before` to `after` calls, or null. */
-export function milestoneCrossed(before, after, goal) {
-  if (!goal) return null;
-  const step = value => Math.floor((Math.min(value, goal) / goal) * 4);
-  return step(after) > step(before) ? step(after) * 25 : null;
 }
 
 /** Chosen leads (lead id → agent id, or null for « en attente ») as groups for sendGroups. */

@@ -35,6 +35,14 @@ export async function buildMailingAdmissionList(record, filename) {
   return attachment(await buildAdmissionDocumentsPdf({ fullName: record.fields?.[PF.fullName] }, admissionSelection(record), { assetLoader }), filename);
 }
 
+/** The list of the CRM tool. Date and id are fixed, so the same request always gives the same file. */
+export async function buildDocumentsList(fullName, selected, filename, fileId) {
+  const doc = await buildAdmissionDocumentsPdf({ fullName }, selected, { assetLoader });
+  doc.setCreationDate(new Date(new Date().toISOString().slice(0, 10)));
+  doc.setFileId(fileId);
+  return attachment(doc, filename);
+}
+
 // Caller validates access and the payment's prospect record link before building.
 export async function buildMailingInvoice(paymentRecord, studentRecord) {
   const f = paymentRecord.fields || {}, student = studentRecord.fields || {};

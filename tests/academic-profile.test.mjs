@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ACADEMIC_LEVEL_OPTIONS, ACADEMIC_LEVEL_LABELS, normalizeAcademicLevel } from '../src/lib/proposalItaly/academicProfile.js';
-import { normalizeProposalRecord, saveOrientationToAirtable, fetchProspectCompleteness, fetchDashboardData } from '../src/lib/airtable.js';
+import { normalizeProposalRecord, saveOrientationToAirtable, fetchDashboardData } from '../src/lib/airtable.js';
 import { PF, TABLES } from '../src/lib/config.js';
 import { emptyOrientationData } from '../src/lib/orientationItaly/orientationMapping.js';
 
@@ -52,28 +52,23 @@ test('Proposal writes arbitrary previous-study text to the shared field, without
   assert.deepEqual(fields[PF.background], [], 'Clearing the domain must not resurrect the legacy value');
 });
 
-test('Proposal percentage is the Orientation Italy one, for the list and after a save', async () => {
+test('Proposal percentage is the Orientation Italy one', async () => {
   const fields = {
     [PF.fullName]: 'Amal Test', [PF.orientationDeclaredAge]: 21, [PF.nationality]: ['Tunisia'], [PF.currentStatus]: 'Student',
     [PF.lastAcademicLevel]: 'Bac accompli', [PF.entryLevel]: ['Bachelor'], [PF.primaryFieldOfStudy]: 'Economics',
     [PF.languages]: ['English'], [PF.orientationDiplomas]: JSON.stringify([{ diploma: 'Bac', score: '14', maxScore: '20' }]),
   };
+  // Only the fields the students list asks for are returned: they must be enough.
   const completeness = async (values) => {
-    globalThis.fetch = async (url) => ({ ok: true, json: async () => (String(url).includes('/recStudent')
-      ? { id: 'recStudent', fields: values } : { records: [] }) });
-    return fetchProspectCompleteness('recStudent');
+    globalThis.fetch = async (url) => {
+      const asked = new URL(String(url), 'http://x').searchParams.getAll('fields[]');
+      return { ok: true, json: async () => ({ tables: [], records: String(url).includes(TABLES.prospects)
+        ? [{ id: 'recStudent', fields: Object.fromEntries(Object.entries(values).filter(([id]) => asked.includes(id))) }] : [] }) };
+    };
+    return (await fetchDashboardData()).prospects[0].proposal;
   };
   // Complete without any finance, service or date.
   assert.deepEqual(await completeness(fields), { percent: 100, missing: [] });
   assert.deepEqual(await completeness({ ...fields, [PF.orientationDiplomas]: '[{"diploma":"Bac","score":""}]' }), { percent: 90, missing: ['Diploma average'] });
   assert.equal((await completeness({})).percent, 0);
-
-  // The students list only reads some fields: they must be enough for the same result.
-  globalThis.fetch = async (url) => {
-    const params = new URL(String(url), 'http://x').searchParams, asked = params.getAll('fields[]');
-    const isStudents = String(url).includes(TABLES.prospects);
-    return { ok: true, json: async () => ({ tables: [], records: isStudents
-      ? [{ id: 'recStudent', fields: Object.fromEntries(Object.entries(fields).filter(([id]) => asked.includes(id))) }] : [] }) };
-  };
-  assert.deepEqual((await fetchDashboardData()).prospects[0].proposal, { percent: 100, missing: [] });
 });

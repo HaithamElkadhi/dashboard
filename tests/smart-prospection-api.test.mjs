@@ -65,7 +65,7 @@ test('unknown action is rejected', async () => {
 test('a second active campaign on the same source is refused', async () => {
   const writes = mock({ campaigns: [campaignRecord('recCampAAAAAAAAAA')] });
   const res = response(); await handler(request({ action: 'create', campaign: newCampaign }), res, env);
-  assert.equal(res.code, 400); assert.match(res.body.error, /active/i); assert.equal(writes.length, 0);
+  assert.equal(res.code, 400); assert.match(res.body.error, /déjà utilisée/); assert.equal(writes.length, 0);
 });
 
 test('creating a campaign assigns no lead by itself and keeps agent goals', async () => {
@@ -77,7 +77,7 @@ test('creating a campaign assigns no lead by itself and keeps agent goals', asyn
   assert.equal(leadPatches(writes).length, 0);
   const saved = writes.find(write => write.path.includes(CAMPAIGNS_TABLE)).body.records[0].fields;
   assert.deepEqual(JSON.parse(saved[K.agents]), agents);
-  assert.equal(saved[K.mode], 'Automatique');
+  assert.equal(saved[K.mode], 'Manuelle');
 });
 
 test('removing an agent puts their open leads back in waiting', async () => {
@@ -113,22 +113,20 @@ test('reassign with no other agent is refused', async () => {
 
 const crmRequest = body => ({ ...request(body), url: '/api/facebook-ads' });
 
-test('imported leads of a source with an active campaign get an agent', async () => {
-  const writes = mock({ role: 'Editor', campaigns: [campaignRecord('recCampAAAAAAAAAA')],
-    leads: [leadRecord('recL1AAAAAAAAAAAA', { [F.phone]: '+21611111111', [F.campaignId]: 'recCampAAAAAAAAAA', [F.assignedToId]: AMEL.id })] });
-  const res = response(); await crmHandler(crmRequest({ action: 'import', source: 'FB01', rows: [{ phone: '+216 22 333 444', lastName: 'Ben Ali' }] }), res, env);
-  assert.equal(res.code, 200, res.body?.error);
-  const created = writes.find(write => write.method === 'POST' && write.path.includes(FACEBOOK_ADS_TABLE)).body.records[0].fields;
-  assert.equal(created[F.assignedToId], BILEL.id);
-  assert.equal(created[F.campaignId], 'recCampAAAAAAAAAA');
-});
-
-test('imported leads of a paused campaign stay unassigned', async () => {
-  const writes = mock({ role: 'Editor', campaigns: [campaignRecord('recCampAAAAAAAAAA', { [K.status]: 'En pause' })] });
-  const res = response(); await crmHandler(crmRequest({ action: 'import', source: 'FB01', rows: [{ phone: '+216 22 333 444' }] }), res, env);
-  assert.equal(res.code, 200, res.body?.error);
-  const created = writes.find(write => write.method === 'POST' && write.path.includes(FACEBOOK_ADS_TABLE)).body.records[0].fields;
-  assert.equal(created[F.assignedToId], undefined);
+test('a new lead never joins a running task by itself: typed in, imported, or moved to its source', async () => {
+  const campaigns = [campaignRecord('recCampAAAAAAAAAA', { [K.mode]: 'Automatique' })];
+  const saved = async (body, leads = []) => {
+    const writes = mock({ role: 'Editor', campaigns, leads });
+    const res = response(); await crmHandler(crmRequest(body), res, env);
+    assert.equal(res.code, 200, res.body?.error);
+    return writes.find(write => write.path.includes(FACEBOOK_ADS_TABLE)).body.records[0].fields;
+  };
+  const lead = { phone: '+216 22 333 444', firstName: 'Lobna', lastName: 'B', source: 'FB01' };
+  for (const fields of [await saved({ action: 'create', lead }), await saved({ action: 'import', source: 'FB01', rows: [lead] }),
+    await saved({ action: 'update', id: 'recL1AAAAAAAAAAAA', lead }, [leadRecord('recL1AAAAAAAAAAAA', { [F.source]: 'LOST2026' })])]) {
+    assert.equal(fields[F.assignedToId] ?? null, null);
+    assert.equal(fields[F.campaignId] ?? null, null);
+  }
 });
 
 test('a recorded call keeps the caller id and the lead campaign', async () => {
@@ -138,16 +136,6 @@ test('a recorded call keeps the caller id and the lead campaign', async () => {
   const saved = writes.find(write => write.path.includes(FACEBOOK_CALLS_TABLE)).body.records[0].fields;
   assert.equal(saved[C.calledById], 'recActor');
   assert.equal(saved[C.campaignId], 'recCampAAAAAAAAAA');
-});
-
-test('changing a lead source re-runs the assignment', async () => {
-  const leads = [leadRecord('recL1AAAAAAAAAAAA', { [F.source]: 'FB01' })];
-  const writes = mock({ role: 'Editor', campaigns: [campaignRecord('recCampAAAAAAAAAA', { [K.source]: 'FB02' })], leads });
-  const res = response(); await crmHandler(crmRequest({ action: 'update', id: 'recL1AAAAAAAAAAAA', lead: { phone: '+21622333444', source: 'FB02' } }), res, env);
-  assert.equal(res.code, 200, res.body?.error);
-  const patched = writes.find(write => write.method === 'PATCH' && write.path.includes(FACEBOOK_ADS_TABLE)).body.records[0].fields;
-  assert.equal(patched[F.campaignId], 'recCampAAAAAAAAAA');
-  assert.ok([AMEL.id, BILEL.id].includes(patched[F.assignedToId]));
 });
 
 test('moving a lead to a source without campaign clears its assignment', async () => {

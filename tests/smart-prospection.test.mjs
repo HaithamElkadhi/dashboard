@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  tunisDay, tunisNow, campaignFromRecord, campaignError, isOpenLead, distribute, buildQueue, dayStats,
+  tunisDay, tunisNow, campaignFromRecord, campaignError, isOpenLead, distribute, buildQueue,
   CAMPAIGN_FIELDS as K,
 } from '../src/lib/smartProspection.js';
 import { callFromRecord, FACEBOOK_CALL_FIELDS as C } from '../src/lib/facebookAds.js';
@@ -108,42 +108,15 @@ test('campaignError', () => {
   assert.match(campaignError({ ...ok, agents: [] }, { campaigns: [] }), /agent/i);
   assert.match(campaignError({ ...ok, goalCalls: 0 }, { campaigns: [] }), /objectif/i);
   assert.match(campaignError({ ...ok, name: ' ' }, { campaigns: [] }), /nom/i);
-  assert.match(campaignError(ok, { campaigns: [{ ...ok, id: 'recOther' }] }), /active/i);
+  assert.match(campaignError(ok, { campaigns: [{ ...ok, id: 'recOther' }] }), /déjà utilisée/);
   assert.equal(campaignError({ ...ok, id: 'recSame' }, { campaigns: [{ ...ok, id: 'recSame' }] }), '');
   assert.equal(campaignError({ ...ok, status: 'En pause' }, { campaigns: [{ ...ok, id: 'recOther' }] }), '');
-});
-
-test('dayStats counts only that agent on that Tunis day', () => {
-  const calls = [
-    call({ calledById: AMEL.id, at: '2026-12-21T08:00:00.000Z', status: 'Intéressé' }),
-    call({ calledById: AMEL.id, at: '2026-12-21T09:00:00.000Z', reachable: 'Injoignable', detail: 'Sonne' }),
-    call({ calledById: AMEL.id, at: '2026-12-20T22:30:00.000Z' }), // 23:30 on the 20th in Tunis
-    call({ calledById: BILEL.id, at: '2026-12-21T08:00:00.000Z' }),
-  ];
-  assert.deepEqual(dayStats(calls, { agentId: AMEL.id, day: '2026-12-21', bookedToday: 1 }), { calls: 2, reached: 1, interested: 1, booked: 1 });
 });
 
 test('calls carry caller id and campaign', () => {
   const mapped = callFromRecord({ id: 'recC', fields: { [C.calledById]: AMEL.id, [C.campaignId]: 'recCamp' } });
   assert.equal(mapped.calledById, AMEL.id);
   assert.equal(mapped.campaignId, 'recCamp');
-});
-
-test('pickAssignee ignores paused campaigns', async () => {
-  const { pickAssignee } = await import('../src/lib/smartProspection.js');
-  const paused = { id: 'recCamp', source: 'FB01', status: 'En pause', agents: [AMEL, BILEL] };
-  assert.equal(pickAssignee([paused], 'FB01', new Map()), null);
-  assert.equal(pickAssignee([{ ...paused, status: 'Active' }], 'LOST2026', new Map()), null);
-});
-
-test('pickAssignee picks least loaded agent', async () => {
-  const { pickAssignee } = await import('../src/lib/smartProspection.js');
-  const active = { id: 'recCamp', source: 'FB01', status: 'Active', agents: [AMEL, BILEL] };
-  const load = new Map([[AMEL.id, 3], [BILEL.id, 1]]);
-  const picked = pickAssignee([active], 'FB01', load);
-  assert.equal(picked.campaign.id, 'recCamp');
-  assert.deepEqual(picked.agent, BILEL);
-  assert.equal(load.get(BILEL.id), 2);
 });
 
 test('a follow-up called today waits until tomorrow', () => {
@@ -172,14 +145,6 @@ test('unreachable attempts reset after a real conversation', () => {
   assert.equal(queue[0].attempt, 2);
 });
 
-test('pickAssignee ignores campaigns outside their dates', async () => {
-  const { pickAssignee } = await import('../src/lib/smartProspection.js');
-  const ended = { id: 'recCamp', source: 'FB01', status: 'Active', agents: [AMEL], start: '2026-11-01', end: '2026-11-30' };
-  assert.equal(pickAssignee([ended], 'FB01', new Map(), '2026-12-21'), null);
-  assert.equal(pickAssignee([{ ...ended, start: '2026-12-25', end: '' }], 'FB01', new Map(), '2026-12-21'), null);
-  assert.ok(pickAssignee([{ ...ended, end: '' }], 'FB01', new Map(), '2026-12-21'));
-});
-
 test('isRunning checks status and dates', async () => {
   const { isRunning } = await import('../src/lib/smartProspection.js');
   const campaign = { status: 'Active', start: '2026-12-01', end: '2026-12-31' };
@@ -202,12 +167,6 @@ test('without recalls, a lead with a pending recall leaves the queue', () => {
   ];
   const queue = buildQueue(leads, { agent: AMEL, now: NOW, nowMs: NOW_MS, booked: new Set(), includeRecalls: false });
   assert.deepEqual(queue.map(item => item.lead.id), ['recNew']);
-});
-
-test('pickAssignee skips manual campaigns', async () => {
-  const { pickAssignee } = await import('../src/lib/smartProspection.js');
-  const manual = { id: 'recCamp', source: 'FB01', status: 'Active', agents: [AMEL], mode: 'manual' };
-  assert.equal(pickAssignee([manual], 'FB01', new Map(), '2026-12-21'), null);
 });
 
 test('assignError checks the agent belongs to the running campaign of each lead source', async () => {
@@ -267,23 +226,6 @@ test('evenSplit shares a total between agents', async () => {
   assert.deepEqual(evenSplit(0, [AMEL.id]), { [AMEL.id]: 0 });
 });
 
-test('sessionPace estimates the finish time from today calls', async () => {
-  const { sessionPace } = await import('../src/lib/smartProspection.js');
-  // 10 calls between 09:00 and 10:00 Tunis, goal 40, now 10:00 Tunis → 10/h, 30 left → 13:00.
-  const start = Date.parse('2026-12-21T08:00:00.000Z');
-  const times = Array.from({ length: 10 }, (_, i) => new Date(start + i * 400e3).toISOString());
-  assert.deepEqual(sessionPace(times, 40, NOW_MS), { perHour: 10, finishAt: '13:00' });
-  assert.equal(sessionPace(times.slice(0, 1), 40, NOW_MS), null);
-  assert.deepEqual(sessionPace(times, 10, NOW_MS), { perHour: 10, finishAt: null });
-});
-
-test('milestoneCrossed reports 25/50/75/100 % steps', async () => {
-  const { milestoneCrossed } = await import('../src/lib/smartProspection.js');
-  assert.equal(milestoneCrossed(9, 10, 40), 25);
-  assert.equal(milestoneCrossed(10, 11, 40), null);
-  assert.equal(milestoneCrossed(39, 40, 40), 100);
-  assert.equal(milestoneCrossed(0, 1, 0), null);
-});
 
 test('picked prospects: even spread to the least loaded agent, grouped for sending', async () => {
   const { spreadEvenly, choiceGroups } = await import('../src/lib/smartProspection.js');

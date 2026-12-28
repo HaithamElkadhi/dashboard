@@ -10,6 +10,7 @@ import {
 
   KeyIcon,
   ListChecksIcon,
+  PhoneIcon,
   TrendingUpIcon,
   UsersIcon,
   WalletIcon,
@@ -28,6 +29,7 @@ export const NAV_ITEMS = [
   { path: '/ticketing', label: 'Ticketing', icon: FolderIcon },
   { path: '/notes', label: 'Notes', icon: ListChecksIcon },
   { path: '/education', label: 'Education', icon: UsersIcon, adminOnly: true },
+  { path: '/operations/crm', label: 'CRM', icon: PhoneIcon },
   { path: '/prospects', label: 'Students', icon: UsersIcon },
   { path: '/universities', label: 'Universities', icon: GraduationCapIcon },
   { path: '/courses', label: 'Courses', icon: BookOpenIcon },
@@ -70,6 +72,7 @@ export const PAGE_TITLES = {
   '/visa/classement': 'Visa',
   '/visa/modeles': 'Visa',
   '/operations': 'Operations',
+  '/operations/crm': 'CRM',
   '/operations/visa-checker': 'Visa Checker',
   '/operations/preparation': 'Préparation',
   '/operations/mailing': 'Mailing',

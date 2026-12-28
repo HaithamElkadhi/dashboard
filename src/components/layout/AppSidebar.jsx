@@ -9,7 +9,7 @@ import './AppSidebar.css';
 
 const SECTIONS = [
   ['Workspace', ['Overview', 'To do', 'Ticketing', 'Notes']],
-  ['Students', ['Students', 'Universities', 'Courses', 'Bookings', 'Client Accounts', 'Visa']],
+  ['Students', ['CRM', 'Students', 'Universities', 'Courses', 'Bookings', 'Client Accounts', 'Visa']],
   ['Finance', ['Payments', 'Expenses', 'Performance']],
   ['Operations', ['Operations', 'JEEXPERT Access']],
   ['Human ressources', ['Human ressources']],
@@ -58,7 +58,8 @@ export default function AppSidebar({ collapsed, onToggleCollapse, mobileOpen, on
   };
   const isActive = (item) => {
     if (item.path === '/prospects' && location.pathname.startsWith('/students/')) return true;
-    if (item.matchPrefix) return location.pathname.startsWith(item.path);
+    // The CRM has its own entry although its address starts with /operations.
+    if (item.matchPrefix) return location.pathname.startsWith(item.path) && !NAV_ITEMS.some((other) => other !== item && other.path === location.pathname);
     return location.pathname === item.path;
   };
   const sections = SECTIONS.map(([label, names]) => ({ label, items: names.map((name) => NAV_ITEMS.find((item) => item.label === name)).filter(item => item && (!item.adminOnly || user.isAdmin)) })).filter(section => section.items.length);
