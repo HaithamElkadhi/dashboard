@@ -1,12 +1,11 @@
 import { STUDY_PROJECT_FILTERS } from '../lib/studyProject.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useDashboardData } from '../hooks/useDashboardData.js';
 import { usePageRefreshRegistration } from '../contexts/PageRefreshContext.jsx';
 import ProspectsTable from '../components/ProspectsTable.jsx';
 import ProspectEditModal from '../components/prospects/ProspectEditModal.jsx';
 import ScholarshipModal from '../components/prospects/ScholarshipModal.jsx';
-import ProposalViewModal from '../components/prospects/ProposalViewModal.jsx';
 import ClientFicheModal from '../components/prospects/ClientFicheModal.jsx';
 import ContactLogModal from '../components/prospects/ContactLogModal.jsx';
 import WhatsAppModal from '../components/prospects/WhatsAppModal.jsx';
@@ -16,8 +15,9 @@ import PreparationModal from '../components/prospects/PreparationModal.jsx';
 import PreCandidaturesModal from '../components/prospects/PreCandidaturesModal.jsx';
 import SituationFilter from '../components/prospects/SituationFilter.jsx';
 import Toast from '../components/Toast.jsx';
-import { fetchProspectCompleteness, normalizeIntake, updateInterestLevel } from '../lib/airtable.js';
+import { normalizeIntake, updateInterestLevel } from '../lib/airtable.js';
 import { fetchCrmSources } from '../lib/studentSource.js';
+import { isStudentLead } from '../lib/facebookAds.js';
 import { ErrorState } from '../components/states.jsx';
 import { LOST_REASONS, SITUATION_CHOICES, ADMITTED_SITUATION } from '../lib/config.js';
 import { chipStyle } from '../lib/colors.js';
@@ -49,8 +49,12 @@ const CANDIDATURE_TWO_TAB = 'Candidature 2';
 const DEFAULT_CANDIDATE_INTAKE = '2027/2028';
 const NO_ADMISSION = '__none__';
 
+// Only "Lead": neither Prospect nor further, nor Lost.
+const isLeadOnly = (p) => p.situations.length > 0 && isStudentLead(p);
+
 function inTab(p, tab) {
   if (tab === 'all') return true;
+  if (tab === FIRST_SITUATION_TAB) return isLeadOnly(p);
   if (tab === UNKNOWN) return p.situations.length === 0;
   return p.situations.includes(tab === CANDIDATURE_TWO_TAB ? ADMISSION_TAB : tab);
 }
@@ -91,45 +95,58 @@ function MoneyKPICard({ label, eur, tnd, loading }) {
 }
 
 export default function ProspectsPage() {
-  const { prospects, schema, status, error, lastUpdated, activityWarnings, refresh, update, remove, patchLocal } =
+  const { prospects: everyone, schema, status, error, lastUpdated, activityWarnings, refresh, update, remove, patchLocal } =
     useDashboardData();
   usePageRefreshRegistration({ lastUpdated, refresh, loading: status === 'loading' });
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  // Tab, search and filters to restore when coming back from a student's Proposal.
+  const view = useLocation().state?.studentsView || {};
   const refreshedOpenId = useRef(null);
   // Active situation tab — 'all' shows everyone; otherwise filter by that situation.
-  const [activeTab, setActiveTab] = useState('all');
-  const [lostReasonFilter, setLostReasonFilter] = useState('');
+  const [activeTab, setActiveTab] = useState(view.activeTab || 'all');
+  const [lostReasonFilter, setLostReasonFilter] = useState(view.lostReasonFilter || '');
   const [favoritesFor, setFavoritesFor] = useState(null);
   const [favoriteCounts, setFavoriteCounts] = useState(null);
   const [favoriteCountsError, setFavoriteCountsError] = useState(false);
   const [preparationSummary, setPreparationSummary] = useState({ students: new Map(), error: false });
   const isLostTab = activeTab === LAST_SITUATION_TAB;
-  const [proposalFor, setProposalFor] = useState(null);
   const [ficheFor, setFicheFor] = useState(null);
   const [contactFor, setContactFor] = useState(null);
   const [whatsappFor, setWhatsappFor] = useState(null);
   const [preparationFor, setPreparationFor] = useState(null);
   const [candidatureFor, setCandidatureFor] = useState(null);
-  const [generalIntake, setGeneralIntake] = useState('all');
-  const [candidateIntake, setCandidateIntake] = useState(DEFAULT_CANDIDATE_INTAKE);
-  const [studyFilters, setStudyFilters] = useState({});
+  const [generalIntake, setGeneralIntake] = useState(view.generalIntake || 'all');
+  const [candidateIntake, setCandidateIntake] = useState(view.candidateIntake || DEFAULT_CANDIDATE_INTAKE);
+  const [studyFilters, setStudyFilters] = useState(view.studyFilters || {});
   const isCandidateView = activeTab === ADMISSION_TAB || activeTab === CANDIDATURE_TWO_TAB;
   const intakeFilter = isCandidateView ? candidateIntake : generalIntake;
   const setIntakeFilter = isCandidateView ? setCandidateIntake : setGeneralIntake;
-  const [admissionFilter, setAdmissionFilter] = useState('all');
+  const [admissionFilter, setAdmissionFilter] = useState(view.admissionFilter || 'all');
   // Tous tab only: combine several situations (empty = all).
-  const [situationFilter, setSituationFilter] = useState([]);
+  const [situationFilter, setSituationFilter] = useState(view.situationFilter || []);
   const isProposalTab = PROPOSAL_TABS.includes(activeTab);
   const isLeadTab = activeTab === FIRST_SITUATION_TAB;
   // Source of the leads converted from the CRM: null while loading, false when unavailable.
   const [crmSources, setCrmSources] = useState(null);
   useEffect(() => {
-    if (!isLeadTab || status !== 'ready') return undefined;
+    if (status !== 'ready') return undefined;
     let active = true;
     fetchCrmSources().then(sources => active && setCrmSources(sources), () => active && setCrmSources(previous => previous || false));
     return () => { active = false; };
-  }, [isLeadTab, status, lastUpdated]);
-  const [query, setQuery] = useState('');
+  }, [status, lastUpdated]);
+  // Students starts at Prospect: leads linked to the CRM are followed there. The others stay visible here.
+  const inCrm = useMemo(() => crmSources ? everyone.filter((p) => isLeadOnly(p) && p.id in crmSources) : [], [everyone, crmSources]);
+  const prospects = useMemo(() => {
+    const hidden = new Set(inCrm.map((p) => p.id));
+    return everyone.filter((p) => !hidden.has(p.id));
+  }, [everyone, inCrm]);
+  const [query, setQuery] = useState(view.query || '');
+  const openProposal = (prospect) => {
+    const studentsView = { activeTab, lostReasonFilter, generalIntake, candidateIntake, studyFilters, admissionFilter, situationFilter, query };
+    navigate('/prospects', { replace: true, state: { studentsView } });
+    navigate(`/operations/proposal-italy?prospect=${encodeURIComponent(prospect.id)}`, { state: { from: 'Students' } });
+  };
   const [editing, setEditing] = useState(null);
   const [bourseEditing, setBourseEditing] = useState(null);
   const [toast, setToast] = useState('');
@@ -199,7 +216,7 @@ export default function ProspectsPage() {
     // Wait for student data, keeping the link intact if loading fails.
     if (status !== 'ready') return;
 
-    const match = prospects.find((p) => p.id === openId);
+    const match = everyone.find((p) => p.id === openId);
     if (!match && refreshedOpenId.current !== openId) {
       refreshedOpenId.current = openId;
       refresh();
@@ -212,7 +229,7 @@ export default function ProspectsPage() {
     next.delete('open');
     setSearchParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams, prospects, status]);
+  }, [searchParams, everyone, status]);
 
   const handleDelete = async (prospect) => {
     const ok = window.confirm(
@@ -270,6 +287,7 @@ export default function ProspectsPage() {
     for (const p of prospects) {
       if (p.situations.length === 0) unknown += 1;
       for (const s of p.situations) {
+        if (s === FIRST_SITUATION_TAB && !isLeadOnly(p)) continue;
         counts[s] = (counts[s] || 0) + 1;
       }
     }
@@ -281,7 +299,7 @@ export default function ProspectsPage() {
   // Unknown, and Lost always last.
   const situationTabs = useMemo(() => {
     const ordered = [
-      ...situationOrder.filter((s) => s === FIRST_SITUATION_TAB),
+      ...situationOrder.filter((s) => s === FIRST_SITUATION_TAB && situationCounts[s] > 0),
       ...situationOrder.filter((s) => s !== FIRST_SITUATION_TAB && s !== LAST_SITUATION_TAB),
     ];
     const extras = Object.keys(situationCounts).filter(
@@ -293,7 +311,7 @@ export default function ProspectsPage() {
     );
     const tabs = [...ordered, ...extras].map((name) => ({
       id: name,
-      label: name,
+      label: name === FIRST_SITUATION_TAB ? 'Leads hors CRM' : name,
       count: situationCounts[name] || 0,
       color: chipStyle(situationColors[name]),
     }));
@@ -567,6 +585,11 @@ export default function ProspectsPage() {
           </div>
         </div>
 
+        {inCrm.length > 0 && (
+          <p className="mt-2 text-sm text-text-muted">
+            Les leads sont suivis dans le <Link to="/operations/crm" className="font-medium text-brand underline">CRM</Link> ({inCrm.length}). Ils arrivent ici dès la première facture.
+          </p>
+        )}
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {activeTab === 'all' && (
             <SituationFilter options={situationTabs.filter(tab => tab.id !== CANDIDATURE_TWO_TAB)} value={situationFilter} onChange={setSituationFilter} />
@@ -718,7 +741,7 @@ export default function ProspectsPage() {
                 onEdit: setEditing,
                 onContact: setContactFor,
                 onWhatsApp: setWhatsappFor,
-                onProposal: setProposalFor,
+                onProposal: openProposal,
                 onFavorites: setFavoritesFor,
                 onCandidature: setCandidatureFor,
                 onPreparation: setPreparationFor,
@@ -759,7 +782,7 @@ export default function ProspectsPage() {
 
       {contactFor && (
         <ContactLogModal
-          prospect={prospects.find(p => p.id === contactFor.id) || contactFor}
+          prospect={everyone.find(p => p.id === contactFor.id) || contactFor}
           onClose={() => setContactFor(null)}
           onSaved={(id, saved) => {
             patchLocal(id, saved);
@@ -779,18 +802,6 @@ export default function ProspectsPage() {
               lastName: fiche.surname,
               photoUrl: fiche.photoUrl,
             })
-          }
-        />
-      )}
-
-      {proposalFor && (
-        <ProposalViewModal
-          prospect={proposalFor}
-          onClose={() => setProposalFor(null)}
-          onSaved={(id) =>
-            fetchProspectCompleteness(id)
-              .then((proposal) => patchLocal(id, { proposal }))
-              .catch(() => {})
           }
         />
       )}

@@ -7,12 +7,6 @@ const TOOLS = [
   { to: '/operations/mailing', icon: GraduationCapIcon, title: 'Mailing', desc: 'Modèles personnalisables, pièces jointes, expéditeurs JEEXPERT, CC et historique des envois.' },
   { to: '/operations/documents', icon: GraduationCapIcon, title: 'Documents', desc: 'Visa, Scholarship et Admission : fichiers, ZIP, commentaires et envoi par email.' },
   {
-    to: '/operations/crm',
-    icon: GraduationCapIcon,
-    title: 'CRM',
-    desc: 'Leads par source (FB01 = Facebook Ads, LOST2026 = ancienne Prospection) : suivi, emails, import Excel et bookings.',
-  },
-  {
     to: '/operations/integration',
     icon: GraduationCapIcon,
     title: 'Integration',
@@ -28,7 +22,7 @@ const TOOLS = [
     to: '/operations/proposal-italy',
     icon: GraduationCapIcon,
     title: 'Proposal — Italy',
-    desc: 'Build and send study-abroad proposals for Italy, then export as PDF.',
+    desc: 'Open a student file, copy the prompt for Claude, keep its PDF and send the proposal.',
   },
   {
     to: '/operations/orientation-italy',

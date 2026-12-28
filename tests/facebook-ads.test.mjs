@@ -20,7 +20,7 @@ test('phone key ignores formatting for duplicate detection', () => {
 
 test('maps Airtable records by field id', () => {
   const lead = facebookLeadFromRecord({ id: 'recX', createdTime: '2026-01-01T00:00:00.000Z', fields: { [F.phone]: '+21622333444', [F.lastName]: 'Ben Ali', [F.age]: 22 } });
-  assert.deepEqual(lead, { id: 'recX', phone: '+21622333444', lastName: 'Ben Ali', firstName: '', age: 22, city: '', registeredBy: '', registeredById: '', createdAt: '2026-01-01T00:00:00.000Z', lastContact: '', lastContactAt: '', diplomas: [], studyFields: [], status: '', note: '', convertedStudentId: '', convertedBy: '', source: 'FB01', email: '', assignedToId: '', assignedTo: '', campaignId: '' });
+  assert.deepEqual(lead, { id: 'recX', phone: '+21622333444', lastName: 'Ben Ali', firstName: '', age: 22, city: '', registeredBy: '', registeredById: '', createdAt: '2026-01-01T00:00:00.000Z', lastContact: '', lastContactAt: '', diplomas: [], studyFields: [], status: '', note: '', convertedStudentId: '', convertedBy: '', source: 'FB01', email: '', assignedToId: '', assignedTo: '', campaignId: '', forcedQualification: '' });
 });
 
 test('contact outcomes follow the joignable / injoignable flow', async () => {
@@ -169,4 +169,46 @@ test('the recall reason sets the task title, priority and notes', async () => {
   assert.equal(task.pri, 3);
   assert.equal(task.notes, `Motif : ${hot.value}\nVeut le prix du Master\n\nTéléphone : +21620000001\nVille : Sfax\nSource : FB01\nContacté par Amel`);
   assert.equal(recallTask({ phone: '+21620000001', time: '09:00', reason: RECALL_REASONS[0].value, calledBy: 'Amel' }).title, `Rappeler +21620000001 à 09:00 – ${RECALL_REASONS[0].value}`);
+});
+
+test('only a booked, qualified and interested lead can be converted', async () => {
+  const { conversionMissing } = await import('../src/lib/facebookAds.js');
+  const ready = { age: 22, diplomas: ['Bac'], status: 'Intéressé' };
+  assert.deepEqual(conversionMissing(ready, true), []);
+  assert.deepEqual(conversionMissing(ready, false), ['booké']);
+  assert.deepEqual(conversionMissing({ ...ready, age: null }, true), ['qualifié']);
+  assert.deepEqual(conversionMissing({ ...ready, age: 40 }, true), ['qualifié']);
+  assert.deepEqual(conversionMissing({ ...ready, status: 'Hésite' }, true), ['intéressé']);
+  assert.deepEqual(conversionMissing({ diplomas: [], status: '' }, false), ['booké', 'qualifié', 'intéressé']);
+});
+
+test('a converted lead carries its CRM answers to the fields Orientation reads', async () => {
+  const { leadToStudent } = await import('../src/lib/facebookAds.js');
+  const student = leadToStudent({ firstName: 'Sami', lastName: 'Ben Ali', phone: '+21650000000', email: 'sami@example.com', age: 22, city: 'Sfax',
+    diplomas: ['Bac', 'Licence (Bac+3)', 'Autre'], studyFields: ['Informatique', 'Droit'], status: 'Intéressé', note: 'Veut Milan', history: [] });
+  assert.equal(student.declaredAge, 22);
+  assert.deepEqual(student.profile.obtainedDiploma, ['Bac', 'Licence']);
+  assert.deepEqual(student.preferences, { fieldOfStudyPrimary: 'Informatique', alternativeField: 'Droit' });
+  assert.equal(student.interestLevel, 'Élevé');
+  assert.match(student.profile.note, /Sfax/); assert.match(student.profile.note, /Veut Milan/); assert.match(student.profile.note, /autre diplôme/);
+  const empty = leadToStudent({ firstName: 'A', lastName: 'B', phone: '1' });
+  assert.equal(empty.declaredAge, null); assert.equal(empty.preferences.fieldOfStudyPrimary, '');
+});
+
+test('a Students record is still a CRM lead until it moves past Lead', async () => {
+  const { isStudentLead } = await import('../src/lib/facebookAds.js');
+  assert.equal(isStudentLead({ situations: ['Lead'] }), true);
+  assert.equal(isStudentLead({ situations: [] }), true);
+  assert.equal(isStudentLead({ situations: ['Lead', 'Prospect'] }), false);
+  assert.equal(isStudentLead({ situations: ['Lost'] }), false);
+});
+
+test('invoices of a person add up to paid, due and late amounts per currency', async () => {
+  const { paymentTotals } = await import('../src/lib/facebookAds.js');
+  const pay = (status, amount, currency = 'EUR', dueDate = '') => ({ status, amount, currency, dueDate });
+  assert.deepEqual(paymentTotals([pay('À payer', 200), pay('Payé', 100), pay('Payé', 50), pay('Payé', 300, 'TND'), pay('Exonéré', 80),
+    pay('À payer', 70, 'EUR', '2026-12-01'), pay('En retard', 30), pay('À payer', 0)], '2026-12-27'), [
+    { kind: 'paid', currency: 'EUR', amount: 150 }, { kind: 'paid', currency: 'TND', amount: 300 },
+    { kind: 'due', currency: 'EUR', amount: 200 }, { kind: 'late', currency: 'EUR', amount: 100 }]);
+  assert.deepEqual(paymentTotals([], '2026-12-27'), []);
 });

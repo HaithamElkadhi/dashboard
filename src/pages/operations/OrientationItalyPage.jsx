@@ -1,430 +1,383 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import './orientationItaly.css';
+import ReportStep from '../../components/operations/orientationItaly/ReportStep.jsx';
+import RequestsModal from '../../components/operations/orientationItaly/RequestsModal.jsx';
+import SendFormModal from '../../components/operations/orientationItaly/SendFormModal.jsx';
+import ScoreDetail from '../../components/operations/orientationItaly/ScoreDetail.jsx';
 import StudentFileFields from '../../components/operations/orientationItaly/StudentFileFields.jsx';
-import ProspectSearchModal from '../../components/operations/proposalItaly/ProspectSearchModal.jsx';
+import StudentPicker from '../../components/operations/orientationItaly/StudentPicker.jsx';
+import Modal from '../../components/Modal.jsx';
 import { emptyProposalData } from '../../lib/proposalItaly/initialData.js';
-import {
-  emptyOrientationData,
-  orientationCompletion,
-  toOrientationProfile,
-} from '../../lib/orientationItaly/orientationMapping.js';
-import { buildConversationPrompt, computeScore } from '../../lib/orientationItaly/orientationEngine.js';
-import { LEVEL_LABELS, STATUS_LABELS, spanLabel, timelineItems } from '../../lib/orientationItaly/orientationView.js';
+import { emptyOrientationData, orientationCompletion, toOrientationProfile } from '../../lib/orientationItaly/orientationMapping.js';
+import { computeScore } from '../../lib/orientationItaly/orientationEngine.js';
+import { NEED_LABELS, NEED_SCORE, REPORT_STEP, STEPS, firstOpenStep, missingBySteps } from '../../lib/orientationItaly/orientationSteps.js';
 import {
   fetchOrientationFromProspect,
   fetchOrientationRequests,
-  markOrientationPromptDate,
+  findProspectIdByEmail,
   saveOrientationToAirtable,
-  uploadOrientationReport,
 } from '../../lib/airtable.js';
 
-const ALERT_TAG = { high: 'High', medium: 'Medium', low: 'Note' };
-const emptyPage = () => ({ ...emptyProposalData(), orientation: emptyOrientationData(), orientationReports: [] });
-async function copyText(text, textarea) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    if (!textarea) return false;
-    textarea.focus();
-    textarea.select();
-    try { return document.execCommand('copy'); } catch { return false; }
-  }
-}
+const newFile = (studentName = '') => ({ ...emptyProposalData(), studentName, orientation: emptyOrientationData(), orientationReports: [] });
+const AUTOSAVE_MS = 1500;
+const Icon = ({ d }) => <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
+const clock = () => new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 
-export default function OrientationItalyPage() {
-  const [data, setData] = useState(emptyPage);
-  const [saving, setSaving] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [loaded, setLoaded] = useState(null);
-  const [showNeeds, setShowNeeds] = useState(false);
-  const [prompt, setPrompt] = useState('');
-  const [promptOpen, setPromptOpen] = useState(false);
-  const [promptStatus, setPromptStatus] = useState('');
-  const [uploading, setUploading] = useState(false);
-  const [resVisible, setResVisible] = useState(false);
+/** The student file in five steps. `proposal` is the same page opened from a student. */
+export default function OrientationItalyPage({ proposal = false }) {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const fromCrm = searchParams.get('from') === 'crm'; // opened by the CRM in its own tab
+  const from = useLocation().state?.from; // 'Students' when opened from there
+  const prospectParam = searchParams.get('prospect');
+
+  const [data, setData] = useState(newFile);
+  const [open, setOpen] = useState(Boolean(prospectParam)); // false: the search screen
+  const [step, setStep] = useState(0);
+  const [copied, setCopied] = useState(false);
+  const [toast, setToast] = useState(null); // { message, undo }
+  const [loading, setLoading] = useState(Boolean(prospectParam));
+  const [saveState, setSaveState] = useState({ busy: false, error: '', at: '' });
+  const [rev, setRev] = useState(0); // counts the edits
+  const [savedRev, setSavedRev] = useState(0); // the last edit saved in Airtable
+  const [changeOpen, setChangeOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [formOpen, setFormOpen] = useState(false); // sending the student their own form
+  const [requestsOpen, setRequestsOpen] = useState(false);
   const [requests, setRequests] = useState(null);
   const [requestsError, setRequestsError] = useState('');
-  const [requestsOpen, setRequestsOpen] = useState(false);
-  const promptRef = useRef(null);
-  const fileRef = useRef(null);
-  const formRef = useRef(null);
-  const resRef = useRef(null);
 
-  const o = data.orientation;
-  const setTop = (u) => setData((p) => ({ ...p, ...u }));
-  const setO = (u) => setData((p) => ({ ...p, orientation: { ...p.orientation, ...u } }));
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const revRef = useRef(0);
+  const savedRef = useRef(0);
+  const savingRef = useRef(null);
+  const lastSaved = useRef(null); // the file as Airtable has it
+  const mounted = useRef(true);
+  const pageRef = useRef(null);
+  const mainRef = useRef(null);
 
-  const { missing, pct } = useMemo(() => orientationCompletion(data), [data]);
+  // A one-line answer is saved once the user leaves it, never half-written.
+  const typing = useRef(null); // the input being typed in
+  const [left, setLeft] = useState(0); // counts the fields left
+  const dirty = rev !== savedRev;
+  const isNew = !data.prospectRecordId;
+  const completion = useMemo(() => orientationCompletion(data), [data]);
+  const lacks = useMemo(() => missingBySteps(completion), [completion]);
   const profile = useMemo(() => toOrientationProfile(data), [data]);
-  const r = useMemo(() => computeScore(profile), [profile]);
-  const tl = useMemo(() => timelineItems(r.normalized), [r]);
-  useEffect(() => {
-    if (!resRef.current) return undefined;
-    const io = new IntersectionObserver((es) => es.forEach((en) => setResVisible(en.isIntersecting)), { threshold: 0.15 });
-    io.observe(resRef.current);
-    return () => io.disconnect();
-  }, []);
+  // On screen the score speaks French; the prompt keeps the report language.
+  const r = useMemo(() => computeScore({ ...profile, form: { ...profile.form, rlang: 'fr' } }), [profile]);
 
-  useEffect(() => {
-    if (!promptOpen) return undefined;
-    const onKey = (e) => e.key === 'Escape' && setPromptOpen(false);
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [promptOpen]);
+  const edit = (fn) => {
+    revRef.current += 1;
+    setRev(revRef.current);
+    setData(fn);
+  };
+  const markSaved = (n) => {
+    savedRef.current = n;
+    setSavedRev(n);
+  };
 
-  // ── received requests (orientation answers, no report yet) ──
+  const notify = (message, undo) => setToast({ message, undo });
+  useEffect(() => {
+    if (!toast) return undefined;
+    const t = setTimeout(() => setToast(null), toast.undo ? 7000 : 3500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  /** Shows another file; `saved` when it comes from Airtable. */
+  const show = (next, saved) => {
+    setData(next);
+    lastSaved.current = saved ? next : null;
+    setSaveState({ busy: false, error: '', at: '' });
+    setCopied(false);
+    setToast(null);
+    setOpen(true);
+    setStep(saved ? firstOpenStep(orientationCompletion(next)) : 0);
+  };
+
   const loadRequests = () => {
+    if (proposal) return;
     setRequestsError('');
-    return fetchOrientationRequests()
-      .then(setRequests)
-      .catch((err) => setRequestsError(err.message || 'Failed to load the requests.'));
-  };
-  useEffect(() => { loadRequests(); }, []);
-
-  // ── Airtable ──
-  const handleSave = async () => {
-    if (!data.studentName?.trim() || (!data.prospectRecordId && !data.email?.trim())) {
-      window.alert(data.prospectRecordId ? 'Please fill in the full name first.' : 'Please fill in the full name and email first.');
-      return;
-    }
-    setSaving(true);
-    try {
-      const res = await saveOrientationToAirtable(data);
-      setTop({ prospectRecordId: res.prospectRecordId });
-      loadRequests();
-      window.alert(res.created ? 'Prospect created in Airtable and orientation saved.' : 'Prospect updated in Airtable and orientation saved.');
-    } catch (err) {
-      window.alert(err.message || 'Failed to save to Airtable.');
-    } finally {
-      setSaving(false);
-    }
+    fetchOrientationRequests().then(setRequests).catch((err) => setRequestsError(err.message || 'Impossible de charger les demandes.'));
   };
 
-  const handleSelect = async (prospect) => {
-    setSearchOpen(false);
+  const load = async (id) => {
     setLoading(true);
+    setOpen(true);
     try {
-      const next = await fetchOrientationFromProspect(prospect.id);
-      setData(next);
-      setPrompt('');
-      setShowNeeds(true);
-      setLoaded(next.studentName || prospect.fullName);
+      const next = await fetchOrientationFromProspect(id);
+      show(next, true);
+      markSaved(revRef.current);
     } catch (err) {
-      window.alert(err.message || 'Failed to load the prospect from Airtable.');
+      window.alert(err.message || 'Impossible de charger cet étudiant.');
+      if (!dataRef.current.studentName) setOpen(false);
     } finally {
       setLoading(false);
     }
   };
 
-  const [searchParams] = useSearchParams();
-  const prospectParam = searchParams.get('prospect');
-  const autoLoaded = useRef(false);
-  useEffect(() => {
-    if (!prospectParam || autoLoaded.current) return;
-    autoLoaded.current = true;
-    handleSelect({ id: prospectParam, fullName: '' });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prospectParam]);
-
-  // ── prompt ──
-  const showPrompt = () => {
-    if (missing.length) {
-      setShowNeeds(true);
-      formRef.current?.querySelector('#oiAnalyse')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return;
-    }
-    setPrompt(buildConversationPrompt(profile));
-    setPromptStatus('');
-    setPromptOpen(true);
-    if (data.prospectRecordId) {
-      markOrientationPromptDate(data.prospectRecordId).catch((err) => console.warn('Could not save the prompt date:', err));
-    }
-  };
-  const handleCopy = async () => {
-    const ok = await copyText(prompt, promptRef.current);
-    setPromptStatus(ok ? 'Copied. Paste it into Claude.' : 'Copy failed: the prompt is selected, copy it manually.');
-  };
-
-  const handleFile = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setUploading(true);
+  // ── saving: one at a time, always with the latest answers ──
+  const saveOnce = async () => {
+    const n = revRef.current, cur = dataRef.current;
+    const fail = (error) => { setSaveState((p) => ({ ...p, busy: false, error })); return false; };
+    if (!cur.studentName?.trim()) return fail('Ajoute le nom pour enregistrer.');
+    if (!cur.prospectRecordId && !cur.email?.trim()) return fail('Ajoute l’email pour enregistrer.');
+    setSaveState((p) => ({ ...p, busy: true, error: '' }));
     try {
-      const reports = await uploadOrientationReport(data.prospectRecordId, file);
-      setTop({ orientationReports: reports });
-      loadRequests();
+      if (!cur.prospectRecordId) {
+        // Saving a half-filled new file would empty the one that already has this email.
+        const existing = await findProspectIdByEmail(cur.email);
+        if (existing) {
+          if (window.confirm('Un étudiant a déjà cet email. Ouvrir son dossier ? Ce que tu viens de saisir sera perdu.')) await load(existing);
+          else fail('Cet email est déjà utilisé.');
+          return false;
+        }
+      }
+      const res = await saveOrientationToAirtable(cur, lastSaved.current);
+      setData((p) => ({ ...p, prospectRecordId: res.prospectRecordId }));
+      dataRef.current = { ...dataRef.current, prospectRecordId: res.prospectRecordId };
+      lastSaved.current = { ...cur, prospectRecordId: res.prospectRecordId };
+      markSaved(n);
+      setSaveState({ busy: false, error: '', at: clock() });
+      if (mounted.current && res.created) loadRequests();
+      return true;
     } catch (err) {
-      window.alert(err.message || 'Failed to upload the report.');
-    } finally {
-      setUploading(false);
+      if (!mounted.current) window.alert(`Le dossier de ${cur.studentName} n’a pas été enregistré. ${err.message || ''}`);
+      return fail(`Non enregistré : ${err.message || 'erreur Airtable'}`);
     }
   };
+  const persist = async () => {
+    while (savingRef.current) await savingRef.current;
+    if (revRef.current === savedRef.current) return true;
+    savingRef.current = saveOnce();
+    try {
+      return await savingRef.current;
+    } finally {
+      savingRef.current = null;
+    }
+  };
+  /** Before leaving this student: true when nothing would be lost, or the user accepts it. */
+  const settle = async () => {
+    if (revRef.current === savedRef.current && !savingRef.current) return true;
+    if (dataRef.current.prospectRecordId && await persist()) return true;
+    return window.confirm('Les dernières modifications ne sont pas enregistrées. Continuer quand même ?');
+  };
 
-  // ── results ──
-  const d = r.normalized.d;
-  const endOf = (x) => (x.ongoing ? 9999 : +x.end || 0);
-  const latestGpa = r.normalized.dips.filter((x) => x.gpa !== '' && x.gpa != null && !isNaN(+x.gpa)).sort((a, b) => endOf(b) - endOf(a))[0];
-  const chips = [
-    d.nat, d.age && `${d.age} yrs`, LEVEL_LABELS[d.level], `Intake ${d.intake}/${+d.intake + 1 - 2000}`,
-    latestGpa && `GPA ${latestGpa.gpa}/${latestGpa.scale}`,
-    STATUS_LABELS[d.status],
-  ].filter(Boolean);
-  const arcColor = r.total >= 55 ? 'var(--azure)' : r.total >= 40 ? 'var(--warn)' : 'var(--bad)';
-  const dipsByYear = [...r.normalized.dips].sort((a, b) => (a.ongoing ? 9999 : +a.end || 0) - (b.ongoing ? 9999 : +b.end || 0));
-  const exps = r.normalized.exps;
+  const persistRef = useRef(persist);
+  persistRef.current = persist;
+  useEffect(() => {
+    mounted.current = true;
+    const warn = (e) => { if (revRef.current !== savedRef.current) e.preventDefault(); };
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      mounted.current = false;
+      window.removeEventListener('beforeunload', warn);
+      // Left through the menu: an existing student is saved, a new one is never created silently.
+      if (dataRef.current.prospectRecordId && revRef.current !== savedRef.current) persistRef.current();
+    };
+  }, []);
+
+  // The student may answer their form meanwhile: coming back to this page shows the new answers.
+  // Never while something typed here is not saved yet.
+  useEffect(() => {
+    let checking = false;
+    const check = async () => {
+      const id = dataRef.current.prospectRecordId;
+      const busy = () => revRef.current !== savedRef.current || savingRef.current || dataRef.current.prospectRecordId !== id;
+      if (!id || checking || busy()) return;
+      checking = true;
+      const seen = revRef.current;
+      try {
+        const next = await fetchOrientationFromProspect(id);
+        const answers = (d) => JSON.stringify([d.email, toOrientationProfile(d)]);
+        if (!mounted.current || busy() || revRef.current !== seen || answers(next) === answers(dataRef.current)) return;
+        lastSaved.current = next;
+        setData(next);
+        notify('Le dossier a reçu de nouvelles réponses.');
+      } catch { /* offline: the page keeps what it shows */ } finally { checking = false; }
+    };
+    window.addEventListener('focus', check);
+    return () => window.removeEventListener('focus', check);
+  }, []);
+
+  // An existing student saves itself; a new one is created by "Suivant".
+  useEffect(() => {
+    if (!dirty || isNew) return undefined;
+    const t = setTimeout(() => { if (!typing.current || document.activeElement !== typing.current) persistRef.current(); }, AUTOSAVE_MS);
+    return () => clearTimeout(t);
+  }, [rev, dirty, isNew, left]);
+
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    loadRequests();
+    if (prospectParam) load(prospectParam);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ── moves ──
+  const go = (i, need) => {
+    setStep(i);
+    if (dataRef.current.prospectRecordId) persist();
+    requestAnimationFrame(() => {
+      const field = need && mainRef.current?.querySelector(`[data-need="${need}"]`);
+      if (!field) {
+        pageRef.current?.scrollIntoView({ block: 'start' });
+        mainRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      field.scrollIntoView({ block: 'center' });
+      field.querySelector('input,select,textarea,button')?.focus({ preventScroll: true });
+      field.classList.add('flash');
+      setTimeout(() => field.classList.remove('flash'), 1700);
+    });
+  };
+  // The average has no field yet while there is no diploma: point at the diplomas.
+  const goNeed = (m) => go(STEPS.findIndex((s) => s.needs.includes(m)), m === NEED_SCORE && !data.orientation.diplomas.length ? 'At least one diploma' : m);
+  const leave = () => {
+    // Drop what the user agreed to lose, so leaving does not save it again.
+    markSaved(revRef.current);
+    if (fromCrm) {
+      window.close(); // back to the CRM tab; when the browser refuses, the CRM opens here
+      navigate('/operations/crm');
+    } else if (from) navigate(-1); else navigate('/operations');
+  };
+  const back = async () => { if (await settle()) leave(); };
+  const next = async () => {
+    // A new student is created here, before going further.
+    if (isNew && dirty && !(await persist())) return;
+    if (step < REPORT_STEP) go(step + 1);
+    else if (await persist()) leave();
+  };
+  const openStudent = async (id) => {
+    setChangeOpen(false);
+    setRequestsOpen(false);
+    if (await settle()) load(id);
+  };
+  const createStudent = async (name) => {
+    setChangeOpen(false);
+    if (!(await settle())) return;
+    show(newFile(name), false);
+    // The name is already an answer to save.
+    revRef.current += 1;
+    setRev(revRef.current);
+    savedRef.current = revRef.current - 1;
+    setSavedRev(savedRef.current);
+  };
+
+  const title = proposal ? 'Proposal' : 'Orientation Italie';
+  const backLabel = fromCrm ? 'Retour au CRM' : `Retour à ${from || 'Operations'}`;
+  const backLink = <button type="button" className="back" aria-label={backLabel} title={backLabel} onClick={back}><Icon d="M15 9H3m5-5L3 9l5 5" /></button>;
+  const requestsButton = !proposal && (
+    <button type="button" className="btn" onClick={() => setRequestsOpen(true)}>Demandes <span className="badge">{requests ? requests.length : requestsError ? '!' : '…'}</span></button>
+  );
+  const requestsModal = requestsOpen && (
+    <RequestsModal requests={requests} error={requestsError} onOpen={openStudent} onRefresh={() => { setRequests(null); loadRequests(); }} onClose={() => setRequestsOpen(false)} />
+  );
+
+  if (!open) {
+    return (
+      <>
+        <div className="oi page">
+          <header className="head"><div className="who">{backLink}<h1>{title}</h1><span className="push">{requestsButton}</span></div></header>
+          <div className="start"><StudentPicker onOpen={openStudent} onCreate={createStudent} /></div>
+        </div>
+        {requestsModal}
+      </>
+    );
+  }
+
+  const status = saveState.busy ? 'Enregistrement…' : saveState.error || (dirty ? 'Non enregistré' : saveState.at ? `Enregistré à ${saveState.at}` : isNew ? '' : 'Enregistré');
+  const todo = lacks.flat();
+  const reports = data.orientationReports?.length || 0;
+  const scoreColor = r.total >= 55 ? 'success' : r.total >= 40 ? 'warning' : 'danger';
+  const scoreReady = Boolean(data.orientation.diplomas.length && data.studentProfile.languages?.length && data.studyPreferences.targetDegreeLevel);
 
   return (
-    <div className="oi">
-      <header className="top">
-        <div>
-          <Link to="/operations" className="back">← Operations</Link>
-          <h1>Orientation Italy · Student assessment</h1>
-          <p>Profile, fields of study, alerts and matchability for Italian public universities</p>
-        </div>
-        <div className="topBtns">
-          <button type="button" className="logoBtn" onClick={() => setSearchOpen(true)} disabled={loading}>
-            {loading ? 'Loading…' : 'Search prospect'}
-          </button>
-          <button type="button" className="logoBtn solid" data-write="" onClick={handleSave} disabled={saving}>
-            {saving ? 'Saving…' : 'Save to Airtable'}
-          </button>
-        </div>
-      </header>
-
-      <main className="wrap">
-        <section className="card reqs" aria-labelledby="oiReqH">
-          <div className="reqHead">
-            <button type="button" className="reqToggle" aria-expanded={requestsOpen} onClick={() => setRequestsOpen((v) => !v)}>
-              <h2 id="oiReqH">Received requests</h2>
-              <span className="bdg">{requests ? requests.length : '…'}</span>
-            </button>
-            <button type="button" className="reqRefresh" onClick={() => { setRequests(null); loadRequests(); }}>Refresh</button>
-          </div>
-          {requestsOpen && (
-            <>
-              <p className="sub">Students with orientation answers (public form or this page) and no report uploaded yet. Newest first.</p>
-              {requestsError && <p className="status">{requestsError}</p>}
-              {!requestsError && !requests && <p className="status">Loading…</p>}
-              {requests?.length === 0 && <p className="status">No pending request.</p>}
-              {requests?.length > 0 && (
-                <ul className="reqList">
-                  {requests.map((q) => {
-                    const tone = q.pct >= 80 ? 'ok' : q.pct >= 50 ? 'warn' : 'bad';
-                    return (
-                      <li key={q.id} className={q.id === data.prospectRecordId ? 'on' : ''}>
-                        <div className="ri">
-                          <span className="rn">{q.fullName || 'No name'}</span>
-                          <span className="rc">{q.contact}</span>
-                          <span className="rd">
-                            {q.receivedAt && new Date(q.receivedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-                            {q.promptDate && <span className="bdg y">Prompt {q.promptDate}</span>}
-                          </span>
-                        </div>
-                        <div className={`rp ${tone}`} title={q.missing.length ? `Missing: ${q.missing.join(', ')}` : 'Complete'}>
-                          <div className="rbar"><i style={{ width: `${q.pct}%` }} /></div>
-                          <b>{q.pct}%</b>
-                        </div>
-                        <div className="ra">
-                          <button type="button" className="rOpen" disabled={loading} onClick={() => handleSelect(q)}>Open file</button>
-                          <Link className="rProp" to={`/operations/proposal-italy?prospect=${q.id}`}>Load into Proposal</Link>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </>
-          )}
-        </section>
-
-        <section className="card" aria-labelledby="oiFormH" ref={formRef}>
-          <h2 id="oiFormH">Student file</h2>
-          <div className="prog"><div className="pbar"><i style={{ width: `${pct}%` }} /></div><span>{pct}% complete</span></div>
-
-          <form autoComplete="off" onSubmit={(e) => { e.preventDefault(); showPrompt(); }}>
-            <div className="atbox">
-              <div className="athead">
-                <b>From Airtable</b>
-                <span className="sample" style={{ margin: 0 }}>{data.prospectRecordId ? 'Linked to a prospect' : 'New student'}</span>
-                <button className="btn" type="button" onClick={() => setSearchOpen(true)} disabled={loading}>
-                  {loading ? 'Loading…' : 'Search a prospect'}
-                </button>
-              </div>
-              {loaded && (
-                <div className="atsel">
-                  <b>{loaded}</b> · Prospect loaded from Airtable. Edit the file, then <b>Save to Airtable</b>.
-                </div>
-              )}
-            </div>
-
-            <div className="step"><span className="sn">1</span><div><b>Check and complete</b></div></div>
-
-            <StudentFileFields data={data} setData={setData} missing={missing} showNeeds={showNeeds} />
-
-            <div className="step" id="oiAnalyse"><span className="sn">2</span><div><b>Analyse and report</b><br /><small>Copy the prompt into Claude: it returns the PDF report</small></div></div>
-            <fieldset><div className="row">
-              <label className="f">Report language
-                <select data-write="" value={o.reportLanguage} onChange={(e) => setO({ reportLanguage: e.target.value })}>
-                  <option value="English">English</option>
-                  <option value="French">Français</option>
-                </select>
-              </label>
-            </div></fieldset>
-            {missing.length > 0 && showNeeds && (
-              <div className="emptyN">Fill these before showing the prompt:<ul>{missing.map((m) => <li key={m}>{m}</li>)}</ul></div>
-            )}
-            <div className="goRow">
-              <button className="btn" type="submit" disabled={missing.length > 0 && showNeeds}>Show the prompt</button>
-              <button className="btn ghost2" type="button" data-write="" onClick={handleSave} disabled={saving}>{saving ? 'Saving…' : 'Save to Airtable'}</button>
-            </div>
-            <p className="status">The score updates as you type. The AI analysis in Claude adds the written profile and the fields of study.</p>
-          </form>
-        </section>
-
-        <section className="res" aria-label="Assessment" ref={resRef}>
-          <div className="card hero">
-            <div className="who">
-              <h2>{d.name || 'Student'}</h2>
-              <div className="chips">{chips.map((c) => <span className="chip" key={c}>{c}</span>)}</div>
-              <p className="summary">Rule-based assessment from the form. Copy the prompt into Claude for the written profile and the fields of study.</p>
-            </div>
-            <div className="gauge">
-              <svg viewBox="0 0 220 128" aria-hidden="true">
-                <path d="M20 112 A90 90 0 0 1 200 112" fill="none" stroke="var(--line)" strokeWidth="16" strokeLinecap="round" />
-                <path d="M20 112 A90 90 0 0 1 200 112" fill="none" stroke={arcColor} strokeWidth="16" strokeLinecap="round" pathLength="100" strokeDasharray={`${r.total} 100`} style={{ transition: 'stroke-dasharray .6s' }} />
-              </svg>
-              <div className="num">{r.total}</div>
-              <div className="band">{r.band} · /100</div>
-            </div>
-          </div>
-
-          <div className="two">
-            <div className="card"><h2>Timeline since the baccalaureate</h2><p className="sub">Studies, work and gap years, year by year.</p>
-              <ul className="tl">
-                {tl.bacY || d.status ? (
-                  <>
-                    {tl.items.map((x, i) => (
-                      <li className={x.kind} key={i}>
-                        <span className="yr">{spanLabel(x)}</span><span className="dot" />
-                        <span className="tx">
-                          <b>{x.kind === 'gap' ? 'Gap: no activity recorded' : x.t}</b>
-                          {(x.kind === 'gap' ? 'Must be justified' : x.s) && <small>{x.kind === 'gap' ? 'Must be justified' : x.s}</small>}
-                        </span>
-                      </li>
-                    ))}
-                    {d.status && (
-                      <li className="now"><span className="yr">Now</span><span className="dot" /><span className="tx"><b>{STATUS_LABELS[d.status]}</b>{d.acLevel && <small>{d.acLevel}</small>}</span></li>
-                    )}
-                    <li className="study"><span className="yr">{d.intake}</span><span className="dot" style={{ background: 'var(--card)' }} /><span className="tx"><b>Target: start in Italy</b><small>{LEVEL_LABELS[d.level]}</small></span></li>
-                  </>
-                ) : (
-                  <li className="empty" style={{ display: 'block' }}>Add the baccalaureate year and the current status to build the timeline.</li>
-                )}
-              </ul>
-            </div>
-            <div className="card"><h2>Studies by diploma</h2><p className="sub">Grades and what was studied, from the transcripts.</p>
-              <div className="dips">
-                {dipsByYear.length ? dipsByYear.map((x, i) => (
-                  <div className="dip" key={i}>
-                    <b>{x.title || 'Diploma'}</b>
-                    <div className="meta">{[x.inst, x.ongoing ? `${x.start ? x.start + '–' : ''}ongoing` : x.start && x.end ? `${x.start}–${x.end}` : x.end, x.gpa !== '' && x.gpa != null ? `GPA ${x.gpa} / ${x.scale || 20}` : ''].filter(Boolean).join(' · ')}</div>
-                    <p className="study-d">{x.desc || 'No description yet: add the main subjects and marks.'}</p>
-                  </div>
-                )) : <p className="empty">No diploma entered yet.</p>}
-              </div>
-            </div>
-          </div>
-
-          {exps.length > 0 && (
-            <div className="card"><h2>Professional experience</h2><p className="sub">What the student has worked on.</p>
-              <table className="stack">
-                <thead><tr><th>Period</th><th>Role</th><th>Organisation</th><th>What they did</th></tr></thead>
-                <tbody>{exps.map((x, i) => (
-                  <tr key={i}>
-                    <td data-l="Period">{x.from}{x.to === '' || x.to == null ? '–' : x.to !== x.from ? `–${x.to}` : ''}</td>
-                    <td data-l="Role"><b>{x.role}</b></td><td data-l="Organisation">{x.org}</td><td data-l="What they did">{x.desc}</td>
-                  </tr>
-                ))}</tbody>
-              </table>
-            </div>
-          )}
-
-          <div className="two">
-            <div className="card"><h2>Score by criterion</h2><p className="sub">Weighted on the checks Italian universities apply for admission.</p>
-              <div className="crit">{r.criteria.map((c) => (
-                <div className="cr" key={c.k}>
-                  <span>{c.k}</span><div className="bar"><i style={{ width: `${(c.p / c.m) * 100}%` }} /></div><span className="p">{c.p} / {c.m}</span><small>{c.n}</small>
-                </div>
-              ))}</div>
-            </div>
-            <div className="card"><h2>Alerts</h2><p className="sub">Points to fix or justify before applying.</p>
-              <ul className="alerts">{r.alerts.length ? r.alerts.map((a, i) => (
-                <li className={`al ${a.level}`} key={i}><span className="tag">{ALERT_TAG[a.level]}</span><b>{a.title}</b><p>{a.detail}</p></li>
-              )) : <li className="empty">No alerts.</li>}</ul>
-            </div>
-          </div>
-
-          <div className="card"><h2>Recommended fields of study</h2><p className="sub">Italian degree classes and why each one matches this student.</p>
-            <p className="empty">Click <b>Show the prompt</b> and paste it into Claude: the PDF report lists the fields matched to the student&apos;s diplomas, experience and interests.</p>
-          </div>
-
-          <div className="card"><h2>Rules used</h2><ul className="refs">
-            <li>Gap years are counted per academic year since the baccalaureate with no study, job, internship or freelance activity.</li>
-            <li>Non-EU applicants living abroad pre-enrol on Universitaly; many universities close pre-assessment months earlier, often in spring.</li>
-            <li>This score is a preview before AI: field coherence counts 10/20 until Claude rates it.</li>
-          </ul></div>
-
-          <div className="card">
-            <h2>Orientation report</h2><p className="sub">Upload the PDF Claude returned to keep it on the prospect.</p>
-            {data.orientationReports?.length > 0 ? (
-              <ul className="reports">{data.orientationReports.map((x) => (
-                <li key={x.id || x.url}><a href={x.url} target="_blank" rel="noreferrer">{x.filename || 'Report'} ↗</a></li>
-              ))}</ul>
-            ) : <p className="sample">No report uploaded yet.</p>}
-            <div className="pdfbar">
-              <button className="btn" type="button" onClick={showPrompt}>Show the prompt</button>
-              <button className="btn ghost2" type="button" data-write="" disabled={uploading || !data.prospectRecordId} onClick={() => fileRef.current?.click()}>
-                {uploading ? 'Uploading…' : 'Upload the PDF report'}
+    <>
+      <div className="oi page" ref={pageRef}>
+        <header className="head" aria-label={title}>
+          <div className="who">
+            {backLink}
+            <h1>{loading ? 'Chargement…' : data.studentName?.trim() || 'Nouvel étudiant'}</h1>
+            <button type="button" className="btn" onClick={() => setChangeOpen(true)}>Changer d’étudiant</button>
+            {requestsButton}
+            <button type="button" className="btn" disabled={loading || saveState.busy || (isNew && !data.studentName?.trim())} title="L’étudiant remplit lui-même son dossier" onClick={async () => { if (await persist()) setFormOpen(true); }}>Envoyer le formulaire</button>
+            <span className={`save ${saveState.error ? 'bad' : ''}`} role="status">{status}{saveState.error && <button type="button" className="link" onClick={persist}>Réessayer</button>}</span>
+            <div className="tools">
+              <div className="meter"><span>Dossier</span><b>{completion.pct} %</b><i><u style={{ width: `${completion.pct}%` }} /></i></div>
+              <button type="button" className="scoreb" title="Voir le détail du score" style={{ '--c': `var(--${scoreReady ? scoreColor : 'muted'})` }} onClick={() => setDetailOpen(true)}>
+                <span className="gauge">
+                  <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21" /><circle className="val" cx="24" cy="24" r="21" pathLength="100" strokeDasharray={`${scoreReady ? r.total : 0} 100`} /></svg>
+                  <b>{scoreReady ? r.total : '–'}</b>
+                </span>
+                <span><strong>{scoreReady ? r.band : 'Score'}</strong><span>{scoreReady ? `Score ${r.total} sur 100` : 'À compléter'}</span></span>
               </button>
-              {!data.prospectRecordId && <span className="status" style={{ margin: 0 }}>Save the prospect to Airtable first.</span>}
-              <input ref={fileRef} type="file" accept="application/pdf,.pdf" hidden onChange={handleFile} />
             </div>
           </div>
-        </section>
-      </main>
+          <div className="stepbar"><ol className="steps">{STEPS.map((s, i) => {
+            const n = lacks[i].length;
+            const done = i === REPORT_STEP ? reports > 0 : n === 0;
+            const hint = i < REPORT_STEP ? (n ? `${n} ★ à remplir` : 'Complet') : reports ? 'PDF ajouté' : completion.missing.length ? 'Bloqué' : 'Prompt prêt';
+            return (
+              <li key={s.label}><button type="button" className={done ? 'done' : ''} aria-current={i === step ? 'step' : undefined} disabled={loading} onClick={() => go(i)}>
+                <span className="dot">{done && i !== step ? <Icon d="m4 9.5 3.3 3.3L14 6" /> : i + 1}</span>
+                <span className="t"><strong>{s.label}</strong><span>{hint}</span></span>
+              </button></li>
+            );
+          })}</ol></div>
+        </header>
 
-      <div className="mbar">
-        <div><span className="s">{r.total}</span> <span>/ 100</span><small>{r.band}</small></div>
-        <button type="button" onClick={() => (resVisible ? formRef : resRef).current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
-          {resVisible ? 'Edit file' : 'See results'}
-        </button>
+        <div className="work">
+          <div className="main" ref={mainRef} tabIndex={-1} onInput={(e) => { typing.current = e.target.matches('input:not([type=checkbox])') ? e.target : null; }} onBlur={() => { typing.current = null; setLeft((x) => x + 1); }}>
+            {loading ? <section className="card muted">Chargement du dossier…</section> : step === REPORT_STEP ? (
+              <ReportStep
+                data={data}
+                profile={profile}
+                missing={completion.missing}
+                noScore={!completion.hasScore}
+                copied={copied}
+                onCopied={() => setCopied(true)}
+                onGo={goNeed}
+                onEdit={edit}
+                beforeUpload={async () => ((await persist()) ? dataRef.current.prospectRecordId : null)}
+                onReports={(id, list) => {
+                  setData((p) => (p.prospectRecordId === id ? { ...p, orientationReports: list } : p));
+                  loadRequests();
+                }}
+                notify={notify}
+              />
+            ) : (
+              <form autoComplete="off" onSubmit={(e) => e.preventDefault()}>
+                <StudentFileFields step={step} data={data} setData={edit} notify={notify} />
+              </form>
+            )}
+          </div>
+          {!loading && (
+            <aside className="side">
+              <h2>{todo.length ? `Il manque ${todo.length} champ${todo.length > 1 ? 's' : ''} ★` : 'Tous les champs ★ sont remplis'}</h2>
+              {todo.length
+                ? <div className="miss">{todo.map((m) => <button key={m} type="button" onClick={() => goNeed(m)}>{NEED_LABELS[m]}<span>{m === NEED_SCORE ? 'conseillé' : STEPS.find((s) => s.needs.includes(m)).label}</span></button>)}</div>
+                : <p className="small muted">Le prompt est prêt à copier dans l’étape Rapport.</p>}
+            </aside>
+          )}
+        </div>
+
+        <footer className="foot"><div>
+          {step > 0 && <button type="button" className="btn" onClick={() => go(step - 1)}>Précédent</button>}
+          {toast && <p className="toast" role="status">{toast.message}{toast.undo && <button type="button" className="link" onClick={() => { toast.undo(); setToast(null); }}>Annuler</button>}</p>}
+          <button type="button" className="btn p push" disabled={loading || (isNew && saveState.busy)} onClick={next}>{step === REPORT_STEP ? 'Terminer' : `Suivant : ${STEPS[step + 1].label}`}</button>
+        </div></footer>
       </div>
 
-      {promptOpen && (
-        <div className="cfWrap" onClick={(e) => e.target === e.currentTarget && setPromptOpen(false)}>
-          <div className="cf" role="dialog" aria-modal="true" aria-labelledby="oiPTitle">
-            <div className="cfHead">
-              <h2 id="oiPTitle">Analysis prompt</h2>
-              <span className="sample" style={{ margin: 0 }}>Built from the current file</span>
-              <button className="x" type="button" aria-label="Close" onClick={() => setPromptOpen(false)}>×</button>
-            </div>
-            <div className="cfBody">
-              <p className="sub" style={{ marginTop: 12 }}>Paste it into Claude with the jeexpert-orientation-assessment skill and web search on. Claude returns the PDF.</p>
-              <textarea ref={promptRef} className="pText" readOnly rows={18} value={prompt} />
-            </div>
-            <div className="cfFoot">
-              <span className="status" style={{ margin: 0 }}>{promptStatus}</span><span className="sp" />
-              <button className="btn" type="button" onClick={handleCopy}>Copy the prompt</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {searchOpen && <ProspectSearchModal onSelect={handleSelect} onClose={() => setSearchOpen(false)} />}
-    </div>
+      {changeOpen && <Modal title="Changer d’étudiant" onClose={() => setChangeOpen(false)} size="xl"><div className="oi"><StudentPicker onOpen={openStudent} onCreate={createStudent} /></div></Modal>}
+      {formOpen && data.prospectRecordId && <SendFormModal data={data} onClose={() => setFormOpen(false)}
+        onSent={(to, warning) => { setFormOpen(false); notify(warning ? `Formulaire envoyé à ${to}, mais absent de l’historique. Ne le renvoie pas.` : `Formulaire envoyé à ${to}.`); }} />}
+      {detailOpen && <ScoreDetail r={r} ready={scoreReady} onClose={() => setDetailOpen(false)} />}
+      {requestsModal}
+    </>
   );
 }

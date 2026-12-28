@@ -6,7 +6,7 @@ const yr = (v) => {
   return n > 1900 && n < 2100 ? n : null;
 };
 
-const gpaTxt = (x) => (x.gpa !== '' && x.gpa != null ? `GPA ${x.gpa}/${x.scale || '20'}` : '');
+const gpaTxt = (x) => (x.gpa !== '' && x.gpa != null ? `Moyenne ${x.gpa}/${x.scale || '20'}` : '');
 
 /** Timeline rows since the baccalaureate (studies, work, gaps), as the artifact draws them. */
 export function timelineItems(normalized, now = new Date()) {
@@ -22,18 +22,18 @@ export function timelineItems(normalized, now = new Date()) {
     const s = yr(x.start), e = yr(x.end);
     if (x.ongoing) {
       const y0 = s || cur;
-      items.push({ y0, y1: 'now', kind: 'study', t: x.title || 'Diploma', s: [x.inst, 'ongoing', gpaTxt(x)].filter(Boolean).join(' · ') });
+      items.push({ y0, y1: 'now', kind: 'study', t: x.title || 'Diplôme', s: [x.inst, 'en cours', gpaTxt(x)].filter(Boolean).join(' · ') });
       for (let y = y0; y < intake; y++) cover.set(y, 'study');
       return;
     }
-    items.push({ y0: s || e, y1: e, kind: 'study', t: x.title || 'Diploma', s: [x.inst, gpaTxt(x)].filter(Boolean).join(' · ') });
+    items.push({ y0: s || e, y1: e, kind: 'study', t: x.title || 'Diplôme', s: [x.inst, gpaTxt(x)].filter(Boolean).join(' · ') });
     if (s) for (let y = s; y < e; y++) cover.set(y, 'study');
   });
   exps.forEach((x) => {
     const f = yr(x.from);
     if (!f) return;
     const t = yr(x.to);
-    items.push({ y0: f, y1: t || 'now', kind: 'work', t: [x.role, x.org].filter(Boolean).join(' · ') || 'Experience', s: '' });
+    items.push({ y0: f, y1: t || 'now', kind: 'work', t: [x.role, x.org].filter(Boolean).join(' · ') || 'Expérience', s: '' });
     for (let y = f; y < (t || intake); y++) if (!cover.has(y)) cover.set(y, 'work');
   });
   const st = d.status;
@@ -52,10 +52,10 @@ export function timelineItems(normalized, now = new Date()) {
 export const spanLabel = (x) => (x.y1 === 'now' ? `${x.y0}–` : x.y0 === x.y1 ? `${x.y1}` : `${x.y0}–${String(x.y1).slice(-2)}`);
 
 export const STATUS_LABELS = {
-  study: 'Studying',
-  work: 'Employed',
-  freelance: 'Freelance',
-  jobseek: 'Looking for work',
+  study: 'En études',
+  work: 'En emploi',
+  freelance: 'Indépendant',
+  jobseek: 'Cherche un emploi',
 };
 
-export const LEVEL_LABELS = { bachelor: 'Bachelor', master: 'Master', researcher: 'Searcher', phd: 'PHD', 'formation-prof': 'Formation Prof' };
+export const LEVEL_LABELS = { bachelor: 'Bachelor', master: 'Master', researcher: 'Chercheur', phd: 'Doctorat', 'formation-prof': 'Formation professionnelle' };

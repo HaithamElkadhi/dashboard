@@ -571,3 +571,21 @@ export function XCircleIcon(props) {
     </Svg>
   );
 }
+
+export function MapPinIcon(props) {
+  return (
+    <Svg {...props}>
+      <path d="M20 10c0 5-8 12-8 12s-8-7-8-12a8 8 0 0116 0z" />
+      <circle cx="12" cy="10" r="3" />
+    </Svg>
+  );
+}
+
+export function VideoIcon(props) {
+  return (
+    <Svg {...props}>
+      <rect x="2" y="6" width="13" height="12" rx="2" />
+      <path d="M15 11l7-4v10l-7-4z" />
+    </Svg>
+  );
+}

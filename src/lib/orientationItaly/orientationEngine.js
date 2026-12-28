@@ -73,8 +73,8 @@ export function normalizeProfile(p = {}, now = new Date()) {
     d.eng = langs.includes('English') ? LP_N[lrec.English?.level] ?? '' : '0';
     d.ita = langs.includes('Italian') ? LP_N[lrec.Italian?.level] ?? '' : '0';
     const rel = d.tlang === 'it' ? ['Italian'] : d.tlang === 'en' ? ['English'] : ['English', 'Italian'];
-    const off = rel.some((l) => { const c = lrec[l]?.cert; return c && c !== 'None' && !/DELF|DALF/i.test(c); });
-    d.cert = off ? 'has' : 'none';
+    const off = rel.some((l) => { const c = lrec[l]?.cert; return c && c !== 'None' && c !== 'EF SET' && !/DELF|DALF/i.test(c); });
+    d.cert = off ? 'has' : rel.some((l) => lrec[l]?.cert === 'EF SET') ? 'ef' : 'none';
   }
   return {
     d, dips, exps, langs, lrec, now,

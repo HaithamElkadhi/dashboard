@@ -34,11 +34,13 @@ function parseAttachments(value) {
   return list.length ? list : undefined;
 }
 
+// `storedFiles` ([{ filename, path }]) is only set by server code: files Resend
+// downloads itself, never an address received from the browser.
 // Returns { status, body } — caller just writes both to its response.
 export async function sendProposalEmail(
   { toName, toEmail, cc, subject, body, fromKey, attachments },
   env = process.env,
-  { plainText = false, idempotencyKey } = {}
+  { plainText = false, idempotencyKey, storedFiles } = {}
 ) {
   const apiKey = env.RESEND_API_KEY;
   if (!apiKey) {
@@ -63,7 +65,7 @@ export async function sendProposalEmail(
       cc: parseEmails(cc).length ? parseEmails(cc) : undefined,
       subject: subject?.trim() || '(No subject)',
       ...(plainText ? { text: body } : { html: buildHtml(body) }),
-      attachments: parseAttachments(attachments),
+      attachments: storedFiles || parseAttachments(attachments),
     }, idempotencyKey ? { idempotencyKey } : undefined);
 
     if (error) {

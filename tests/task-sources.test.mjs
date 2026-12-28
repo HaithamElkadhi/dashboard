@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import handler from '../api/_lib/smart-prospection.js';
+import { campaignSources, taskStatus, statusChange, sourceConflict, campaignError, leadBuckets, agentTask, assignError, isRunning, CAMPAIGNS_TABLE, CAMPAIGN_FIELDS as K } from '../src/lib/smartProspection.js';
+import { FACEBOOK_ADS_TABLE, FACEBOOK_ADS_FIELDS as F } from '../src/lib/facebookAds.js';
+
+const AMEL = { id: 'recAmelAAAAAAAAAA', name: 'Amel' }, today = '2026-12-28';
+const task = extra => ({ id: 'recTaskAAAAAAAAAA', name: 'Janvier', source: 'FB01, FB02', agents: [AMEL], goalCalls: 5, goalInterested: 0, start: '', end: '', status: 'Active', mode: 'auto', includeRecalls: true, ...extra });
+const lead = (id, source, extra) => ({ id, source, status: '', convertedStudentId: '', createdAt: '2026-12-01', history: [], assignedToId: AMEL.id, campaignId: 'recTaskAAAAAAAAAA', ...extra });
+
+test('a task takes the leads of each of its sources, and only those', () => {
+  const leads = [lead('a', 'FB01'), lead('b', 'FB02'), lead('c', 'FB0')];
+  assert.deepEqual(campaignSources(task()), ['FB01', 'FB02']);
+  assert.deepEqual(agentTask(task(), AMEL, leads, { booked: new Map(), now: `${today}T10:00`, nowMs: Date.now() }).leads.map(item => item.id).sort(), ['a', 'b']);
+  assert.equal(leadBuckets(leads, 'FB01, FB02')[0].leads.length, 2);
+  assert.equal(assignError(leads.slice(0, 2), AMEL.id, [task()], today), '');
+});
+
+test('students left in a finished task do not come back in the next one', () => {
+  const leads = [lead('mine', 'FB01'), lead('old', 'FB01', { campaignId: 'recFinished' })];
+  const view = agentTask(task(), AMEL, leads, { booked: new Map(), now: `${today}T10:00`, nowMs: Date.now() });
+  assert.deepEqual([view.leads.map(item => item.id), view.due.length, view.targets.called], [['mine'], 1, 1]);
+});
+
+test('two tasks cannot share a source at the same time; a finished one frees it', () => {
+  const other = task({ id: 'recOther', name: 'Relance', source: 'FB02, FB03' });
+  assert.deepEqual(sourceConflict(task(), [other], today), { source: 'FB02', name: 'Relance' });
+  assert.match(campaignError(task(), { campaigns: [other] }), /FB02.*Relance/);
+  for (const free of [{ status: 'Terminée' }, { status: 'En pause' }, { end: '2026-12-27' }, { source: 'FB03' }]) assert.equal(sourceConflict(task(), [{ ...other, ...free }], today), null);
+});
+
+test('status shown follows the saved status and the dates', () => {
+  assert.equal(taskStatus(task(), today), 'running');
+  assert.equal(taskStatus(task({ start: '2026-12-30' }), today), 'planned');
+  assert.equal(taskStatus(task({ status: 'En pause' }), today), 'planned');
+  assert.equal(taskStatus(task({ end: '2026-12-27' }), today), 'done');
+  assert.equal(taskStatus(task({ status: 'Terminée' }), today), 'done');
+});
+
+test('a chosen status is the one shown afterwards, whatever the dates', () => {
+  for (const before of [task(), task({ start: '2026-12-30', end: '2027-01-10' }), task({ start: '2026-12-01', end: '2026-12-20' }), task({ status: 'Terminée' }), task({ status: 'En pause' })])
+    for (const status of ['planned', 'running', 'done']) {
+      const after = { ...before, ...statusChange(before, status, today) };
+      assert.equal(taskStatus(after, today), status);
+      assert.equal(isRunning(after, today), status === 'running');
+    }
+  assert.deepEqual(statusChange(task({ start: '2026-12-01', end: '2027-01-10' }), 'running', today), { status: 'Active', start: '2026-12-01', end: '2027-01-10' });
+});
+
+test('the API saves several sources, accepts their leads and refuses others', async () => {
+  const originalFetch = globalThis.fetch, writes = [];
+  const leads = ['FB01', 'FB02', 'FB09'].map((source, index) => ({ id: `recL${index}AAAAAAAAAAAA`, fields: { [F.phone]: `+2162233344${index}`, [F.source]: source } }));
+  globalThis.fetch = async (url, init = {}) => {
+    const path = String(url), ok = data => ({ ok: true, json: async () => data });
+    if (path.includes('tblJ85bJE0loqwNvU')) return ok({ records: [{ id: 'recSession', fields: { user: ['recActor'], expires_at: new Date(Date.now() + 60000).toISOString() } }] });
+    if (path.endsWith('/recActor')) return ok({ id: 'recActor', fields: { username: 'boss', display_name: 'Boss', is_active: true, role: 'Admin' } });
+    if (init.method && init.method !== 'GET') { const body = JSON.parse(init.body); writes.push(body); return ok({ records: body.records.map(record => ({ id: 'recTaskAAAAAAAAAA', ...record })) }); }
+    if (path.includes(CAMPAIGNS_TABLE)) return ok({ records: [{ id: 'recTaskAAAAAAAAAA', fields: { [K.name]: 'Janvier', [K.source]: 'FB01, FB02', [K.agents]: JSON.stringify([AMEL]), [K.status]: 'En pause' } }] });
+    return ok({ records: path.includes(FACEBOOK_ADS_TABLE) ? leads : [] });
+  };
+  const call = async body => { const res = { code: 200, setHeader() {}, status(code) { this.code = code; return this; }, json(data) { this.body = data; } };
+    await handler({ method: 'POST', url: '/api/smart-prospection', headers: { host: 'dashboard.example', origin: 'https://dashboard.example', cookie: 'jeexpert_session=' + 'ab'.repeat(32) }, body }, res, { AIRTABLE_API_KEY: 'test', APP_ORIGIN: 'https://dashboard.example', NODE_ENV: 'production' }); return res; };
+  try {
+    const created = await call({ action: 'create', campaign: { ...task(), source: 'fb01, FB03 ,FB01' } });
+    assert.equal(created.code, 200, created.body?.error);
+    assert.equal(writes[0].records[0].fields[K.source], 'FB01, FB03');
+    assert.match((await call({ action: 'create', campaign: { ...task(), source: '' } })).body.error, /source/);
+    const attach = ids => call({ action: 'attach', id: 'recTaskAAAAAAAAAA', groups: [{ agentId: AMEL.id, leadIds: ids }] });
+    assert.equal((await attach([leads[0].id, leads[1].id])).body.assigned, 2);
+    assert.equal((await attach([leads[2].id])).code, 400);
+  } finally { globalThis.fetch = originalFetch; }
+});

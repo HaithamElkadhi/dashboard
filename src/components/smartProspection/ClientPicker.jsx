@@ -22,7 +22,7 @@ export async function sendGroups(api, campaignId, groups) {
 }
 
 // Status tabs; each tab lists its prospects: tick who joins the campaign and pick who calls them.
-export default function ClientPicker({ buckets, agents, current = new Map(), booked = new Map(), onChange }) {
+export default function ClientPicker({ buckets, agents, current = new Map(), booked = new Map(), showSource = false, onChange }) {
   const [choice, setChoice] = useState(() => new Map());
   const [tab, setTab] = useState(buckets[0]?.key || ''), [query, setQuery] = useState('');
   const groups = useMemo(() => choiceGroups(choice), [choice]);
@@ -75,7 +75,7 @@ export default function ClientPicker({ buckets, agents, current = new Map(), boo
               <span className="min-w-0">
                 <span className="flex items-center gap-2"><span className="truncate text-sm font-medium text-text-strong">{leadName(lead)}</span>
                   {booked.has(lead.id) && <span title="Ce client ne sera pas dans la file d’appels : il a déjà un booking." className="flex-none rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">{bookedReason(booked.get(lead.id))}</span>}</span>
-                <span className="block truncate text-xs text-text-muted">{[lead.phone, lead.city, last && `dernier appel ${dayFr(last.at)} : ${last.label || [last.reachable, last.detail].filter(Boolean).join(' – ')}`, lead.assignedTo && `→ ${lead.assignedTo}`].filter(Boolean).join(' · ')}</span>
+                <span className="block truncate text-xs text-text-muted">{[showSource && lead.source, lead.phone, lead.city, last && `dernier appel ${dayFr(last.at)} : ${last.label || [last.reachable, last.detail].filter(Boolean).join(' – ')}`, lead.assignedTo && `→ ${lead.assignedTo}`].filter(Boolean).join(' · ')}</span>
               </span>
             </label>
             {on && (agents.length
