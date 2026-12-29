@@ -5,6 +5,7 @@ import Toast from '../components/Toast.jsx';
 import { ErrorState } from '../components/states.jsx';
 import InvoiceForm from '../components/finance/documents/InvoiceForm.jsx';
 import ReceiptForm from '../components/finance/documents/ReceiptForm.jsx';
+import { useAuth } from '../contexts/AuthContext.jsx';
 import { useFinanceData } from '../hooks/useFinanceData.js';
 import { buildInvoicePdf, invoiceFilename } from '../lib/financeDocs/invoicePdf.js';
 import { buildReceiptPdf, receiptFilename } from '../lib/financeDocs/receiptPdf.js';
@@ -58,6 +59,7 @@ export default function FinanceDocumentPage() {
   const { paiements, status, error, refresh } = useFinanceData();
   const paiement = useMemo(() => paiements.find((p) => p.id === paiementId), [paiements, paiementId]);
 
+  const { user } = useAuth();
   // Both documents are kept in state so switching Facture ↔ Reçu keeps edits.
   const [forms, setForms] = useState(null);
   useEffect(() => {
@@ -171,12 +173,12 @@ export default function FinanceDocumentPage() {
 
   const backLink = (
     <Link
-      to="/finance"
+      to={user?.isCommercial ? '/operations/crm' : '/finance'}
       state={{ tab: 'paiements' }}
       className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-text-muted transition hover:text-text-strong"
     >
       <ArrowLeftIcon size={14} />
-      Paiements
+      {user?.isCommercial ? 'CRM' : 'Paiements'}
     </Link>
   );
 

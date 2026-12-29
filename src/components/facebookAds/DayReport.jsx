@@ -102,7 +102,7 @@ export default function DayReport({ leads, bookings, invoices, loading, todo, on
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
           <Tile label="Appels" value={report.calls} previous={before.calls} base={base} hint={report.called ? plural(report.called, 'personne') : ''} />
           <Tile label="Joints" value={report.reached} previous={before.reached} base={base} hint={report.called ? `${report.reachedRate} % des appelés` : ''} />
-          <Tile label="Intéressés" value={report.interested} previous={before.interested} base={base} hint={`${report.hesitant} hésitent · ${report.refused} non`} />
+          <Tile label="Intéressés" value={report.interested} previous={before.interested} base={base} hint={`${report.hesitant} hésitent · ${report.refused} non${report.lost ? ` · ${plural(report.lost, 'perdu')}` : ''}`} />
           <Tile label="Bookings pris" value={report.bookings} previous={before.bookings} base={base} />
           <Tile label="Nouveaux leads" value={report.newLeads} previous={before.newLeads} base={base} />
           {invoices ? <Tile label="Factures" value={report.invoices} previous={before.invoices} base={base} /> : <div className={cardClass}><p className="text-sm text-text-muted">Factures</p><p className="mt-1 text-sm text-text-muted">Non chargées</p></div>}

@@ -4,6 +4,7 @@ import LeadFields from './LeadFields.jsx';
 import { Field, ErrorMessage, buttonClass, inputClass, primaryClass } from '../prospection/controls.jsx';
 import { createLeadProspect, createPaiement, fetchPaiementChoices, fetchPaiements, findProspectIdByEmail, updateProspect } from '../../lib/airtable.js';
 import { facebookLeadError, leadToStudent, normalizeFacebookInput, normalizeSource } from '../../lib/facebookAds.js';
+import { hasLetters, leadName } from '../../lib/leadFile.js';
 import { CURRENCIES, DUE_STATUS, PURPOSE_CHOICES } from '../../lib/config.js';
 import { formatBookingWhen } from '../../lib/bookings/mode.js';
 import { tunisDay } from '../../lib/smartProspection.js';
@@ -12,12 +13,15 @@ const BASE = ['lastName', 'firstName', 'phone', 'email', 'age', 'city'];
 
 /**
  * From a CRM lead: `invoice` creates its first invoice ("À payer") and makes it a Prospect;
- * otherwise only the Students record that Orientation needs is created, still a lead.
+ * otherwise only the Students record that Orientation needs is created, still a lead (`send`: to send its form next).
  * `student` is the record it already has. `problem(draft)` says why a new one cannot be created.
  * `onLinked(lead, id)` ties the CRM lead and its bookings to the record.
  */
-export default function StudentFileModal({ lead, invoice, student, sameNameOnly, sources, bookings, problem, api, onClose, onLeadUpdated, onLinked, onDone }) {
-  const [form, setForm] = useState({ source: lead.source, phone: lead.phone, lastName: lead.lastName, firstName: lead.firstName, email: lead.email || '', age: lead.age ?? '', city: lead.city || '' });
+export default function StudentFileModal({ lead, invoice, send, student, sameNameOnly, sources, bookings, problem, api, onClose, onLeadUpdated, onLinked, onDone }) {
+  // A record made for the form may have one name only, or a phone instead: an invoice asks for the real ones.
+  const [nameless] = useState(!!(invoice && student && !(hasLetters(student.firstName) && hasLetters(student.lastName))));
+  const known = key => (nameless && hasLetters(student[key]) ? student[key] : lead[key]);
+  const [form, setForm] = useState({ source: lead.source, phone: lead.phone, lastName: known('lastName'), firstName: known('firstName'), email: lead.email || '', age: lead.age ?? '', city: lead.city || '' });
   const [bill, setBill] = useState({ amount: '', currency: 'EUR', purpose: [], purposeComment: '', dueDate: '' });
   const [choices, setChoices] = useState({ currencies: CURRENCIES, purposes: PURPOSE_CHOICES });
   const [unpaid, setUnpaid] = useState(''); // invoices this person already has
@@ -39,8 +43,9 @@ export default function StudentFileModal({ lead, invoice, student, sameNameOnly,
 
   const draft = { ...lead, ...normalizeFacebookInput(form), source: normalizeSource(form.source) };
   const amount = Number(String(bill.amount).replace(',', '.'));
-  // Once the record is created, only the invoice is left to finish.
-  const identity = student || saved.current.studentId ? '' : !draft.firstName || !draft.lastName ? 'Indiquez le prénom et le nom.' : facebookLeadError(draft) || problem(draft);
+  // Once the record is created, only the invoice is left to finish. The names are printed on an invoice only.
+  const unnamed = invoice && (!hasLetters(draft.firstName) || !hasLetters(draft.lastName)) ? 'Indiquez le prénom et le nom.' : '';
+  const identity = student ? (nameless ? unnamed : '') : saved.current.studentId ? '' : unnamed || facebookLeadError(draft) || problem(draft);
   const invalid = identity || (invoice && !(amount > 0) ? 'Indiquez le montant de la facture.' : '');
   const setBillField = key => event => setBill(previous => ({ ...previous, [key]: event.target.value }));
   const togglePurpose = name => setBill(previous => ({ ...previous, purpose: previous.purpose.includes(name) ? previous.purpose.filter(item => item !== name) : [...previous.purpose, name] }));
@@ -60,13 +65,21 @@ export default function StudentFileModal({ lead, invoice, student, sameNameOnly,
         }
         done.studentId = await createLeadProspect(leadToStudent(draft));
       }
+      if (nameless && !done.named) {
+        await updateProspect(student.id, { name: draft.firstName, surname: draft.lastName });
+        if (draft.firstName !== lead.firstName || draft.lastName !== lead.lastName) {
+          done.lead = (await api({ action: 'update', id: lead.id, lead: { ...draft, age: draft.age ?? '' } })).lead;
+          onLeadUpdated(done.lead);
+        }
+        done.named = true;
+      }
       if (!done.linked) { await onLinked(lead, done.studentId); done.linked = true; }
       if (invoice) {
         if (!done.payment) done.payment = await createPaiement({ prospectRecordIds: [done.studentId], amount, currency: bill.currency, status: DUE_STATUS, purpose: bill.purpose, purposeComment: bill.purposeComment, dueDate: bill.dueDate || null });
         try { await updateProspect(done.studentId, { situations: ['Prospect'], dateProspect: tunisDay(new Date().toISOString()) }); }
         catch (err) { throw new Error(`La facture est créée, mais le passage en Prospect a échoué : ${err.message} Cliquez encore pour réessayer, la facture ne sera pas créée deux fois.`); }
       }
-      onDone({ id: done.studentId, name: student?.fullName || `${draft.firstName} ${draft.lastName}`, payment: done.payment });
+      onDone({ id: done.studentId, name: (!nameless && student?.fullName) || leadName(draft) || draft.phone, email: draft.email, phone: draft.phone, payment: done.payment });
     } catch (err) {
       setError(err.message || 'Impossible d’enregistrer.');
       running.current = false; setBusy(false);
@@ -81,8 +94,8 @@ export default function StudentFileModal({ lead, invoice, student, sameNameOnly,
     ['Appels', calls ? `${calls} dans l’historique` : ''], ['Note', lead.note],
   ].filter(([, value]) => value);
 
-  return <Modal title={invoice ? 'Facturer' : 'Ouvrir l’orientation'} size="lg" onClose={() => { if (!busy) onClose(); }}
-    subtitle={invoice ? 'La personne passe en Prospect, avec une facture à payer.' : 'Vérifiez les informations. La personne reste un lead du CRM.'}>
+  return <Modal title={invoice ? 'Facturer' : send ? 'Envoyer le formulaire' : 'Ouvrir l’orientation'} size="lg" onClose={() => { if (!busy) onClose(); }}
+    subtitle={invoice ? 'La personne passe en Prospect, avec une facture à payer.' : send ? 'Vérifiez les informations : elles seront déjà remplies dans son formulaire.' : 'Vérifiez les informations. La personne reste un lead du CRM.'}>
     <form onSubmit={submit} className="space-y-4" noValidate>
       {invoice && <fieldset disabled={busy || !!saved.current.payment} className="space-y-3 rounded-xl border border-border p-3">
         <legend className="px-1 text-sm font-semibold text-text-strong">Facture</legend>
@@ -98,7 +111,11 @@ export default function StudentFileModal({ lead, invoice, student, sameNameOnly,
         {unpaid && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{unpaid}</p>}
       </fieldset>}
       {student && sameNameOnly && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Même nom, mais le téléphone est différent ({lead.phone} dans le CRM). Vérifiez que c’est bien la même personne avant de continuer.</p>}
-      {student ? <p className="rounded-xl bg-canvas p-3 text-sm text-text-strong">Fiche Students déjà créée : <b>{student.fullName || 'sans nom'}</b>{student.phone ? ` · ${student.phone}` : ''}</p> : <>
+      {student ? <p className="rounded-xl bg-canvas p-3 text-sm text-text-strong">Fiche Students déjà créée : <b>{student.fullName || 'sans nom'}</b>{student.phone ? ` · ${student.phone}` : ''}</p> : null}
+      {nameless && <fieldset disabled={busy || !!saved.current.payment} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {[['lastName', 'Nom *'], ['firstName', 'Prénom *']].map(([key, name]) => <Field key={key} label={name}><input className={inputClass} autoComplete="off" value={form[key] || ''} onChange={event => setForm(previous => ({ ...previous, [key]: event.target.value }))} /></Field>)}
+      </fieldset>}
+      {!student && <>
         <fieldset disabled={locked}><LeadFields className="grid grid-cols-1 gap-3 sm:grid-cols-2" sources={sources} value={form} onChange={setForm} /></fieldset>
         {kept.length > 0 && <section className="rounded-xl bg-canvas p-3">
           <h3 className="text-sm font-semibold text-text-strong">Repris automatiquement</h3>
@@ -108,7 +125,7 @@ export default function StudentFileModal({ lead, invoice, student, sameNameOnly,
       {error ? <ErrorMessage>{error}</ErrorMessage> : identity ? <ErrorMessage>{identity}</ErrorMessage> : invalid && <p className="text-sm text-text-muted">{invalid}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <button type="button" className={buttonClass} disabled={busy} onClick={onClose}>{saved.current.payment ? 'Fermer' : 'Annuler'}</button>
-        <button type="submit" className={primaryClass} disabled={busy || !!invalid}>{busy ? 'Enregistrement…' : invoice ? 'Créer la facture' : 'Continuer vers l’orientation'}</button>
+        <button type="submit" className={primaryClass} disabled={busy || !!invalid}>{busy ? 'Enregistrement…' : invoice ? 'Créer la facture' : send ? 'Continuer vers l’envoi' : 'Continuer vers l’orientation'}</button>
       </div>
     </form>
   </Modal>;

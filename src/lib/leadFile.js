@@ -5,6 +5,8 @@ import { leadToStudent } from './facebookAds.js';
 
 const text = value => String(value ?? '').trim();
 export const leadName = lead => [lead.firstName, lead.lastName].map(text).filter(Boolean).join(' ');
+/** False for a phone number standing for a name that is not known yet. */
+export const hasLetters = value => /\p{L}/u.test(text(value));
 
 /** What the edit form of a lead starts from. */
 export const leadForm = lead => ({

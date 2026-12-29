@@ -149,6 +149,10 @@ test('CRM source: FB01 by default, codes are cleaned', async () => {
   assert.equal(normalizeSource(' ig02 '), 'IG02');
   assert.equal(normalizeSource('tk 01!'), 'TK01');
   assert.equal(emptyFacebookLead().source, 'FB01');
+  const { LEAD_SOURCES, sourceLabel } = await import('../src/lib/facebookAds.js');
+  assert.deepEqual(Object.values(LEAD_SOURCES), ['Personal Contact', 'Partner', 'Facebook', 'Instagram']);
+  for (const code of Object.keys(LEAD_SOURCES)) assert.equal(normalizeSource(code), code); // saved as it is
+  assert.deepEqual(['PERSONAL-CONTACT', 'FB01', 'SALON01'].map(sourceLabel), ['Personal Contact', 'FB01 – Facebook Ads', 'SALON01']);
   assert.equal(facebookLeadFromRecord({ id: 'recZ', fields: { [F.source]: 'IG02' } }).source, 'IG02');
 });
 

@@ -28,6 +28,11 @@ export const FACEBOOK_ADS_FIELDS = Object.freeze({
 // Leads moved from the old /operations/prospection page.
 export const LOST_SOURCE = 'LOST2026';
 
+// Usual choices when a lead is added by hand: saved code → name shown.
+export const LEAD_SOURCES = Object.freeze({ 'PERSONAL-CONTACT': 'Personal Contact', PARTNER: 'Partner', FACEBOOK: 'Facebook', INSTAGRAM: 'Instagram' });
+export const SOURCE_NAMES = Object.freeze({ FB01: 'Facebook Ads', STUDENTS: 'Anciens leads de Students', [LOST_SOURCE]: 'Ancienne page Prospection' });
+export const sourceLabel = code => LEAD_SOURCES[code] || (SOURCE_NAMES[code] ? `${code} – ${SOURCE_NAMES[code]}` : code);
+
 // CRM source code. Leads saved before the Source field existed all came from Facebook Ads.
 export const DEFAULT_SOURCE = 'FB01';
 /** Upper-case code, letters/digits/dash only, max 20 chars; empty → FB01. */
@@ -59,7 +64,7 @@ export const FACEBOOK_CALL_FIELDS = Object.freeze({
 export const DIPLOMAS = Object.freeze(['Bac', 'Bac+2 (BTS)', 'Licence (Bac+3)', 'Master (Bac+5)', 'Doctorat', 'Autre']);
 export const STUDY_FIELDS = Object.freeze(['Informatique', 'Ingénierie', 'Médecine / Santé', 'Économie / Gestion', 'Droit', 'Architecture', 'Lettres / Langues', 'Sciences', 'Arts / Design', 'Autre']);
 // Facebook status → student "Niveau d'intérêt".
-const LEAD_INTEREST = { 'Intéressé': 'Élevé', 'Hésite': 'Moyen', 'Non intéressé': 'Faible' };
+const LEAD_INTEREST = { 'Intéressé': 'Élevé', 'Hésite': 'Moyen', 'Non intéressé': 'Faible', 'Perdu': 'Faible' };
 const LEAD_DIPLOMAS = { 'Bac': 'Bac', 'Bac+2 (BTS)': 'BTS', 'Licence (Bac+3)': 'Licence', 'Master (Bac+5)': 'Master', 'Doctorat': 'PhD' };
 /** Pre-fill values for the student "Ajouter un lead" form from a Facebook Ads lead. */
 const CALL_DAY = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Africa/Tunis', day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -104,7 +109,23 @@ export function leadToStudent(lead) {
   };
 }
 
-export const STATUSES = Object.freeze(['Intéressé', 'Hésite', 'Non intéressé']);
+// Statuses the team chooses, saved in Airtable.
+export const STATUSES = Object.freeze(['Intéressé', 'Hésite', 'Non intéressé', 'Perdu']);
+// Every status shown in the CRM. "Facturé" and "Payé" follow the invoices: never chosen, never saved.
+export const CRM_STATUSES = Object.freeze(['Intéressé', 'Hésite', 'Non intéressé', 'Facturé', 'Payé', 'Perdu']);
+/**
+ * Status shown for a lead: { status, why }, `why` being filled when it is automatic.
+ * A payment received comes first, then "Perdu" (chosen, or Lost in Students), then an invoice, then not qualified = "Perdu", then the team's choice.
+ */
+export function crmStatus(lead, { invoiced, paid, lostInStudents } = {}) {
+  if (paid) return { status: 'Payé', why: 'un paiement est reçu' };
+  if (lostInStudents && lead.status !== 'Perdu') return lead.status === 'Non intéressé' ? { status: lead.status, why: '' } : { status: 'Perdu', why: 'Lost dans Students' };
+  if (invoiced && lead.status !== 'Perdu') return { status: 'Facturé', why: 'une facture existe' };
+  if (!invoiced && qualification(lead) === 'unqualified') return { status: 'Perdu', why: 'non qualifié' };
+  return { status: STATUSES.includes(lead.status) ? lead.status : '', why: '' };
+}
+/** At least one payment received, even if a part is still due. */
+export const hasPaid = (payments = []) => payments.some(({ status, amount }) => status === 'Payé' && amount > 0);
 // Any listed diploma except "Autre" means at least the Bac.
 const BAC_OR_HIGHER = DIPLOMAS.filter(item => item !== 'Autre');
 
@@ -181,7 +202,7 @@ export function profileExtrasError({ diplomas, studyFields, note, status }, { st
   if (!uniqueFrom(diplomas, DIPLOMAS)) return 'Diplômes invalides.';
   if (!uniqueFrom(studyFields, STUDY_FIELDS)) return 'Domaines d’étude invalides.';
   if (typeof note !== 'string' || note.length > 5000) return 'Note trop longue.';
-  if (statusRequired ? !STATUSES.includes(status) : !(status === '' || STATUSES.includes(status))) return 'Choisissez : Intéressé, Hésite ou Non intéressé.';
+  if (statusRequired ? !STATUSES.includes(status) : !(status === '' || STATUSES.includes(status))) return 'Choisissez : Intéressé, Hésite, Non intéressé ou Perdu.';
   return '';
 }
 

@@ -36,7 +36,7 @@ function totals(events) {
   const called = people(calls), reached = people(calls.filter(isReached));
   return {
     calls: calls.length, called, reached, reachedRate: called ? Math.round((reached / called) * 100) : null,
-    interested: status('Intéressé'), hesitant: status('Hésite'), refused: status('Non intéressé'),
+    interested: status('Intéressé'), hesitant: status('Hésite'), refused: status('Non intéressé'), lost: status('Perdu'),
     bookings: of('booking').length, newLeads: of('lead').length, invoices: of('invoice').length, activities: of('activity').length,
   };
 }

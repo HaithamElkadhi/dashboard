@@ -1,0 +1,212 @@
+// "Commercial" access: this person only reaches the CRM leads given to them, and the student files, bookings and invoices of these leads. Everything is
+// checked here, on the server: hiding a button in the browser protects nothing.
+import { authError } from './auth.js';
+import { BASE_ID, TABLES, PF, BK, FIN, DUE_STATUS } from '../../src/lib/config.js';
+import { OF } from '../../src/lib/orientationItaly/orientationMapping.js';
+import { FACEBOOK_ADS_BASE, FACEBOOK_ADS_TABLE, facebookLeadFromRecord, isStudentLead } from '../../src/lib/facebookAds.js';
+import { bookingsForLead, phoneMatchKey } from '../../src/lib/facebookAdsMatching.js';
+
+const AIRTABLE = 'https://api.airtable.com/v0';
+const CONTENT = 'https://content.airtable.com/v0';
+const list = value => (Array.isArray(value) ? value : value ? [value] : []);
+
+/** Given to this person. Having added the lead is not enough. */
+export const ownsLead = (lead, user) => !!user.id && lead.assignedToId === user.id;
+
+async function airtableJson(url, token, init = {}) {
+  const response = await fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init.body ? { 'Content-Type': 'application/json' } : {}) }, signal: AbortSignal.timeout(30000) });
+  if (!response.ok) throw authError(503, 'Airtable indisponible. Réessayez.');
+  return response.json();
+}
+async function listAll(base, table, fields, token) {
+  const records = []; let offset;
+  do {
+    const query = new URLSearchParams({ pageSize: '100', returnFieldsByFieldId: 'true' });
+    for (const field of fields) query.append('fields[]', field);
+    if (offset) query.set('offset', offset);
+    const page = await airtableJson(`${AIRTABLE}/${base}/${table}?${query}`, token);
+    records.push(...page.records); offset = page.offset;
+  } while (offset);
+  return records;
+}
+
+const studentPhones = record => [PF.phone, PF.whatsappNumber].map(id => phoneMatchKey(record.fields?.[id])).filter(Boolean);
+const situations = record => list(record.fields?.[PF.situation]);
+
+// The CRM opens several lists at once: they share one reading. Kept a few seconds only.
+const KEEP_MS = 5000;
+const scopes = new Map();
+export const forgetCommercialScopes = () => scopes.clear();
+
+async function readScope(user, env) {
+  const [leadRecords, students] = await Promise.all([
+    listAll(FACEBOOK_ADS_BASE, FACEBOOK_ADS_TABLE, [], env.AIRTABLE_PROSPECTION_TOKEN || env.AIRTABLE_API_KEY),
+    listAll(BASE_ID, TABLES.prospects, [PF.phone, PF.whatsappNumber, PF.email, PF.situation], env.AIRTABLE_API_KEY),
+  ]);
+  const everyLead = leadRecords.map(facebookLeadFromRecord);
+  const leads = everyLead.filter(lead => ownsLead(lead, user));
+  const linked = new Set(leads.map(lead => lead.convertedStudentId).filter(Boolean));
+  const phones = new Set(leads.map(lead => phoneMatchKey(lead.phone)).filter(Boolean));
+  // Same phone is enough only while the person is still a lead: typing a client's number
+  // on a lead must not open that client's file.
+  const mine = new Map(students.filter(record => linked.has(record.id)
+    || (isStudentLead({ situations: situations(record) }) && studentPhones(record).some(key => phones.has(key)))).map(record => [record.id, record]));
+  const otherPhones = new Set([
+    ...everyLead.filter(lead => !ownsLead(lead, user)).map(lead => phoneMatchKey(lead.phone)),
+    ...students.filter(record => !mine.has(record.id)).flatMap(studentPhones),
+  ].filter(key => key && !phones.has(key)));
+  return { leads, phones, students, mine, otherPhones };
+}
+/** `fresh`: read again now, before refusing or writing something. */
+export function commercialScope(user, env, { fresh = false } = {}) {
+  const known = scopes.get(user.id);
+  if (!fresh && known && Date.now() - known.at < KEEP_MS) return known.promise;
+  const promise = readScope(user, env);
+  scopes.set(user.id, { at: Date.now(), promise });
+  promise.catch(() => { if (scopes.get(user.id)?.promise === promise) scopes.delete(user.id); });
+  return promise;
+}
+/** The scope in which `allowed` is true, reading Airtable again before saying no. */
+async function scopeWhere(user, env, allowed, message) {
+  let scope = await commercialScope(user, env);
+  if (allowed(scope)) return scope;
+  scope = await commercialScope(user, env, { fresh: true });
+  if (!allowed(scope)) throw authError(403, message);
+  return scope;
+}
+const NOT_YOURS = 'Cette fiche n’est pas celle d’un de vos leads.';
+export const requireOwnStudent = (user, env, id) => scopeWhere(user, env, scope => scope.mine.has(id), NOT_YOURS);
+
+// ── Bookings ──
+const bookingView = fields => ({ phone: fields[BK.phone] || '', studentName: fields[BK.studentName] || '', name: fields[BK.name] || '', prospectRecordIds: list(fields[BK.linkedProspect]) });
+function ownBooking(fields, scope) {
+  const booking = bookingView(fields), key = phoneMatchKey(booking.phone);
+  if (booking.prospectRecordIds.some(id => scope.mine.has(id)) || (key && scope.phones.has(key))) return true;
+  // Same name only: refused when the booking clearly belongs to somebody else.
+  if (booking.prospectRecordIds.length || (key && scope.otherPhones.has(key))) return false;
+  return scope.leads.some(lead => bookingsForLead(lead, [booking]).length > 0);
+}
+// Other people's bookings are only a taken time, so that a slot is never booked twice.
+const SLOT_FIELDS = [BK.dateTime, BK.duration, BK.noTime, BK.bookingStatus];
+const takenSlot = record => ({ id: record.id, createdTime: record.createdTime, fields: {
+  ...Object.fromEntries(SLOT_FIELDS.filter(id => record.fields?.[id] !== undefined).map(id => [id, record.fields[id]])), [BK.studentName]: 'Créneau occupé' } });
+const isUpcoming = record => record.fields?.[BK.bookingStatus] === 'Scheduled' && Date.parse(record.fields?.[BK.dateTime]) > Date.now() - 86400000;
+
+// ── Invoices ──
+// Commissions stay between the admins.
+const HIDDEN_PAYMENT = [FIN.commCommercial, FIN.soldeConfirme, FIN.netARecevoir, FIN.moezType, FIN.moezValeur, FIN.commissionMoez];
+const shownPayment = record => ({ ...record, fields: Object.fromEntries(Object.entries(record.fields || {}).filter(([id]) => !HIDDEN_PAYMENT.includes(id))) });
+
+// ── What may be written ──
+const LEAD_FILE = ['name', 'surname', 'situation', 'email', 'phone', 'whatsappNumber', 'dateLead', 'dateProspect', 'interestLevel', 'source', 'heardAbout',
+  'birthday', 'countryOfResidence', 'nationality', 'currentStatus', 'lastAcademicLevel', 'obtainedDiplomas', 'previousStudies', 'background', 'yearOfGraduation',
+  'currentOccupation', 'languages', 'studentRequestNote', 'studyFieldCategory', 'entryLevel', 'intendedIntake', 'primaryFieldOfStudy', 'alternativeField',
+  'programLanguages', 'cityPreferenceType', 'preferredCityUniversity', 'financingPlan', 'financialGuarantor', 'blockedAccount', 'supportFromAbroad',
+  'abroadSupportDetails', 'availableBudget', 'selectedServices', 'servicesNote', 'proposalDate', 'validUntil', 'academicRecordDescription', 'languageRecordDescription'];
+const WRITABLE = {
+  [TABLES.prospects]: new Set([...LEAD_FILE.map(key => PF[key]), ...Object.values(OF)]),
+  [TABLES.bookings]: new Set(Object.values(BK)),
+  [TABLES.paiements]: new Set([FIN.prospects, FIN.amount, FIN.currency, FIN.status, FIN.purpose, FIN.purposeComment, FIN.dueDate]),
+};
+function writtenFields(table, body) {
+  let input = body;
+  if (typeof body === 'string') { try { input = JSON.parse(body); } catch { input = null; } }
+  const fields = input?.fields;
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields) || input.records) throw authError(400, 'Modification invalide.');
+  if (Object.keys(fields).some(id => !WRITABLE[table].has(id))) throw authError(403, 'Votre accès ne permet pas de modifier cette information.');
+  return fields;
+}
+const onlySituation = (fields, allowed) => fields[PF.situation] === undefined || (list(fields[PF.situation]).length === 1 && allowed.includes(list(fields[PF.situation])[0]));
+
+async function checkNewStudent(fields, user, env) {
+  const keys = [fields[PF.phone], fields[PF.whatsappNumber]].map(phoneMatchKey).filter(Boolean);
+  if (!onlySituation(fields, ['Lead'])) throw authError(403, 'Une nouvelle fiche commence toujours en Lead.');
+  const { phones, students } = await commercialScope(user, env, { fresh: true });
+  if (!keys.length || keys.some(key => !phones.has(key))) throw authError(403, 'Ajoutez d’abord cette personne dans vos leads, avec le même téléphone.');
+  const email = String(fields[PF.email] || '').trim().toLowerCase();
+  if (students.some(record => studentPhones(record).some(key => keys.includes(key)) || (email && String(record.fields?.[PF.email] || '').trim().toLowerCase() === email)))
+    throw authError(409, 'Cette personne a déjà une fiche dans Students. Demandez à un admin de la relier à votre lead.');
+}
+
+/** Answers /api/airtable and /api/at-content for a Commercial. `path` was already checked by the proxy. */
+export async function commercialProxy({ method, path, content, query, body }, user, env) {
+  const parts = path.split('/'), token = env.AIRTABLE_API_KEY;
+  const refuse = () => { throw authError(403, 'Votre accès ne permet pas cette action.'); };
+  const send = (url, verb, fields) => airtableJson(url, token, { method: verb, body: JSON.stringify({ fields, returnFieldsByFieldId: true, typecast: true }) });
+
+  if (content) {
+    const [base, id, field] = parts;
+    if (base !== BASE_ID || field !== PF.orientationReport) refuse();
+    await requireOwnStudent(user, env, id);
+    return airtableJson(`${CONTENT}/${path}`, token, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) });
+  }
+  if (parts[0] === 'meta') {
+    if (parts[2] !== BASE_ID) refuse();
+    const { tables = [] } = await airtableJson(`${AIRTABLE}/${path}`, token);
+    return { tables: tables.filter(table => [TABLES.prospects, TABLES.bookings, TABLES.paiements].includes(table.id)) };
+  }
+  const [base, table, id] = parts;
+  if (base !== BASE_ID) refuse();
+
+  if (method === 'GET') {
+    // The old website leads are not part of the CRM: the person picker just shows none.
+    if (table === TABLES.leads && !id) return { records: [] };
+    if (table === TABLES.prospects && id) {
+      await requireOwnStudent(user, env, id);
+      return airtableJson(`${AIRTABLE}/${BASE_ID}/${table}/${id}?returnFieldsByFieldId=true`, token);
+    }
+    if (id) refuse();
+    if (table === TABLES.bookings) {
+      const [scope, records] = await Promise.all([commercialScope(user, env), listAll(BASE_ID, table, Object.values(BK), token)]);
+      return { records: records.flatMap(record => (ownBooking(record.fields || {}, scope) ? [record] : isUpcoming(record) ? [takenSlot(record)] : [])) };
+    }
+    if (table === TABLES.paiements) {
+      const [scope, records] = await Promise.all([commercialScope(user, env), listAll(BASE_ID, table, Object.values(FIN).filter(field => !HIDDEN_PAYMENT.includes(field)), token)]);
+      return { records: records.filter(record => list(record.fields?.[FIN.prospects]).some(student => scope.mine.has(student))).map(shownPayment) };
+    }
+    if (table === TABLES.prospects) {
+      const { mine } = await commercialScope(user, env);
+      const ids = [...mine.keys()], records = [], formula = query.get('filterByFormula');
+      for (let index = 0; index < ids.length; index += 80) {
+        const one = `OR(${ids.slice(index, index + 80).map(student => `RECORD_ID()='${student}'`).join(',')})`;
+        const params = new URLSearchParams({ pageSize: '100', filterByFormula: formula ? `AND(${one},${formula})` : one });
+        for (const field of query.getAll('fields[]')) params.append('fields[]', field);
+        if (query.get('returnFieldsByFieldId')) params.set('returnFieldsByFieldId', 'true');
+        records.push(...(await airtableJson(`${AIRTABLE}/${BASE_ID}/${table}?${params}`, token)).records);
+      }
+      // Checked again on the answer, whatever the formula said. No offset: this is the whole list.
+      return { records: records.filter(record => mine.has(record.id)) };
+    }
+    return refuse();
+  }
+
+  if (!WRITABLE[table] || !['POST', 'PATCH'].includes(method) || (method === 'POST') !== !id) refuse();
+  const fields = writtenFields(table, body);
+  const target = `${AIRTABLE}/${BASE_ID}/${table}${id ? `/${id}` : ''}`;
+  try {
+    if (table === TABLES.prospects) {
+      if (method === 'POST') await checkNewStudent(fields, user, env);
+      else {
+        const { mine } = await requireOwnStudent(user, env, id);
+        const stage = situations(mine.get(id));
+        if (!onlySituation(fields, ['Prospect']) || (fields[PF.situation] !== undefined && stage.some(item => !['Lead', 'Prospect'].includes(item)))) throw authError(403, 'Votre accès permet seulement de passer un lead en Prospect.');
+      }
+      return await send(target, method, fields);
+    }
+    if (table === TABLES.bookings) {
+      const linkedMine = scope => list(fields[BK.linkedProspect]).every(student => scope.mine.has(student));
+      if (method === 'POST') await scopeWhere(user, env, scope => linkedMine(scope) && ownBooking(fields, scope), 'Ce booking doit être pour un de vos leads (même téléphone).');
+      else {
+        const current = await airtableJson(`${target}?returnFieldsByFieldId=true`, token);
+        await scopeWhere(user, env, scope => linkedMine(scope) && ownBooking(current.fields || {}, scope), 'Ce booking n’est pas celui d’un de vos leads.');
+      }
+      return await send(target, method, fields);
+    }
+    // Invoices: a new one, to pay, for one of their leads. Correcting it is for the admins.
+    if (method !== 'POST') refuse();
+    const people = list(fields[FIN.prospects]);
+    if (!people.length || fields[FIN.status] !== DUE_STATUS) throw authError(400, 'La facture doit être « À payer », pour un de vos leads.');
+    await scopeWhere(user, env, scope => people.every(student => scope.mine.has(student)), NOT_YOURS);
+    return shownPayment(await send(target, method, fields));
+  } finally { scopes.delete(user.id); }
+}

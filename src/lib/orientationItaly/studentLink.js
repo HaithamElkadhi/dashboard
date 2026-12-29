@@ -5,7 +5,8 @@ export const studentFormLink = recordId => `${STUDENT_FORM_URL}/${recordId}`;
 
 export const STUDENT_FORM_SUBJECT = 'Votre orientation en Italie : complétez votre profil';
 export function studentFormMessage(studentName, link) {
-  const firstName = String(studentName || '').trim().split(/\s+/)[0];
+  // A phone number stands for the name when it is not known yet.
+  const firstName = /\p{L}/u.test(studentName || '') ? String(studentName).trim().split(/\s+/)[0] : '';
   return `Bonjour${firstName ? ` ${firstName}` : ''},
 
 Pour préparer votre orientation en Italie, merci de compléter votre profil ici :

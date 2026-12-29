@@ -37,7 +37,7 @@ export default async function smartProspection(req, res, env = process.env) {
   res.setHeader('Cache-Control', 'no-store');
   if (!['GET', 'POST'].includes(req.method)) return res.status(405).json({ error: 'Method not allowed.' });
   try {
-    const { user } = await requireUser(req, env);
+    const { user } = await requireUser(req, env, { allowCommercial: true });
     if (req.method === 'POST') {
       checkOrigin(req, env);
       if (!user.isAdmin) throw authError(403, 'Accès réservé aux administrateurs.');
@@ -63,7 +63,12 @@ export default async function smartProspection(req, res, env = process.env) {
       return records;
     };
     const campaigns = async () => (await listRecords(CAMPAIGNS_TABLE)).map(campaignFromRecord);
-    if (req.method === 'GET') return res.json({ campaigns: await campaigns() });
+    if (req.method === 'GET') {
+      const every = await campaigns();
+      // A Commercial sees their own tasks, without the goals of the others.
+      return res.json({ campaigns: !user.isCommercial ? every : every.filter(item => item.agents.some(agent => agent.id === user.id))
+        .map(item => ({ ...item, agents: item.agents.map(agent => (agent.id === user.id ? agent : { id: agent.id, name: agent.name })) })) });
+    }
 
     // Leads with their call history (newest first), as the CRM page sees them.
     const leadsWithHistory = async () => {

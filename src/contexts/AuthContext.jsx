@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import LoginPage from '../pages/LoginPage.jsx';
 import { disableDesktopNotifications, updateDesktopBadge } from '../lib/desktopNotifications.js';
+import { clearBrowserData } from '../lib/pageCache.js';
 const AuthContext = createContext(null);
 function clearCache() {
-  try { for (const key of Object.keys(localStorage)) if (key.startsWith('jeexpert:')) localStorage.removeItem(key); } catch { /* Browser storage may be disabled. */ }
+  clearBrowserData([() => localStorage, () => sessionStorage]);
 }
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);

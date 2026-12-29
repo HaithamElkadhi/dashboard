@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { NAV_ITEMS } from '../../lib/navigation.js';
+import { commercialPath } from '../../lib/commercialAccess.js';
 import { useCurrentUser } from '../../hooks/useCurrentUser.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import Avatar from '../Avatar.jsx';
@@ -62,7 +63,7 @@ export default function AppSidebar({ collapsed, onToggleCollapse, mobileOpen, on
     if (item.matchPrefix) return location.pathname.startsWith(item.path) && !NAV_ITEMS.some((other) => other !== item && other.path === location.pathname);
     return location.pathname === item.path;
   };
-  const sections = SECTIONS.map(([label, names]) => ({ label, items: names.map((name) => NAV_ITEMS.find((item) => item.label === name)).filter(item => item && (!item.adminOnly || user.isAdmin)) })).filter(section => section.items.length);
+  const sections = SECTIONS.map(([label, names]) => ({ label, items: names.map((name) => NAV_ITEMS.find((item) => item.label === name)).filter(item => item && (!item.adminOnly || user.isAdmin) && (!user.isCommercial || commercialPath(item.path))) })).filter(section => section.items.length);
   if (user.isAdmin || user.role === 'View') sections.push({ label: 'Administration', items: [{ path: '/admin/users', label: 'Users', icon: UsersIcon }] });
   const content = (compact, mobile = false) => <div className={`jxp-sidebar ${compact ? 'is-compact' : ''}`}>
     <div className={`jxp-sidebar-brand ${compact ? 'is-compact' : ''}`}>

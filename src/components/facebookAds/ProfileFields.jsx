@@ -17,10 +17,10 @@ export function CheckGroup({ legend, options, value, onChange }) {
 }
 
 /** Status buttons. With allowClear, clicking the selected status again clears it. */
-export function StatusPicker({ value, onChange, required = false, allowClear = false }) {
+export function StatusPicker({ value, onChange, required = false, allowClear = false, hint = '' }) {
   return <fieldset>
     <legend className="mb-2 text-sm font-medium text-text-strong">Statut{required ? ' *' : ''}</legend>
-    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       {STATUSES.map(status => {
         const style = STATUS_STYLES[status], selected = value === status;
         return <button key={status} type="button" aria-pressed={selected} onClick={() => onChange(selected && allowClear ? '' : status)}
@@ -29,5 +29,6 @@ export function StatusPicker({ value, onChange, required = false, allowClear = f
         </button>;
       })}
     </div>
+    {hint && <p className="mt-2 text-xs text-text-muted">{hint}</p>}
   </fieldset>;
 }

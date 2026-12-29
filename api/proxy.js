@@ -8,6 +8,7 @@
 // the browser. Configure AIRTABLE_API_KEY in the Vercel project env variables.
 
 import { requireUser, checkOrigin, sendAuthError, airtable, USERS_TABLE, authError } from './_lib/auth.js';
+import { commercialProxy } from './_lib/commercial.js';
 import { BASE_ID, EXPENSES_BASE_ID, TABLES } from '../src/lib/config.js';
 const AIRTABLE_API = 'https://api.airtable.com/v0';
 const AIRTABLE_CONTENT = 'https://content.airtable.com/v0';
@@ -15,8 +16,9 @@ const ALLOWED = new Set(['GET', 'POST', 'PATCH', 'DELETE']);
 
 export default async function handler(req, res, env = process.env) {
   res.setHeader('cache-control', 'no-store');
+  let user;
   try {
-    await requireUser(req, env);
+    ({ user } = await requireUser(req, env, { allowCommercial: true }));
     if (req.method !== 'GET') checkOrigin(req, env);
   } catch (error) { return sendAuthError(res, error); }
   const token = env.AIRTABLE_API_KEY;
@@ -46,6 +48,10 @@ export default async function handler(req, res, env = process.env) {
   if ((!schema && !data && !upload) || (host && host !== 'content')) return res.status(403).json({ error: 'Accès non autorisé.' });
   url.searchParams.delete('__p');
   url.searchParams.delete('__host');
+  if (user.isCommercial) {
+    try { return res.json(await commercialProxy({ method, path, content: host === 'content', query: url.searchParams, body: req.body }, user, env)); }
+    catch (error) { return res.status(error.status || 503).json({ error: { type: 'ACCESS', message: error.status ? error.message : 'Service indisponible. Réessayez.' } }); }
+  }
   const qs = url.searchParams.toString();
 
   const base = host === 'content' ? AIRTABLE_CONTENT : AIRTABLE_API;

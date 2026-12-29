@@ -1,5 +1,6 @@
 import { useLocation, useNavigate } from 'react-router-dom';
 import { usePageRefreshInfo } from '../../contexts/PageRefreshContext.jsx';
+import { useAuth } from '../../contexts/AuthContext.jsx';
 import { useCurrentUser } from '../../hooks/useCurrentUser.js';
 import { relativeTime } from '../../lib/taskDates.js';
 import Avatar from '../Avatar.jsx';
@@ -9,6 +10,7 @@ import { MenuIcon, PlusIcon, RefreshIcon } from '../icons.jsx';
 export default function AppHeader({ title, onOpenMobileSidebar }) {
   const { lastUpdated, refresh, loading } = usePageRefreshInfo();
   const [currentUser] = useCurrentUser();
+  const { user } = useAuth();
   const navigate = useNavigate();
   const { pathname } = useLocation();
 
@@ -42,7 +44,7 @@ export default function AppHeader({ title, onOpenMobileSidebar }) {
             </button>
           )}
 
-          <BookingNotificationBell />
+          {!user.isCommercial && <BookingNotificationBell />}
 
           <Avatar fullName={currentUser} seed={currentUser} />
 

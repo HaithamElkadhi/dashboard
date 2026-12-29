@@ -5,7 +5,7 @@ export default async function handler(req, res, env = process.env) {
   try {
     checkOrigin(req, env);
     try {
-      const { sessionId } = await requireUser(req, env);
+      const { sessionId } = await requireUser(req, env, { allowCommercial: true });
       await airtable(`${SESSIONS_TABLE}/${sessionId}`, { method: 'DELETE', env });
     } catch (error) { if (error.status !== 401) throw error; }
     setSessionCookie(req, res, null, env);

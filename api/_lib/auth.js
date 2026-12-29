@@ -20,8 +20,10 @@ export function publicUser(record) {
     displayName: record.fields.display_name || record.fields.username,
     isActive: record.fields.is_active === true,
     role,
-    canWrite: role === 'Admin' || role === 'Editor',
+    canWrite: role === 'Admin' || role === 'Editor' || role === 'Commercial',
     isAdmin: role === 'Admin',
+    // Only the CRM, with the leads given to them: see commercial.js.
+    isCommercial: role === 'Commercial',
   };
 }
 async function airtableRequest(path, { method = 'GET', body, env = process.env } = {}) {
@@ -70,7 +72,7 @@ export function setSessionCookie(req, res, token, env = process.env) {
   const secure = env.NODE_ENV === 'production' || env.VERCEL ? '; Secure' : '';
   res.setHeader('Set-Cookie', `${COOKIE}=${token || ''}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${token ? HOURS * 3600 : 0}${secure}`);
 }
-export async function requireUser(req, env = process.env, { allowViewContactAppend = false, allowOwnDesktopSubscription = false, allowOwnPlanner = false } = {}) {
+export async function requireUser(req, env = process.env, { allowViewContactAppend = false, allowOwnDesktopSubscription = false, allowOwnPlanner = false, allowCommercial = false } = {}) {
   const token = cookieToken(req);
   if (!token) throw authError(401, 'Connexion requise.');
   const key = digest(token);
@@ -78,6 +80,8 @@ export async function requireUser(req, env = process.env, { allowViewContactAppe
   pendingSessions.set(key, pending);
   try {
     const identity = await pending;
+    // Closed by default: a route opens to a Commercial only when it limits what they see.
+    if (identity.user.isCommercial && !allowCommercial) throw authError(403, 'Votre accès est limité au CRM.');
     const path = new URL(req.url || '/', 'http://internal').pathname;
     // Login/logout are session operations; all business mutations require write access.
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method || 'GET') && path !== '/api/auth/logout') {

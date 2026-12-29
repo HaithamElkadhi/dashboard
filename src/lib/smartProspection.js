@@ -1,5 +1,7 @@
 // Smart Prospection: admin campaigns that split a CRM source between agents,
 // and the per-agent call queue. Shared by the API and the CRM page.
+import { qualification } from './facebookAds.js';
+
 export const CAMPAIGNS_TABLE = 'tbl1e0SdWPVcQDGRx';
 export const CAMPAIGN_FIELDS = Object.freeze({
   name: 'fldO2fStoHII2Ue6k',
@@ -106,8 +108,10 @@ function unreachableCount(lead) {
   for (const call of lead.history || []) { if (call.reachable !== 'Injoignable') break; count += 1; }
   return count;
 }
-/** Still worth calling: not refused, not converted, not 3 times unreachable in a row. */
-export const isOpenLead = lead => lead.status !== 'Non intéressé' && !lead.convertedStudentId && unreachableCount(lead) < MAX_UNREACHABLE;
+// `lead.lost`: "Perdu" as the CRM shows it (it knows the invoices and Students). Without it, not qualified = lost.
+const isGone = lead => lead.status === 'Non intéressé' || lead.status === 'Perdu' || (lead.lost ?? qualification(lead) === 'unqualified');
+/** Still worth calling: not refused or lost, not converted, not 3 times unreachable in a row. */
+export const isOpenLead = lead => !isGone(lead) && !lead.convertedStudentId && unreachableCount(lead) < MAX_UNREACHABLE;
 
 /** Gives each lead to the least-loaded agent (ties: order of `agents`); updates `load`. */
 export function distribute(leadIds, agents, load) {
@@ -123,9 +127,9 @@ export function distribute(leadIds, agents, load) {
 
 const recallAt = call => `${call.recallDate}T${call.recallTime || '00:00'}`;
 const pendingRecall = lead => { const latest = lead.history?.[0]; return latest?.detail === 'Rappeler' && latest.recallDate ? latest : null; };
-/** Recalls still to make: lead id → { at: 'YYYY-MM-DDTHH:MM', late }. A newer call clears a recall, a refusal too. */
+/** Recalls still to make: lead id → { at: 'YYYY-MM-DDTHH:MM', late }. A newer call clears a recall, a refused or lost lead too. */
 export const pendingRecalls = (leads, now) => new Map(leads.flatMap(lead => {
-  const recall = lead.status !== 'Non intéressé' && pendingRecall(lead);
+  const recall = !isGone(lead) && pendingRecall(lead);
   return recall ? [[lead.id, { at: recallAt(recall), late: recallAt(recall) <= now }]] : [];
 }));
 const KIND_ORDER = { recall: 0, followup: 1, retry: 2, new: 3 };
@@ -155,7 +159,7 @@ export function bookedReason(booking) {
   const what = [booking.meetingType, day && `du ${day}`].filter(Boolean).join(' ');
   return what ? `Déjà booké : ${what}` : 'Déjà booké';
 }
-const closedReason = lead => (lead.status === 'Non intéressé' ? 'Non intéressé' : lead.convertedStudentId ? 'Déjà converti en lead Students' : `Injoignable ${MAX_UNREACHABLE} fois de suite`);
+const closedReason = lead => (isGone(lead) ? (lead.status === 'Non intéressé' ? lead.status : qualification(lead) === 'unqualified' ? 'Perdu : non qualifié' : 'Perdu') : lead.convertedStudentId ? 'Déjà converti en lead Students' : `Injoignable ${MAX_UNREACHABLE} fois de suite`);
 
 const dayMonth = date => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
 function queueItems(leads, { agent, now, nowMs, booked = new Set(), agentNames, includeRecalls = true }) {

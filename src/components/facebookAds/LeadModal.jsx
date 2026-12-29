@@ -7,7 +7,7 @@ import '../../pages/operations/orientationItaly.css';
 import { Field, ErrorMessage, buttonClass, inputClass, primaryClass } from '../prospection/controls.jsx';
 import { createLeadProspect, fetchOrientationFromProspect, findProspectIdByEmail, saveOrientationToAirtable } from '../../lib/airtable.js';
 import { DIPLOMAS, STUDY_FIELDS, facebookLeadError, leadToStudent, normalizeFacebookInput, normalizeSource, profileExtrasError } from '../../lib/facebookAds.js';
-import { ageWithFile, fileFromLead, leadForm, leadMissing, leadName, withLeadChanges } from '../../lib/leadFile.js';
+import { ageWithFile, fileFromLead, hasLetters, leadForm, leadMissing, leadName, withLeadChanges } from '../../lib/leadFile.js';
 import { orientationCompletion } from '../../lib/orientationItaly/orientationMapping.js';
 import { NEED_LABELS, REPORT_STEP, STEPS, missingBySteps } from '../../lib/orientationItaly/orientationSteps.js';
 
@@ -19,7 +19,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
  * `studentId`: its Students record. `doubt`: that record only has the same name, so it is not opened here.
  * `blocked(draft)` says why a record cannot be created yet. `onLinked(lead, id)` ties both records.
  */
-export default function LeadModal({ lead, studentId, doubt, sources, canWrite, blocked, api, fileUrl, onClose, onLeadUpdated, onLinked, onSaved }) {
+export default function LeadModal({ lead, studentId, doubt, autoStatus, sources, canWrite, blocked, api, fileUrl, onClose, onLeadUpdated, onLinked, onSaved }) {
   const [tab, setTab] = useState(-1); // -1: the lead; 0 to 3: the steps of the student file
   const [form, setForm] = useState(() => leadForm(lead));
   const [loaded, setLoaded] = useState(null); // the file as Students has it
@@ -61,8 +61,7 @@ export default function LeadModal({ lead, studentId, doubt, sources, canWrite, b
 
   async function save() {
     if (running.current) return;
-    const invalid = facebookLeadError(draft) || profileExtrasError(draftForm)
-      || (edited && !hasFile && (!draft.firstName || !draft.lastName) ? 'Indique le nom et le prénom pour créer la fiche étudiant.' : '');
+    const invalid = facebookLeadError(draft) || profileExtrasError(draftForm);
     if (invalid) { setTab(-1); setError(invalid); return; }
     if (edited && locked && !saved.current.studentId) { setError(locked); return; }
     running.current = true; setBusy(true); setError('');
@@ -78,7 +77,9 @@ export default function LeadModal({ lead, studentId, doubt, sources, canWrite, b
       if (done.studentId && (edited || (loaded && !same(file, loaded)))) {
         if (done.created && !done.linked) { await onLinked(lead, done.studentId); done.linked = true; }
         const renamed = done.created || leadName(before) !== leadName(form);
-        await saveOrientationToAirtable({ ...file, prospectRecordId: done.studentId }, loaded, renamed && draft.firstName && draft.lastName ? { firstName: draft.firstName, lastName: draft.lastName } : null);
+        // One name alone never erases the other one in Students; it only replaces a phone used as a name.
+        const enough = (draft.firstName && draft.lastName) || (leadName(draft) && !done.created && !hasLetters(loaded?.studentName));
+        await saveOrientationToAirtable({ ...file, studentName: file.studentName || draft.phone, prospectRecordId: done.studentId }, loaded, renamed && enough ? { firstName: draft.firstName, lastName: draft.lastName } : null);
       }
       onSaved(leadName(form) || form.phone);
     } catch (err) {
@@ -114,7 +115,7 @@ export default function LeadModal({ lead, studentId, doubt, sources, canWrite, b
         <LeadFields className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" sources={sources} value={form} onChange={setForm} />
         <CheckGroup legend="Diplômes" options={DIPLOMAS} value={form.diplomas} onChange={value => setField('diplomas', value)} />
         <CheckGroup legend="Domaine d’étude" options={STUDY_FIELDS} value={form.studyFields} onChange={value => setField('studyFields', value)} />
-        <StatusPicker allowClear value={form.status} onChange={value => setField('status', value)} />
+        <StatusPicker allowClear hint={autoStatus?.why && `Affiché « ${autoStatus.status} » dans le CRM : ${autoStatus.why}.`} value={form.status} onChange={value => setField('status', value)} />
         <Field label="Note"><textarea className={`${inputClass} min-h-20`} value={form.note} onChange={event => setField('note', event.target.value)} /></Field>
       </div>
         : locked ? <p className="rounded-xl bg-canvas p-4 text-sm text-text-strong">{locked}</p>

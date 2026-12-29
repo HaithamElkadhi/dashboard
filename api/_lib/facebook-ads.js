@@ -8,6 +8,8 @@ import {
   contactError, contactLabel, leadDisplayName, callFromRecord, profileFromInput, profileExtrasError, recallTask,
   FORCED_QUALIFICATIONS, quickChanges, ACTIVITY_CHANNEL, activityInput, splitHistory,
 } from '../../src/lib/facebookAds.js';
+import { phoneMatchKey } from '../../src/lib/facebookAdsMatching.js';
+import { ownsLead, requireOwnStudent } from './commercial.js';
 import { sendDocumentsMail } from './documentsMail.js';
 
 const recordId = value => /^rec[A-Za-z0-9]{14}$/.test(value || '');
@@ -48,7 +50,7 @@ export default async function facebookAds(req, res, env = process.env) {
   res.setHeader('Cache-Control', 'no-store');
   if (!['GET', 'POST'].includes(req.method)) return res.status(405).json({ error: 'Method not allowed.' });
   try {
-    const { user } = await requireUser(req, env);
+    const { user } = await requireUser(req, env, { allowCommercial: true });
     if (req.method === 'POST') checkOrigin(req, env);
     const token = env.AIRTABLE_PROSPECTION_TOKEN || env.AIRTABLE_API_KEY;
     if (!token) throw authError(503, 'Connexion Airtable non configurée.');
@@ -72,18 +74,26 @@ export default async function facebookAds(req, res, env = process.env) {
     };
     const list = async () => (await listRecords(FACEBOOK_ADS_TABLE)).map(facebookLeadFromRecord);
     const senders = { default: env.RESEND_FROM, contact: env.RESEND_FROM_CONTACT, ecole: env.RESEND_FROM_CONTACT_Ecole || 'Ecole <maitre@jeexpert-study.com>' };
+    // A Commercial sees and changes only their leads.
+    const seen = lead => !user.isCommercial || ownsLead(lead, user);
+    // "Assigner à moi", ticked by a Commercial who adds leads. Nobody is ever assigned without it.
+    const toMe = user.isCommercial && req.body?.assignToMe === true ? { [F.assignedToId]: user.id, [F.assignedTo]: user.displayName } : {};
+    const KNOWN_PHONE = user.isCommercial ? 'Ce numéro est déjà dans le CRM. Demandez à un admin de vous l’assigner.' : 'Ce numéro est déjà enregistré.';
+    // With or without +216: for a Commercial the same number is always the same person.
+    const samePhone = (a, b) => phoneKey(a) === phoneKey(b) || (user.isCommercial && !!phoneMatchKey(a) && phoneMatchKey(a) === phoneMatchKey(b));
     if (req.method === 'GET') {
-      if (new URL(req.url, 'http://internal').searchParams.has('users')) return res.json({ users: await activeUsers(env) });
+      if (new URL(req.url, 'http://internal').searchParams.has('users')) return res.json({ users: user.isCommercial ? [{ id: user.id, displayName: user.displayName }] : await activeUsers(env) });
       if (new URL(req.url, 'http://internal').searchParams.has('senders')) return res.json({ senders: Object.entries(senders).filter(([, address]) => address).map(([key, address]) => ({ key, address })) });
-      if (new URL(req.url, 'http://internal').searchParams.has('sources')) return res.json({ sources: Object.fromEntries((await list()).filter(lead => lead.convertedStudentId).map(lead => [lead.convertedStudentId, lead.source])) });
+      if (new URL(req.url, 'http://internal').searchParams.has('sources')) return res.json({ sources: Object.fromEntries((await list()).filter(lead => lead.convertedStudentId && seen(lead)).map(lead => [lead.convertedStudentId, lead.source])) });
       const [leads, calls] = await Promise.all([list(), listRecords(FACEBOOK_CALLS_TABLE)]);
       const entries = splitHistory(calls.map(callFromRecord));
-      return res.json({ leads: leads.map(lead => ({ ...lead, history: [], activities: [], ...entries.get(lead.id) }))
+      return res.json({ leads: leads.filter(seen).map(lead => ({ ...lead, history: [], activities: [], ...entries.get(lead.id) }))
         .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')) });
     }
 
     const body = req.body || {};
     if (!['create', 'update', 'delete', 'contact', 'converted', 'email', 'import', 'documents', 'quick', 'activity'].includes(body.action)) throw authError(400, 'Action inconnue.');
+    if (user.isCommercial && body.action === 'delete') throw authError(403, 'Votre accès ne permet pas de supprimer un lead.');
     // Excel / CSV import: up to 10 rows per call; numbers already in the CRM are skipped (so a retried batch creates nothing twice).
     if (body.action === 'import') {
       if (!Array.isArray(body.rows) || !body.rows.length || body.rows.length > 10) throw authError(400, 'Import invalide : 10 lignes maximum par lot.');
@@ -97,14 +107,15 @@ export default async function facebookAds(req, res, env = process.env) {
       return await queued(async () => {
         const current = await list();
         const known = new Set(current.map(item => phoneKey(item.phone)));
+        const taken = phone => known.has(phoneKey(phone)) || (user.isCommercial && current.some(item => samePhone(item.phone, phone)));
         const now = new Date().toISOString();
         const fresh = [], skipped = [];
         for (const lead of rows) {
           const key = phoneKey(lead.phone);
-          if (known.has(key)) { skipped.push(lead.phone); continue; }
+          if (taken(lead.phone)) { skipped.push(lead.phone); continue; }
           known.add(key);
           fresh.push({ fields: { [F.source]: source, [F.phone]: lead.phone, [F.lastName]: lead.lastName, [F.firstName]: lead.firstName, [F.city]: lead.city, [F.age]: lead.age,
-            ...(lead.email ? { [F.email]: lead.email } : {}), [F.registeredBy]: user.displayName, [F.registeredById]: user.id, [F.createdAt]: now } });
+            ...(lead.email ? { [F.email]: lead.email } : {}), [F.registeredBy]: user.displayName, [F.registeredById]: user.id, [F.createdAt]: now, ...toMe } });
         }
         const created = fresh.length ? (await request(FACEBOOK_ADS_TABLE, 'POST', { records: fresh, typecast: false, returnFieldsByFieldId: true })).records : [];
         return res.json({ leads: created.map(facebookLeadFromRecord), skipped });
@@ -112,6 +123,7 @@ export default async function facebookAds(req, res, env = process.env) {
     }
     if (body.action === 'documents') return res.json(await sendDocumentsMail(body, { user, senders, env }));
     if (body.action !== 'create' && !recordId(body.id)) throw authError(400, 'Lead invalide.');
+    if (user.isCommercial && body.action !== 'create' && !(await list()).some(lead => lead.id === body.id && seen(lead))) throw authError(403, 'Ce lead ne vous est pas assigné.');
     if (body.action === 'email') {
       if (!/^[a-zA-Z0-9-]{8,100}$/.test(body.key || '') || typeof body.subject !== 'string' || !body.subject.trim() || body.subject.length > 200 || /[\r\n]/.test(body.subject)
         || typeof body.message !== 'string' || !body.message.trim() || body.message.length > 20000) throw authError(400, 'Email invalide.');
@@ -145,6 +157,7 @@ export default async function facebookAds(req, res, env = process.env) {
     // "Convertir en lead": remember the Students record so the button is shown as done.
     if (body.action === 'converted') {
       if (!recordId(body.studentId)) throw authError(400, 'Étudiant invalide.');
+      if (user.isCommercial) await requireOwnStudent(user, env, body.studentId);
       const result = await queued(() => request(FACEBOOK_ADS_TABLE, 'PATCH', { typecast: false, returnFieldsByFieldId: true,
         records: [{ id: body.id, fields: { [F.convertedStudentId]: body.studentId, [F.convertedBy]: user.displayName } }] }));
       return res.json({ lead: facebookLeadFromRecord(result.records[0]) });
@@ -178,7 +191,7 @@ export default async function facebookAds(req, res, env = process.env) {
       const recall = outcome.detail === 'Rappeler';
       let assigneeName = '';
       if (recall) {
-        const people = await activeUsers(env);
+        const people = (await activeUsers(env)).filter(person => !user.isCommercial || person.id === user.id);
         assigneeName = people.find(person => person.id === outcome.assignee)?.displayName;
         if (!assigneeName) throw authError(400, 'Cette personne n’est plus active.');
       }
@@ -217,10 +230,9 @@ export default async function facebookAds(req, res, env = process.env) {
       if (extrasError) throw authError(400, extrasError);
     }
     return await queued(async () => {
-      const key = phoneKey(lead.phone);
       const existing = await list();
       if (body.action === 'update' && !existing.some(item => item.id === body.id)) throw authError(404, 'Lead introuvable.');
-      if (existing.some(item => item.id !== body.id && phoneKey(item.phone) === key)) throw authError(409, 'Ce numéro est déjà enregistré.');
+      if (existing.some(item => item.id !== body.id && samePhone(item.phone, lead.phone))) throw authError(409, KNOWN_PHONE);
       const fields = {
         [F.phone]: lead.phone, [F.lastName]: lead.lastName, [F.firstName]: lead.firstName, [F.city]: lead.city, [F.age]: lead.age,
         [F.email]: lead.email || null,
@@ -230,13 +242,15 @@ export default async function facebookAds(req, res, env = process.env) {
         // A lead moved to another source leaves its task. Only an admin puts leads in a task.
         const previous = existing.find(item => item.id === body.id);
         if (fields[F.source] && fields[F.source] !== previous.source)
-          Object.assign(fields, { [F.assignedToId]: null, [F.assignedTo]: null, [F.campaignId]: null });
+          // A Commercial keeps the lead: correcting its source must not make it disappear.
+          Object.assign(fields, user.isCommercial ? { [F.campaignId]: null } : { [F.assignedToId]: null, [F.assignedTo]: null, [F.campaignId]: null });
         Object.assign(fields, { [F.diplomas]: extras.diplomas, [F.studyFields]: extras.studyFields, [F.note]: extras.note, [F.status]: extras.status || null });
         const result = await request(FACEBOOK_ADS_TABLE, 'PATCH', { records: [{ id: body.id, fields }], typecast: false, returnFieldsByFieldId: true });
         return res.json({ lead: facebookLeadFromRecord(result.records[0]) });
       }
       fields[F.registeredBy] = user.displayName;
       fields[F.registeredById] = user.id;
+      Object.assign(fields, toMe);
       fields[F.createdAt] = new Date().toISOString();
       const result = await request(FACEBOOK_ADS_TABLE, 'POST', { records: [{ fields }], typecast: false, returnFieldsByFieldId: true });
       return res.json({ lead: facebookLeadFromRecord(result.records[0]) });

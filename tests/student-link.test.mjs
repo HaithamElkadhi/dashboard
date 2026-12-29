@@ -8,6 +8,7 @@ test('the personal link opens the form of this student only', () => {
   assert.equal(link, 'https://forms.jeexpert.com/orientation-italy/recAAAAAAAAAAAAAA');
   assert.match(studentFormMessage('Sara Test', link), /^Bonjour Sara,\n/);
   assert.match(studentFormMessage('', link), /^Bonjour,\n/);
+  assert.match(studentFormMessage('+216 20 000 000', link), /^Bonjour,\n/, 'a phone is not a name');
   assert.ok(studentFormMessage('Sara', link).split('\n').includes(link), 'alone on its line, so it stays clickable');
 });
 test('WhatsApp opens with the message and the link', () => {
@@ -15,6 +16,23 @@ test('WhatsApp opens with the message and the link', () => {
   assert.equal(url.pathname, '/21620000000');
   assert.ok(url.searchParams.get('text').includes(link));
   assert.equal(bookingWhatsAppLink({ phone: '' }, 'x'), null);
+});
+
+test('a CRM lead gets its file with one name, or with its phone when there is none', async () => {
+  globalThis.window ??= { dispatchEvent() {} };
+  const { createLeadProspect } = await import('../src/lib/airtable.js');
+  const { PF } = await import('../src/lib/config.js');
+  const { leadToStudent } = await import('../src/lib/facebookAds.js');
+  const original = globalThis.fetch;
+  let sent;
+  globalThis.fetch = async (url, options = {}) => { sent = JSON.parse(options.body).fields; return { ok: true, status: 200, json: async () => ({ id: 'recNEW', fields: {} }) }; };
+  const names = async lead => { await createLeadProspect(leadToStudent({ phone: '+21620000000', history: [], ...lead })); return [sent[PF.name], sent[PF.surname]]; };
+  try {
+    assert.deepEqual(await names({ firstName: 'Sara', lastName: 'Test' }), ['Sara', 'Test']);
+    assert.deepEqual(await names({ firstName: 'Sara' }), ['Sara', undefined]);
+    assert.deepEqual(await names({ lastName: 'Test' }), [undefined, 'Test']);
+    assert.deepEqual(await names({}), ['+21620000000', undefined]);
+  } finally { globalThis.fetch = original; }
 });
 
 test('saving an open file writes only what changed, so the answers the student just sent are kept', async () => {

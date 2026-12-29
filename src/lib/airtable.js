@@ -39,8 +39,10 @@ const CONTENT_PROXY_BASE = '/api/at-content';
 
 async function parseError(res) {
   let detail = '';
+  let refused = ''; // said by our server for a limited access, in plain words
   try {
     const body = await res.json();
+    if (body?.error?.type === 'ACCESS') refused = body.error.message;
     detail =
       body?.error?.message ||
       body?.error?.type ||
@@ -51,6 +53,7 @@ async function parseError(res) {
   } catch {
     /* ignore */
   }
+  if (refused) throw new Error(refused);
   throw new Error(
     `Airtable ${res.status} ${res.statusText}${detail ? ` — ${detail}` : ''}`
   );
@@ -1476,9 +1479,10 @@ async function createProspectRecord(fields) {
 }
 
 export async function createLeadProspect({ firstName, lastName, profile, preferences, email, phone, interestLevel, declaredAge = null }) {
-  const name = firstName.trim();
+  // A CRM lead may have only one of the two, or none: the phone then stands for the name until it is known.
   const surname = lastName.trim();
-  if (!name || !surname) throw new Error('Renseigne le prénom et le nom.');
+  const name = firstName.trim() || (surname ? '' : phone.trim());
+  if (!name && !surname) throw new Error('Renseigne le prénom, le nom ou le téléphone.');
 
   const fields = toProposalProspectFields({
     studentName: `${name} ${surname}`,
@@ -1491,6 +1495,8 @@ export async function createLeadProspect({ firstName, lastName, profile, prefere
   fields[PF.surname] = surname;
   fields[PF.situation] = ['Lead'];
   fields[PF.dateLead] = tunisToday();
+  if (!name) delete fields[PF.name];
+  if (!surname) delete fields[PF.surname];
   if (!email.trim()) delete fields[PF.email];
   if (phone.trim()) fields[PF.whatsappNumber] = phone.trim();
   if (interestLevel) fields[PF.interestLevel] = interestLevel;

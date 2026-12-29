@@ -1,4 +1,5 @@
 import { airtable, USERS_TABLE, requireUser, checkOrigin, hashPassword, publicUser, authError, sendAuthError } from '../_lib/auth.js';
+const ROLES = ['Admin', 'Editor', 'View', 'Commercial'];
 const pendingUsernames = new Set();
 
 export default async function handler(req, res, env = process.env) {
@@ -27,13 +28,13 @@ export default async function handler(req, res, env = process.env) {
     }
     if (req.method === 'PATCH') {
       const { id, role } = req.body || {};
-      if (!/^rec[A-Za-z0-9]+$/.test(id || '') || !['Admin', 'Editor', 'View'].includes(role)) throw authError(400, 'Invalid user or role.');
+      if (!/^rec[A-Za-z0-9]+$/.test(id || '') || !ROLES.includes(role)) throw authError(400, 'Invalid user or role.');
       if (id === identity.user.id && role !== 'Admin') throw authError(400, 'You cannot remove your own admin access.');
       const record = await airtable(`${USERS_TABLE}/${id}`, { method: 'PATCH', env, body: { fields: { role, is_admin: role === 'Admin' } } });
       return res.json({ user: publicUser(record) });
     }
     const { username: rawUsername, displayName: rawName, password, role = 'Editor' } = req.body || {};
-    if (!['Admin', 'Editor', 'View'].includes(role)) throw authError(400, 'Invalid role.');
+    if (!ROLES.includes(role)) throw authError(400, 'Invalid role.');
     const username = typeof rawUsername === 'string' ? rawUsername.trim().toLowerCase() : '';
     const displayName = typeof rawName === 'string' ? rawName.trim() : '';
     if (!/^[a-z0-9._-]{1,64}$/.test(username)) throw authError(400, 'Identifiant : 1 à 64 lettres, chiffres, points, tirets ou underscores.');

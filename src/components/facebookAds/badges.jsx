@@ -1,16 +1,20 @@
-import { ThumbsUpIcon, HelpCircleIcon, XCircleIcon, CheckIcon, XIcon } from '../icons.jsx';
+import { ThumbsUpIcon, HelpCircleIcon, XCircleIcon, CheckIcon, XIcon, ArchiveIcon } from '../icons.jsx';
 import { qualification } from '../../lib/facebookAds.js';
 
 export const STATUS_STYLES = {
   'Intéressé': { icon: ThumbsUpIcon, className: 'border-emerald-200 bg-emerald-50 text-emerald-800' },
   'Hésite': { icon: HelpCircleIcon, className: 'border-amber-200 bg-amber-50 text-amber-800' },
   'Non intéressé': { icon: XCircleIcon, className: 'border-red-200 bg-red-50 text-red-700' },
+  'Perdu': { icon: ArchiveIcon, className: 'border-slate-300 bg-slate-100 text-slate-700' },
 };
 
 const STATUS_FILL = {
   'Intéressé': 'bg-[#CBEBDA] text-[#17603D]',
   'Hésite': 'bg-[#FFE1A0] text-[#6B4300]',
   'Non intéressé': 'bg-[#F7D3D6] text-[#8F1F2B]',
+  'Facturé': 'bg-[#CFE6F8] text-[#0B4A78]',
+  'Payé': 'bg-[#217A50] text-white',
+  'Perdu': 'bg-[#DDE2E8] text-[#3B4754]',
 };
 
 export function StatusBadge({ status }) {

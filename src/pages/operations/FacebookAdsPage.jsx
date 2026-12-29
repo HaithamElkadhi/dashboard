@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { usePageRefreshRegistration } from '../../contexts/PageRefreshContext.jsx';
@@ -15,15 +15,17 @@ import QuickBookingModal from '../../components/bookings/QuickBookingModal.jsx';
 import StudentFileModal from '../../components/facebookAds/StudentFileModal.jsx';
 import QualificationModal from '../../components/facebookAds/QualificationModal.jsx';
 import BookingCancelDialog from '../../components/bookings/BookingCancelDialog.jsx';
+import AssignToMe from '../../components/facebookAds/AssignToMe.jsx';
 import AssignModal from '../../components/facebookAds/AssignModal.jsx';
 import ActivityForm from '../../components/facebookAds/ActivityForm.jsx';
 import LeadFields from '../../components/facebookAds/LeadFields.jsx';
 import { fetchBookings, fetchPaiements, fetchStudentsForMatching, updateBooking } from '../../lib/airtable.js';
 import { indexStudents, findExistingStudent, bookingsForLead, mainBooking, bookingStage } from '../../lib/facebookAdsMatching.js';
 import { formatBookingWhen, isInPerson } from '../../lib/bookings/mode.js';
+import SendFormModal from '../../components/operations/orientationItaly/SendFormModal.jsx';
 import DayReport from '../../components/facebookAds/DayReport.jsx';
 import { ErrorMessage, inputClass, buttonClass, primaryClass } from '../../components/prospection/controls.jsx';
-import { emptyFacebookLead, LOST_SOURCE, normalizeFacebookInput, facebookLeadError, STATUSES, conversionMissing, isStudentLead, paymentTotals, qualification, ACTIVITY_CHANNEL, leadTimeline } from '../../lib/facebookAds.js';
+import { emptyFacebookLead, LOST_SOURCE, LEAD_SOURCES, SOURCE_NAMES, sourceLabel, normalizeFacebookInput, facebookLeadError, STATUSES, CRM_STATUSES, crmStatus, hasPaid, conversionMissing, isStudentLead, paymentTotals, qualification, ACTIVITY_CHANNEL, leadTimeline } from '../../lib/facebookAds.js';
 import WhatsAppCheckModal from '../../components/facebookAds/WhatsAppCheckModal.jsx';
 import ImportModal from '../../components/facebookAds/ImportModal.jsx';
 import EmailModal from '../../components/prospection/EmailModal.jsx';
@@ -31,14 +33,26 @@ import CampaignsPanel, { smartProspectionApi } from '../../components/smartProsp
 import MyTasks, { TaskHeader } from '../../components/smartProspection/MyTasks.jsx';
 import { tunisDay, tunisNow, isRunning, agentTask, campaignSources, hasSource, pendingRecalls } from '../../lib/smartProspection.js';
 import { formatMoney } from '../../lib/format.js';
+import { pageCache } from '../../lib/pageCache.js';
 import { NEED_LABELS } from '../../lib/orientationItaly/orientationSteps.js';
 
-async function facebookAdsApi(body) {
+// Changes saved from this page. Data asked for before a change may not contain it: it is asked for again.
+let changes = 0;
+const changed = async work => { changes += 1; try { return await work(); } finally { changes += 1; } };
+async function latest(load) {
+  for (let attempt = 1; ; attempt += 1) {
+    const before = changes, result = await load();
+    if (before === changes || attempt === 3) return result;
+  }
+}
+const facebookAdsApi = body => changed(async () => {
   const response = await fetch('/api/facebook-ads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || 'Impossible d’enregistrer.');
   return result;
-}
+});
+const REFRESH_MS = 10 * 60e3; // while the page is on screen
+const UPDATING = 'Mise à jour en cours, réessayez dans quelques secondes';
 
 const NO_STATUS = '__none__';
 // The Orientation file is kept on the Students record. It opens in its own tab, so the CRM keeps its filters.
@@ -49,6 +63,9 @@ const TAB_STYLES = {
   'Intéressé': { dot: 'bg-[#217A50]', open: 'bg-[#E1F3E8] text-[#17603D] shadow-[inset_0_-4px_0_#217A50]', title: ['lead intéressé', 'leads intéressés'] },
   'Hésite': { dot: 'bg-[#EDB02B]', open: 'bg-[#FFF4DB] text-[#6B4300] shadow-[inset_0_-4px_0_#EDB02B]', title: ['lead qui hésite', 'leads qui hésitent'] },
   'Non intéressé': { dot: 'bg-[#CF4A4A]', open: 'bg-[#FBE9EA] text-[#8F1F2B] shadow-[inset_0_-4px_0_#CF4A4A]', title: ['lead non intéressé', 'leads non intéressés'] },
+  'Facturé': { dot: 'bg-[#2C7FB8]', open: 'bg-[#E3F0FA] text-[#0B4A78] shadow-[inset_0_-4px_0_#2C7FB8]', title: ['lead facturé, en attente de paiement', 'leads facturés, en attente de paiement'] },
+  'Payé': { dot: 'bg-[#0F5132]', open: 'bg-[#D5EEDF] text-[#0F5132] shadow-[inset_0_-4px_0_#0F5132]', title: ['lead qui a payé', 'leads qui ont payé'] },
+  'Perdu': { dot: 'bg-[#5B6775]', open: 'bg-[#E6EAEE] text-[#3B4754] shadow-[inset_0_-4px_0_#5B6775]', title: ['lead perdu', 'leads perdus'] },
   [NO_STATUS]: { dot: 'bg-[#AAB7CC]', open: 'bg-[#EDF1F6] text-[#23384C] shadow-[inset_0_-4px_0_#8397A9]', title: ['lead sans statut', 'leads sans statut'] },
 };
 const share = (count, total) => (total ? Math.round((count / total) * 100) : 0);
@@ -73,12 +90,13 @@ function Gauge({ label, count, total }) {
   </div>;
 }
 
-const SOURCE_NAMES = { FB01: 'Facebook Ads', STUDENTS: 'Anciens leads de Students', [LOST_SOURCE]: 'Ancienne page Prospection' };
 const sourceBadge = source => source === LOST_SOURCE ? 'border-amber-200 bg-amber-50 text-amber-800' : source === 'FB01' ? 'border-blue-200 bg-blue-50 text-blue-800' : 'border-violet-200 bg-violet-50 text-violet-800';
 
 // Share of the orientation file filled in; opens the file in a new tab. What is missing shows on hover.
-function OrientationProgress({ student, name }) {
-  if (!student?.orientation) return <span className="text-text-muted">Pas commencée</span>;
+// `start`: what a click offers while there is no file yet.
+function OrientationProgress({ student, name, start }) {
+  if (!student?.orientation) return start ? <ActionsMenu text="Pas commencée" label={`Commencer la fiche de ${name}`} triggerClass={`${cellClass} !whitespace-normal text-text-muted [&>svg]:shrink-0`} groups={start} />
+    : <span className="text-text-muted">Pas commencée</span>;
   const { percent, missing } = student.orientation;
   const [bar, text] = percent >= 80 ? ['bg-emerald-500', 'text-emerald-700'] : percent >= 40 ? ['bg-amber-500', 'text-amber-700'] : ['bg-red-500', 'text-red-600'];
   return <a href={orientationUrl(student.id)} target="_blank" rel="noopener noreferrer" className="flex w-24 items-center gap-2 rounded hover:opacity-75"
@@ -102,7 +120,7 @@ function StudentStage({ student, payments = [] }) {
 
 // Table cells changed with a click. The arrow says so.
 const cellClass = 'inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg text-left transition hover:opacity-75 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50';
-const STATUS_TONES = { 'Intéressé': 'text-emerald-700', 'Hésite': 'text-amber-700', 'Non intéressé': 'text-red-700' };
+const STATUS_TONES = { 'Intéressé': 'text-emerald-700', 'Hésite': 'text-amber-700', 'Non intéressé': 'text-red-700', 'Perdu': 'text-slate-600' };
 const BOOKING_STEPS = [['Scheduled', 'Prévu', CalendarIcon, 'text-violet-700'], ['Completed', 'Fait', CheckIcon, 'text-emerald-700'], ['No-show', 'Absent', XIcon, 'text-amber-700']];
 const stepLabel = status => ({ Completed: 'Fait', 'No-show': 'Absent' })[status];
 // "Booking" button on top: [stage, label, title of the filtered list, hint, icon, tone].
@@ -164,7 +182,7 @@ function AddedEntry({ lead }) {
   return <li className="relative">
     <span className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-brand ring-2 ring-surface" aria-hidden="true" />
     <p className="font-medium text-text-strong">Lead ajouté{lead.registeredBy ? ` par ${lead.registeredBy}` : ''}</p>
-    <p className="text-xs text-text-muted">{displayDate(lead.createdAt)}{lead.source ? ' · ' + lead.source : ''}</p>
+    <p className="text-xs text-text-muted">{displayDate(lead.createdAt)}{lead.source ? ' · ' + (LEAD_SOURCES[lead.source] || lead.source) : ''}</p>
   </li>;
 }
 
@@ -209,7 +227,13 @@ function countSources(leads) {
 
 export default function FacebookAdsPage() {
   const { canWrite, user } = useAuth();
-  const [leads, setLeads] = useState([]), [loading, setLoading] = useState(true), [error, setError] = useState(''), [lastUpdated, setLastUpdated] = useState(null);
+  // The server only sends a Commercial their own leads: "Leads" and "Mes leads" are the same list.
+  const commercial = !!user?.isCommercial;
+  const [assignToMe, setAssignToMe] = useState(false); // a Commercial adding a lead: keep it for themselves?
+  // Shown at once after a refresh, then replaced by the current data.
+  const [cache] = useState(() => pageCache('crm', user));
+  const [cached] = useState(() => Object.fromEntries(['leads', 'campaigns', 'bookings', 'students', 'payments'].map(name => [name, cache.read(name)])));
+  const [leads, setLeads] = useState(cached.leads?.data || []), [loading, setLoading] = useState(true), [error, setError] = useState(''), [lastUpdated, setLastUpdated] = useState(cached.leads ? new Date(cached.leads.at) : null);
   const [form, setForm] = useState(emptyFacebookLead), [saving, setSaving] = useState(false), [formError, setFormError] = useState(''), [adding, setAdding] = useState(false), [showReport, setShowReport] = useState(false), [viewingHistory, setViewingHistory] = useState(null), [addingActivity, setAddingActivity] = useState(false), [whatsappFor, setWhatsappFor] = useState(null), [giving, setGiving] = useState(null);
   const [query, setQuery] = useState(''), [statusTab, setStatusTab] = useState('all');
   const [bookedFilter, setBookedFilter] = useState('all'), [convertedFilter, setConvertedFilter] = useState('all');
@@ -218,12 +242,12 @@ export default function FacebookAdsPage() {
   const [contacting, setContacting] = useState(null), [notice, setNotice] = useState('');
   const [booking, setBooking] = useState(null), [booked, setBooked] = useState(null);
   // Window creating the Students record of a lead ({ lead, invoice, student }), then what it did.
-  const [fileFor, setFileFor] = useState(null), [done, setDone] = useState(null);
+  const [fileFor, setFileFor] = useState(null), [done, setDone] = useState(null), [sendingForm, setSendingForm] = useState(null);
   const [documentsOpen, setDocumentsOpen] = useState(false);
   // Changes made straight in the table: the lead being qualified, the booking to cancel, the rows being saved.
   const [qualifying, setQualifying] = useState(null), [cancelling, setCancelling] = useState(null), [savingRows, setSavingRows] = useState(() => new Set());
   const [emailFor, setEmailFor] = useState(null), [importing, setImporting] = useState(false);
-  const [campaigns, setCampaigns] = useState([]), [view, setView] = useState('leads'); // 'leads' | 'campaigns' | 'session'
+  const [campaigns, setCampaigns] = useState(cached.campaigns?.data || []), [view, setView] = useState('leads'); // 'leads' | 'campaigns' | 'session'
   // Manual assignment (admin): selected lead ids, the "Assigné à" filter and the target agent.
   const [selected, setSelected] = useState(() => new Set()), [assignedFilter, setAssignedFilter] = useState('all'), [assignTo, setAssignTo] = useState(''), [assigning, setAssigning] = useState(false);
   // ?source=LOST2026 (old /operations/prospection links) preselects the source filter.
@@ -239,8 +263,11 @@ export default function FacebookAdsPage() {
   const refresh = useCallback(async signal => {
     setLoading(true); setError('');
     try {
-      const response = await fetch('/api/facebook-ads', { signal }); const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Impossible de charger les leads.');
+      const result = await latest(async () => {
+        const response = await fetch('/api/facebook-ads', { signal }), body = await response.json();
+        if (!response.ok) throw new Error(body.error || 'Impossible de charger les leads.');
+        return body;
+      });
       setLeads(result.leads); setLastUpdated(new Date());
     } catch (err) { if (!signal?.aborted) setError(err.message); }
     finally { if (!signal?.aborted) setLoading(false); }
@@ -256,13 +283,16 @@ export default function FacebookAdsPage() {
   useEffect(() => { loadCampaigns(); }, [loadCampaigns]);
 
   // Bookings and Students, to show who is booked and who already exists as a student.
-  const [bookings, setBookings] = useState([]), [bookingsLoaded, setBookingsLoaded] = useState(false), [students, setStudents] = useState([]), [studentsLoaded, setStudentsLoaded] = useState(false);
-  const [payments, setPayments] = useState([]), [paymentsLoaded, setPaymentsLoaded] = useState(false);
+  const [bookings, setBookings] = useState(cached.bookings?.data || []), [bookingsLoaded, setBookingsLoaded] = useState(!!cached.bookings), [students, setStudents] = useState(cached.students?.data || []), [studentsLoaded, setStudentsLoaded] = useState(!!cached.students);
+  const [payments, setPayments] = useState(cached.payments?.data || []), [paymentsLoaded, setPaymentsLoaded] = useState(!!cached.payments);
+  // The cache is only for reading: a file or an invoice waits for the current data, so that nobody is created twice.
+  const [matchesCurrent, setMatchesCurrent] = useState(false);
   const loadMatches = useCallback(async () => {
-    const [nextBookings, nextStudents, nextPayments] = await Promise.all([fetchBookings().catch(() => null), fetchStudentsForMatching().catch(() => null), fetchPaiements().catch(() => null)]);
+    const [nextBookings, nextStudents, nextPayments] = await latest(() => Promise.all([fetchBookings().catch(() => null), fetchStudentsForMatching().catch(() => null), fetchPaiements().catch(() => null)]));
     if (nextPayments) { setPayments(nextPayments); setPaymentsLoaded(true); }
     if (nextBookings) { setBookings(nextBookings); setBookingsLoaded(true); }
     if (nextStudents) { setStudents(nextStudents); setStudentsLoaded(true); }
+    if (nextBookings && nextStudents) setMatchesCurrent(true);
   }, []);
   useEffect(() => {
     loadMatches();
@@ -272,6 +302,13 @@ export default function FacebookAdsPage() {
     return () => { window.removeEventListener('bookings-changed', reload); window.removeEventListener('students-changed', reload); };
   }, [loadMatches]);
   const refreshSession = useCallback(() => { refresh(); loadCampaigns(); loadMatches(); }, [refresh, loadCampaigns, loadMatches]);
+  // Kept for the next refresh, with the changes made here since.
+  const savedAt = lastUpdated?.getTime();
+  useEffect(() => { if (savedAt) cache.write('leads', leads, savedAt); }, [cache, leads, savedAt]);
+  useEffect(() => { if (savedAt && campaigns.length) cache.write('campaigns', campaigns, savedAt); }, [cache, campaigns, savedAt]);
+  useEffect(() => { if (matchesCurrent) cache.write('bookings', bookings, Date.now()); }, [cache, bookings, matchesCurrent]);
+  useEffect(() => { if (matchesCurrent) cache.write('students', students, Date.now()); }, [cache, students, matchesCurrent]);
+  useEffect(() => { if (paymentsLoaded && matchesCurrent) cache.write('payments', payments, Date.now()); }, [cache, payments, paymentsLoaded, matchesCurrent]);
   const studentIndex = useMemo(() => indexStudents(students), [students]);
   const existsText = ({ student, by }) => `Existe déjà dans Students : ${student.fullName || 'fiche sans nom'} (${by === 'phone' ? 'même téléphone' : 'même nom et prénom'})`;
   // The Students record of this lead: the one it was linked to, else the same person.
@@ -303,6 +340,15 @@ export default function FacebookAdsPage() {
   }, [studentIndex, bookings]);
   const refreshAll = useCallback(() => { refresh(); loadMatches(); }, [refresh, loadMatches]);
   usePageRefreshRegistration({ lastUpdated, refresh: refreshAll, loading });
+  // Other people write too: update every 10 minutes while the page is on screen, and when coming back to it after that long.
+  const updatedAt = useRef(0);
+  updatedAt.current = loading ? Date.now() : Math.max(updatedAt.current, lastUpdated?.getTime() || 0);
+  useEffect(() => {
+    const update = () => { if (document.visibilityState === 'visible' && Date.now() - updatedAt.current >= REFRESH_MS) { updatedAt.current = Date.now(); refreshSession(); } };
+    const clock = setInterval(update, 60000);
+    document.addEventListener('visibilitychange', update);
+    return () => { clearInterval(clock); document.removeEventListener('visibilitychange', update); };
+  }, [refreshSession]);
   // ?lead=<id> (links from the Home activity block) opens that lead's history.
   const requestedLead = params.get('lead');
   useEffect(() => {
@@ -315,15 +361,18 @@ export default function FacebookAdsPage() {
     event.preventDefault();
     if (saving) return;
     const lead = normalizeFacebookInput(form);
-    const invalid = facebookLeadError(lead);
+    // Never guessed: an empty source would be saved as FB01.
+    const invalid = form.source ? facebookLeadError(lead) : 'Choisissez la source.';
     if (invalid) { setFormError(invalid); return; }
     setSaving(true); setFormError(''); setNotice('');
     try {
-      const result = await facebookAdsApi({ action: 'create', lead: form });
-      setLeads(previous => [{ ...result.lead, history: [] }, ...previous]);
+      const result = await facebookAdsApi({ action: 'create', lead: form, ...(commercial ? { assignToMe } : {}) });
+      const listed = !commercial || assignToMe;
+      if (listed) setLeads(previous => [{ ...result.lead, history: [] }, ...previous]);
       setForm(emptyFacebookLead());
       setAdding(false);
-      setNotice(`${result.lead.phone} enregistré.`);
+      setNotice(!commercial ? `${result.lead.phone} enregistré.` : listed ? `Lead ajouté : ${result.lead.phone} vous est assigné.`
+        : `Lead ajouté dans le CRM : ${result.lead.phone}. Il ne s’affiche pas chez vous, car il ne vous est pas assigné.`);
     } catch (err) { setFormError(err.message); } finally { setSaving(false); }
   }
 
@@ -349,9 +398,9 @@ export default function FacebookAdsPage() {
   };
   // Record found by name only: could be somebody else, so the window asks to check before using it.
   const isSameNameOnly = lead => { const student = studentOf(lead); return !!student && student.id !== lead.convertedStudentId && findExistingStudent(lead, studentIndex)?.by !== 'phone'; };
-  const openFile = (lead, invoice) => { setNotice(''); setError(''); setBooked(null); setDone(null); setFileFor({ lead, invoice, student: studentOf(lead), sameNameOnly: isSameNameOnly(lead) });
+  const openFile = (lead, invoice, send = false) => { setNotice(''); setError(''); setBooked(null); setDone(null); setFileFor({ lead, invoice, send, student: studentOf(lead), sameNameOnly: isSameNameOnly(lead) });
   };
-  const keepLead = lead => setLeads(previous => previous.map(item => item.id === lead.id ? { ...item, ...lead, history: item.history } : item));
+  const keepLead = lead => { changes += 1; setLeads(previous => previous.map(item => item.id === lead.id ? { ...item, ...lead, history: item.history } : item)); };
   const openHistory = lead => { setAddingActivity(false); setViewingHistory(lead); };
   const viewedLead = viewingHistory && (leads.find(item => item.id === viewingHistory.id) || viewingHistory);
   // The Students record exists: remember it on the CRM lead and give it the bookings taken before. Never throws.
@@ -368,8 +417,9 @@ export default function FacebookAdsPage() {
     }
     if (problems.length) setError(`Fiche Students créée, mais ${problems.join(' et ')}.`);
   }
-  function finishFile({ id, name, payment }) {
+  function finishFile({ id, name, email, phone, payment }) {
     setDone({ id, name, paymentId: payment?.id }); setFileFor(null);
+    if (fileFor?.send) { setSendingForm({ prospectRecordId: id, studentName: name, email, phone }); loadMatches(); return; }
     // The browser may block this tab when saving took long: the message above the table has the link too.
     if (!payment) window.open(orientationUrl(id), '_blank', 'noopener');
     loadMatches();
@@ -380,16 +430,25 @@ export default function FacebookAdsPage() {
     try { setNotice(await work()); } catch (err) { setError(`${label(lead)} : ${err.message || 'modification non enregistrée.'}`); }
     finally { setSavingRows(previous => { const next = new Set(previous); next.delete(lead.id); return next; }); }
   }
-  const changeStatus = (lead, status) => status !== (lead.status || '') && saveRow(lead, async () => {
+  // `text`: what to say when the CRM shows another status than the saved one ("Facturé").
+  const changeStatus = (lead, status, text = status) => status !== (lead.status || '') && saveRow(lead, async () => {
     keepLead((await facebookAdsApi({ action: 'quick', id: lead.id, changes: { status } })).lead);
-    return `${label(lead)} : ${status || 'statut retiré'}.`;
+    return `${label(lead)} : ${text || 'statut retiré'}.`;
   });
   const changeBooking = (lead, item, bookingStatus, text) => bookingStatus !== item.bookingStatus && saveRow(lead, async () => {
-    await updateBooking(item.id, { bookingStatus });
+    await changed(() => updateBooking(item.id, { bookingStatus }));
     setBookings(previous => previous.map(row => (row.id === item.id ? { ...row, bookingStatus } : row)));
     return `Booking de ${label(lead)} : ${text.toLowerCase()}.`;
   });
-  const statusActions = lead => [
+  // Invoiced: the invoice decides, only "Perdu" can be chosen, and undone.
+  const statusActions = lead => flags.get(lead.id)?.status === 'Perdu' && flags.get(lead.id).why ? [
+    [{ key: 'lost', label: 'Perdu', hint: `Automatique : ${flags.get(lead.id).why}`, icon: STATUS_STYLES.Perdu.icon, tone: STATUS_TONES.Perdu, current: true }],
+    ...(qualification(lead) === 'unqualified' ? [[{ key: 'qualify', label: 'Changer la qualification', icon: PencilIcon, tone: 'text-sky-700', onSelect: () => setQualifying(lead) }]]
+      : commercial ? [] : [[{ key: 'student', label: 'Ouvrir dans Students', hint: 'Pour changer « Lost »', icon: ExternalLinkIcon, tone: 'text-sky-700', href: `/prospects?open=${studentIdOf(lead)}` }]]),
+  ] : flags.get(lead.id)?.invoiced ? [[
+    { key: 'invoiced', label: 'Facturé', hint: 'Passe en Payé au premier paiement', icon: ReceiptIcon, tone: 'text-sky-700', current: lead.status !== 'Perdu', onSelect: () => { if (lead.status === 'Perdu') changeStatus(lead, 'Intéressé', 'Facturé'); } },
+    { key: 'Perdu', label: 'Perdu', hint: 'A abandonné', icon: STATUS_STYLES.Perdu.icon, tone: STATUS_TONES.Perdu, current: lead.status === 'Perdu', onSelect: () => changeStatus(lead, 'Perdu') },
+  ]] : [
     STATUSES.map(status => ({ key: status, label: status, icon: STATUS_STYLES[status].icon, tone: STATUS_TONES[status], current: lead.status === status, onSelect: () => changeStatus(lead, status) })),
     ...(lead.status ? [[{ key: 'none', label: 'Retirer le statut', icon: XIcon, tone: 'text-text-muted', onSelect: () => changeStatus(lead, '') }]] : []),
   ];
@@ -401,14 +460,22 @@ export default function FacebookAdsPage() {
         { key: 'cancel', label: cancelled ? 'Annulé' : 'Annuler le booking', icon: XIcon, tone: 'text-red-700', current: cancelled, onSelect: () => { if (!cancelled) setCancelling({ lead, item }); } },
       ],
       [
-        { key: 'open', label: 'Ouvrir le booking', hint: formatBookingWhen(item), icon: ExternalLinkIcon, tone: 'text-sky-700', href: `/bookings?booking=${item.id}` },
+        ...(commercial ? [] : [{ key: 'open', label: 'Ouvrir le booking', hint: formatBookingWhen(item), icon: ExternalLinkIcon, tone: 'text-sky-700', href: `/bookings?booking=${item.id}` }]),
         { key: 'new', label: 'Nouveau booking', icon: PlusIcon, tone: 'text-violet-700', onSelect: () => openBooking(lead) },
       ],
     ];
   };
+  // "Pas commencée": the student fills in the form, or the team does. Both create the file, after a check of the information.
+  const startActions = lead => {
+    const hint = matchesCurrent ? '' : UPDATING;
+    return [[
+      { key: 'send', label: 'Envoyer le formulaire', hint: hint || 'Son lien personnel, par mail ou WhatsApp', icon: MailIcon, tone: 'text-sky-700', disabled: !!hint, onSelect: () => openFile(lead, false, true) },
+      { key: 'open', label: 'Ouvrir le formulaire', hint: hint || 'Pour le remplir vous-même', icon: FileTextIcon, tone: 'text-indigo-700', disabled: !!hint, onSelect: () => openFile(lead, false) },
+    ]];
+  };
   // Same "Actions" list as in Students, for one row of the table.
   const rowActions = lead => {
-    const studentId = studentIdOf(lead), invoiceHint = invoiceBlocked(lead), loadingHint = studentId || studentsLoaded ? '' : 'Students pas encore chargés';
+    const studentId = studentIdOf(lead), invoiceHint = matchesCurrent ? invoiceBlocked(lead) : UPDATING, loadingHint = studentId || matchesCurrent ? '' : UPDATING;
     return [
       [
         { key: 'contact', label: 'Contacter', icon: PhoneIcon, tone: 'text-teal-700', onSelect: () => { setNotice(''); setContacting(lead); } },
@@ -422,13 +489,13 @@ export default function FacebookAdsPage() {
         ...(user?.isAdmin ? [{ key: 'assign', label: 'Assigner', icon: UsersIcon, tone: 'text-violet-700', hint: lead.assignedTo ? `À ${lead.assignedTo}` : '', onSelect: () => { setNotice(''); setGiving(lead); } }] : []),
         { key: 'edit', label: 'Modifier', icon: PencilIcon, tone: 'text-sky-700', onSelect: () => openEdit(lead) },
       ],
-      [{ key: 'delete', label: 'Supprimer', icon: TrashIcon, tone: 'text-red-700', danger: true, onSelect: () => { setModalError(''); setDeleting(lead); } }],
+      ...(commercial ? [] : [[{ key: 'delete', label: 'Supprimer', icon: TrashIcon, tone: 'text-red-700', danger: true, onSelect: () => { setModalError(''); setDeleting(lead); } }]]),
     ];
   };
   // The lead window: read, correct and complete everything known about this person.
-  const openEdit = lead => { setNotice(''); setEditing({ lead, studentId: studentIdOf(lead), doubt: isSameNameOnly(lead) }); };
+  const openEdit = lead => { setNotice(''); setEditing({ lead, studentId: studentIdOf(lead), doubt: isSameNameOnly(lead), autoStatus: flags.get(lead.id) }); };
   // Why a lead, with what is typed in its window, cannot have its own Students record.
-  const fileBlocked = draft => (studentsLoaded ? draftProblem(draft, false) : 'Students pas encore chargés');
+  const fileBlocked = draft => (matchesCurrent ? draftProblem(draft, false) : UPDATING);
   const label = lead => [lead.firstName, lead.lastName].filter(Boolean).join(' ') || lead.phone;
   // Same booking form as the Bookings page, pre-filled from the CRM lead and linked to its Students record,
   // when there is one; booking never creates a Students record.
@@ -450,8 +517,15 @@ export default function FacebookAdsPage() {
   // Booked = has at least one booking that is not cancelled; converted = has an invoice, or Prospect and further in Students.
   const flags = useMemo(() => new Map(leads.map(lead => {
     const match = matchOf(lead);
-    return [lead.id, { booked: match.bookings.some(booking => booking.bookingStatus !== 'Cancelled'), converted: hasInvoice(lead) }];
+    // Found by name only: could be somebody else, so no automatic status.
+    const converted = hasInvoice(lead), invoiced = converted && !isSameNameOnly(lead);
+    const lostInStudents = !isSameNameOnly(lead) && !!studentOf(lead)?.situations.includes('Lost');
+    const shown = crmStatus(lead, { invoiced, paid: invoiced && hasPaid(paymentsByStudent.get(studentIdOf(lead))), lostInStudents });
+    return [lead.id, { booked: match.bookings.some(booking => booking.bookingStatus !== 'Cancelled'), converted, invoiced, ...shown }];
   })), [leads, matchOf, students, paymentsByStudent]);
+  const shownStatus = lead => flags.get(lead.id)?.status || '';
+  // Lost leads leave the calls and the recalls.
+  const callLeads = useMemo(() => leads.map(lead => ({ ...lead, lost: flags.get(lead.id)?.status === 'Perdu' })), [leads, flags]);
   // Running campaigns that include the signed-in user; the session works on the first one.
   const myCampaigns = useMemo(() => campaigns.filter(campaign => isRunning(campaign) && campaign.agents.some(agent => agent.id === user?.id)), [campaigns, user]);
   // Leads with a booking that is not cancelled → their latest booking. Smart Prospection keeps them out of the queue and says why.
@@ -472,7 +546,7 @@ export default function FacebookAdsPage() {
     return () => clearInterval(reload);
   }, [view, refreshSession]);
   // "Rappels": every recall still to make, late ones included.
-  const recalls = useMemo(() => pendingRecalls(leads, tunisNow()), [leads, minute]); // eslint-disable-line react-hooks/exhaustive-deps
+  const recalls = useMemo(() => pendingRecalls(callLeads, tunisNow()), [callLeads, minute]); // eslint-disable-line react-hooks/exhaustive-deps
   // Lead id → stage and date of its booking, the one shown in the table.
   const stages = useMemo(() => new Map(leads.flatMap(lead => {
     const { bookings: found } = matchOf(lead);
@@ -482,24 +556,24 @@ export default function FacebookAdsPage() {
   const quickStage = BOOKING_STAGES.find(([id]) => id === quick);
   const lateCount = [...recalls.values()].filter(item => item.late).length;
   // My tasks, each with my students and my goals; opening one shows the CRM table with these students only.
-  const myTasks = useMemo(() => myCampaigns.map(campaign => agentTask(campaign, { id: user?.id, name: user?.displayName }, leads, { booked: bookedIds, now: tunisNow(), nowMs: Date.now() })),
-    [myCampaigns, leads, user, bookedIds, minute]); // eslint-disable-line react-hooks/exhaustive-deps
+  const myTasks = useMemo(() => myCampaigns.map(campaign => agentTask(campaign, { id: user?.id, name: user?.displayName }, callLeads, { booked: bookedIds, now: tunisNow(), nowMs: Date.now() })),
+    [myCampaigns, callLeads, user, bookedIds, minute]); // eslint-disable-line react-hooks/exhaustive-deps
   const task = (view === 'session' && myTasks.find(item => item.campaign.id === openTaskId)) || null;
-  const myLeads = useMemo(() => leads.filter(lead => user?.id && lead.assignedToId === user.id), [leads, user]);
-  const mine = mineOnly && !task;
+  const myLeads = useMemo(() => leads.filter(lead => commercial || (user?.id && lead.assignedToId === user.id)), [leads, user, commercial]);
+  const mine = (mineOnly || commercial) && !task;
   const scope = task ? task.leads : mine ? myLeads : leads;
   const scopeSources = task || mine ? countSources(scope) : sources;
   const bySource = useMemo(() => sourceFilter === 'all' ? scope : scope.filter(lead => lead.source === sourceFilter), [scope, sourceFilter]);
   const statusTabs = useMemo(() => {
     const leads = bySource;
-    const count = id => leads.filter(lead => (id === NO_STATUS ? !STATUSES.includes(lead.status) : lead.status === id)).length;
+    const count = id => leads.filter(lead => shownStatus(lead) === (id === NO_STATUS ? '' : id)).length;
     return [{ id: 'all', label: 'Tous', count: leads.length },
-      ...STATUSES.map(id => ({ id, label: id, count: count(id) })),
+      ...CRM_STATUSES.map(id => ({ id, label: id, count: count(id) })),
       { id: NO_STATUS, label: 'Sans statut', count: count(NO_STATUS) }];
-  }, [bySource]);
+  }, [bySource, flags]); // eslint-disable-line react-hooks/exhaustive-deps
   // "À facturer": booked, qualified and interested leads without an invoice yet.
   const waitingIds = useMemo(() => new Set(leads.filter(lead => !invoiceBlocked(lead)).map(lead => lead.id)), [leads, matchOf, students, bookingsLoaded, studentsLoaded]);
-  const tabLeads = useMemo(() => bySource.filter(lead => statusTab === 'all' || (statusTab === NO_STATUS ? !STATUSES.includes(lead.status) : lead.status === statusTab)), [bySource, statusTab]);
+  const tabLeads = useMemo(() => bySource.filter(lead => statusTab === 'all' || shownStatus(lead) === (statusTab === NO_STATUS ? '' : statusTab)), [bySource, statusTab, flags]); // eslint-disable-line react-hooks/exhaustive-deps
   const matching = useMemo(() => {
     const q = query.trim().toLowerCase();
     // Phone matching ignores spaces and separators: "88888 8888", "888888888" and "88-888-8888" all match.
@@ -540,7 +614,7 @@ export default function FacebookAdsPage() {
     else if (toMine !== mineOnly) { clearFilters(); setSortBy('created'); }
     setMineOnly(toMine); setNotice(''); setView(toMine ? 'leads' : id);
   };
-  const openTab = view === 'leads' && mineOnly ? 'mine' : view;
+  const openTab = view === 'leads' && (mineOnly || commercial) ? 'mine' : view;
   const filteredLate = filtered.filter(lead => recalls.get(lead.id)?.late).length;
   const quickOn = id => quick === id && view === 'leads';
   const toggleQuick = id => {
@@ -597,12 +671,12 @@ export default function FacebookAdsPage() {
   const doneNotice = done && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{done.paymentId
     ? <>Facture créée. {done.name} est maintenant Prospect, en attente de paiement. <Link to={`/finance/paiements/${done.paymentId}/document`} className="font-medium underline">Voir la facture</Link></>
     : <>Dossier de {done.name} prêt.</>}
-    {' · '}<Link to={`/prospects?open=${done.id}`} className="font-medium underline">Voir la fiche</Link>{' · '}<a href={orientationUrl(done.id)} target="_blank" rel="noopener noreferrer" className="font-medium underline">Ouvrir l’orientation</a></p>;
+    {!commercial && <>{' · '}<Link to={`/prospects?open=${done.id}`} className="font-medium underline">Voir la fiche</Link></>}{' · '}<a href={orientationUrl(done.id)} target="_blank" rel="noopener noreferrer" className="font-medium underline">Ouvrir l’orientation</a></p>;
 
   return <div className="mx-auto max-w-[1500px] space-y-5 px-4 py-5 sm:px-6">
     <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b border-border">
       <div role="tablist" aria-label="Vue du CRM" className="-mb-px flex flex-wrap gap-x-6">
-        {[['leads', 'Leads', 0, true], ['campaigns', 'Tasks', campaigns.length, user?.isAdmin], ['mine', 'Mes leads', myLeads.length, true], ['session', 'Ma prospection', myCampaigns.length, canWrite && myTasks.length > 0]]
+        {[['leads', 'Leads', 0, !commercial], ['campaigns', 'Tasks', campaigns.length, user?.isAdmin], ['mine', 'Mes leads', myLeads.length, true], ['session', 'Ma prospection', myCampaigns.length, canWrite && myTasks.length > 0]]
           .filter(([, , , shown]) => shown).map(([id, text, count]) => <button key={id} type="button" role="tab" aria-selected={openTab === id} onClick={() => openView(id)}
             className={`inline-flex min-h-11 items-center gap-2 border-b-[3px] pb-2 pt-1 text-base transition ${openTab === id ? 'border-[#06284A] font-semibold text-[#06284A]' : 'border-transparent font-medium text-text-muted hover:text-text-strong'}`}>
             {text}{count > 0 && <span className="rounded-md bg-[#DCE5ED] px-1.5 py-0.5 text-xs font-semibold text-text-strong">{count}</span>}</button>)}
@@ -625,20 +699,20 @@ export default function FacebookAdsPage() {
           { key: 'documents', label: 'Documents requis', hint: 'Liste par diplôme, en PDF ou par mail', icon: FileTextIcon, tone: 'text-indigo-700', onSelect: () => setDocumentsOpen(true) },
         ]]} />
         {canWrite && <button type="button" className={buttonClass} onClick={() => { setNotice(''); setImporting(true); }}>Importer Excel</button>}
-        {canWrite && <button type="button" className={`${primaryClass} !bg-[#06284A] hover:!bg-[#0D3B69]`} onClick={() => { setForm(emptyFacebookLead()); setFormError(''); setAdding(true); }}>Ajouter un lead</button>}
+        {canWrite && <button type="button" className={`${primaryClass} !bg-[#06284A] hover:!bg-[#0D3B69]`} onClick={() => { setForm({ ...emptyFacebookLead(), source: '' }); setFormError(''); setNotice(''); setAssignToMe(false); setAdding(true); }}>Ajouter un lead</button>}
       </div>
     </div>
 
     {view === 'session' && !task && myTasks.length ? <MyTasks tasks={myTasks} onOpen={openTask} />
-    : view === 'campaigns' && user?.isAdmin ? <CampaignsPanel campaigns={campaigns} leads={leads} sources={sources} booked={bookedIds}
+    : view === 'campaigns' && user?.isAdmin ? <CampaignsPanel campaigns={campaigns} leads={callLeads} sources={sources} booked={bookedIds}
       onChanged={() => { loadCampaigns(); refresh(); }} /> : <>
     {task && <TaskHeader task={task} onBack={() => openTask('')} />}
 
-    <div role="tablist" aria-label="Filtrer par statut" className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border md:grid-cols-5">
+    <div role="tablist" aria-label="Filtrer par statut" className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-4 xl:grid-cols-8">
       {statusTabs.map(tab => {
         const style = TAB_STYLES[tab.id], open = !quick && statusTab === tab.id;
         return <button key={tab.id} type="button" role="tab" aria-selected={open} onClick={() => { setQuick(''); if (['recall', 'booking'].includes(sortBy)) setSortBy('created'); setStatusTab(tab.id); }}
-          className={`px-4 py-3 text-left transition focus-visible:relative focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand ${tab.id === 'all' ? 'col-span-2 md:col-span-1' : ''} ${open ? style.open : 'bg-surface text-text-strong hover:bg-canvas'}`}>
+          className={`px-3.5 py-3 text-left transition focus-visible:relative focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand ${open ? style.open : 'bg-surface text-text-strong hover:bg-canvas'}`}>
           <span className={`flex items-center gap-2 text-sm ${open ? 'font-semibold' : 'font-medium'}`}><span className={`h-2.5 w-2.5 rounded-[3px] ${style.dot}`} aria-hidden="true" />{tab.label}</span>
           <span className="mt-1 flex items-baseline gap-2"><b className="text-2xl font-semibold leading-tight text-[#06284A]">{tab.count}</b>
             {tab.id !== 'all' && <span className="text-xs font-normal text-text-muted">{share(tab.count, bySource.length)} %</span>}</span>
@@ -654,7 +728,7 @@ export default function FacebookAdsPage() {
       {(!task || scopeSources.length > 1) && <FilterSelect label="Filtrer par source" value={sourceFilter} onChange={setSourceFilter}>
         <option value="all">Source : toutes</option>
         {sourceFilter !== 'all' && !scopeSources.some(([id]) => id === sourceFilter) && <option value={sourceFilter}>{sourceFilter} (0)</option>}
-        {scopeSources.map(([id, count]) => <option key={id} value={id}>{SOURCE_NAMES[id] ? `${id} – ${SOURCE_NAMES[id]}` : id} ({count})</option>)}
+        {scopeSources.map(([id, count]) => <option key={id} value={id}>{sourceLabel(id)} ({count})</option>)}
       </FilterSelect>}
       <FilterSelect label="Filtrer par qualification" value={qualificationFilter} onChange={setQualificationFilter}>
         <option value="all">Qualification : toutes</option><option value="qualified">Qualifié</option><option value="unqualified">Non qualifié</option><option value="incomplete">À qualifier</option>
@@ -679,9 +753,9 @@ export default function FacebookAdsPage() {
     <ErrorMessage>{error}</ErrorMessage>
     {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
     {doneNotice}
-    {booked && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Booking créé pour {booked.studentName || 'ce lead'}. <Link to={`/bookings?booking=${booked.id}`} className="font-medium underline">Voir le booking</Link></p>}
+    {booked && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Booking créé pour {booked.studentName || 'ce lead'}. {!commercial && <Link to={`/bookings?booking=${booked.id}`} className="font-medium underline">Voir le booking</Link>}</p>}
     <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-2">
-      <h2 className="text-xl font-semibold text-[#06284A]">{filtered.length} {quick === 'recall' ? `${filtered.length > 1 ? 'rappels' : 'rappel'} à faire${filteredLate ? `, dont ${filteredLate} en retard` : ''}` : quickStage ? `${filtered.length > 1 ? 'leads' : 'lead'} · booking ${quickStage[2]}` : quick ? (filtered.length > 1 ? 'leads à facturer' : 'lead à facturer') : TAB_STYLES[statusTab].title[filtered.length > 1 ? 1 : 0]}{loading && <span className="ml-3 text-sm font-normal text-text-muted">Chargement…</span>}</h2>
+      <h2 className="text-xl font-semibold text-[#06284A]">{filtered.length} {quick === 'recall' ? `${filtered.length > 1 ? 'rappels' : 'rappel'} à faire${filteredLate ? `, dont ${filteredLate} en retard` : ''}` : quickStage ? `${filtered.length > 1 ? 'leads' : 'lead'} · booking ${quickStage[2]}` : quick ? (filtered.length > 1 ? 'leads à facturer' : 'lead à facturer') : TAB_STYLES[statusTab].title[filtered.length > 1 ? 1 : 0]}{loading && <span className="ml-3 text-sm font-normal text-text-muted">{leads.length ? 'Mise à jour…' : 'Chargement…'}</span>}</h2>
       <dl className="flex flex-wrap gap-x-8 gap-y-1"><Gauge label="Bookés" count={listed.booked} total={filtered.length} /><Gauge label="Facturés" count={listed.converted} total={filtered.length} /></dl>
     </div>
     {user?.isAdmin && selected.size > 0 && <div role="region" aria-label="Assignation" className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-brand/30 bg-brand/5 p-3">
@@ -698,7 +772,7 @@ export default function FacebookAdsPage() {
       <button type="button" className={buttonClass} disabled={assigning} onClick={() => assignSelected(null)}>Retirer de la task</button>
       <button type="button" className={`${buttonClass} ml-auto`} onClick={() => setSelected(new Set())}>Désélectionner</button>
     </div>}
-    {!loading && !filtered.length ? <p className="rounded-xl border border-border bg-surface p-8 text-center text-text-muted">{task && !scope.length ? 'Aucun étudiant de cette task ne vous est encore attribué. L’admin peut en ajouter dans l’onglet Tasks.' : !leads.length ? 'Aucun lead pour l’instant.' : mine && !myLeads.length ? 'Aucun lead ne vous est assigné pour l’instant.' : quick === 'recall' && !listRecalls.length ? 'Aucun rappel à faire.' : quickStage && !listStage(quick) ? `Aucun booking ${quickStage[2]}.` : quick === 'invoice' && !listWaiting ? 'Aucun lead à facturer : il faut être booké, qualifié et intéressé.' : query.trim() || qualificationFilter !== 'all' || bookedFilter !== 'all' || convertedFilter !== 'all' || activityRange !== 'all' ? 'Aucun lead ne correspond à la recherche ou aux filtres.' : 'Aucun lead dans cet onglet.'}</p> :
+    {!loading && !filtered.length ? <p className="rounded-xl border border-border bg-surface p-8 text-center text-text-muted">{task && !scope.length ? 'Aucun étudiant de cette task ne vous est encore attribué. L’admin peut en ajouter dans l’onglet Tasks.' : !leads.length && !commercial ? 'Aucun lead pour l’instant.' : mine && !myLeads.length ? 'Aucun lead ne vous est assigné pour l’instant.' : quick === 'recall' && !listRecalls.length ? 'Aucun rappel à faire.' : quickStage && !listStage(quick) ? `Aucun booking ${quickStage[2]}.` : quick === 'invoice' && !listWaiting ? 'Aucun lead à facturer : il faut être booké, qualifié et intéressé.' : query.trim() || qualificationFilter !== 'all' || bookedFilter !== 'all' || convertedFilter !== 'all' || activityRange !== 'all' ? 'Aucun lead ne correspond à la recherche ou aux filtres.' : 'Aucun lead dans cet onglet.'}</p> :
       <div className="overflow-x-auto rounded-xl border border-border bg-surface">
         <table className="w-full min-w-[1020px] text-left text-sm">
           <thead className="bg-surface text-sm text-text-strong"><tr>
@@ -711,7 +785,7 @@ export default function FacebookAdsPage() {
           <tbody className="divide-y divide-border">
             {pagination.pageItems.map(lead => <tr key={lead.id} aria-busy={savingRows.has(lead.id)} className={`${selected.has(lead.id) ? 'bg-brand/5' : ''} ${savingRows.has(lead.id) ? 'opacity-60' : ''}`}>
               {user?.isAdmin && <td className="px-2.5 py-3"><input type="checkbox" aria-label={`Sélectionner ${label(lead)}`} checked={selected.has(lead.id)} onChange={() => toggleSelected(lead.id)} /></td>}
-              <td className="px-2.5 py-3"><span className={`inline-flex rounded-md border px-2 py-0.5 text-xs font-bold tracking-wide ${sourceBadge(lead.source)}`} title={SOURCE_NAMES[lead.source] || lead.source}>{lead.source}</span><p className="mt-1 whitespace-nowrap text-xs text-text-muted">{displayDate(lead.createdAt)}</p></td>
+              <td className="px-2.5 py-3"><span className={`inline-flex rounded-md border px-2 py-0.5 text-xs font-bold tracking-wide ${sourceBadge(lead.source)}`} title={SOURCE_NAMES[lead.source] || lead.source}>{LEAD_SOURCES[lead.source] || lead.source}</span><p className="mt-1 whitespace-nowrap text-xs text-text-muted">{displayDate(lead.createdAt)}</p></td>
               <td className="px-2.5 py-3 font-medium text-text-strong"><a href={`tel:${lead.phone.replace(/[^\d+]/g, '')}`} className="whitespace-nowrap hover:underline">{lead.phone}</a>{lead.email && <p className="max-w-40 truncate text-xs font-normal text-text-muted" title={lead.email}>{lead.email}</p>}</td>
               <td className="px-2.5 py-3">
                 <button type="button" className="text-left font-medium text-text-strong hover:text-brand hover:underline" title="Voir et compléter ses informations" onClick={() => openEdit(lead)}>{[lead.firstName, lead.lastName].filter(Boolean).join(' ') || 'Sans nom'}</button>
@@ -720,9 +794,9 @@ export default function FacebookAdsPage() {
                   : lead.assignedTo && <p className="mt-0.5 text-xs font-medium text-violet-700">→ {lead.assignedTo}</p>}
                 {(lead.age != null || lead.diplomas?.length > 0) && <p className="mt-0.5 text-xs text-text-muted">{[lead.age != null && `${lead.age} ans`, ...(lead.diplomas || [])].filter(Boolean).join(' · ')}</p>}
               </td>
-              <td className="px-2.5 py-3"><OrientationProgress student={isSameNameOnly(lead) ? null : studentOf(lead)} name={label(lead)} /></td>
+              <td className="px-2.5 py-3"><OrientationProgress student={isSameNameOnly(lead) ? null : studentOf(lead)} name={label(lead)} start={canWrite && startActions(lead)} /></td>
               <td className="px-2.5 py-3">{canWrite ? <button type="button" className={cellClass} aria-haspopup="dialog" aria-label={`Changer la qualification de ${label(lead)}`} onClick={() => setQualifying(lead)}><QualificationBadge lead={lead} /><ChevronDownIcon size={14} className="text-text-muted" /></button> : <QualificationBadge lead={lead} />}</td>
-              <td className="px-2.5 py-3">{canWrite ? <ActionsMenu text={<StatusBadge status={lead.status} />} label={`Changer le statut de ${label(lead)}`} triggerClass={cellClass} groups={statusActions(lead)} /> : <StatusBadge status={lead.status} />}<StudentStage student={studentOf(lead)} payments={paymentsByStudent.get(studentIdOf(lead))} /></td>
+              <td className="px-2.5 py-3">{shownStatus(lead) === 'Payé' ? <span title="Automatique : un paiement est reçu"><StatusBadge status="Payé" /></span> : canWrite ? <ActionsMenu text={<StatusBadge status={shownStatus(lead)} />} label={`Changer le statut de ${label(lead)}`} triggerClass={cellClass} groups={statusActions(lead)} /> : <StatusBadge status={shownStatus(lead)} />}<StudentStage student={studentOf(lead)} payments={paymentsByStudent.get(studentIdOf(lead))} /></td>
               <td className="px-2.5 py-3">{matchOf(lead).bookings.length ? <BookingCell bookings={matchOf(lead).bookings} name={label(lead)} groups={canWrite && bookingActions(lead)} />
                 : canWrite && bookingsLoaded ? <button type="button" className={`${cellClass} text-text-muted`} aria-label={`Créer un booking pour ${label(lead)}`} onClick={() => openBooking(lead)}>Non booké<PlusIcon size={14} /></button>
                 : <span className="whitespace-nowrap text-text-muted">{bookingsLoaded ? 'Non booké' : '…'}</span>}</td>
@@ -738,7 +812,7 @@ export default function FacebookAdsPage() {
       onSaved={keepLead} />}
     {giving && <AssignModal lead={giving} name={label(giving)} currentUserId={user?.id} api={smartProspectionApi} onClose={() => setGiving(null)}
       task={campaigns.find(campaign => campaign.id === giving.campaignId)} counts={new Map(assignees.map(([id]) => [id, leads.filter(lead => lead.assignedToId === id).length]))}
-      onSaved={(changes, person) => { setLeads(previous => previous.map(item => (item.id === giving.id ? { ...item, ...changes } : item))); setGiving(null); setNotice(person ? `${label(giving)} est assigné à ${person.displayName}.` : `${label(giving)} n’est plus assigné.`); }} />}
+      onSaved={(fields, person) => { changes += 1; setLeads(previous => previous.map(item => (item.id === giving.id ? { ...item, ...fields } : item))); setGiving(null); setNotice(person ? `${label(giving)} est assigné à ${person.displayName}.` : `${label(giving)} n’est plus assigné.`); }} />}
     {showReport && <DayReport leads={leads} bookings={reportBookings} invoices={reportInvoices} loading={loading} todo={reportTodo}
       onOpenLead={lead => { setShowReport(false); openHistory(lead); }} onClose={() => setShowReport(false)} />}
     {viewedLead && <Modal title="Historique" subtitle={`${label(viewedLead)} · ${viewedLead.phone}`} onClose={() => setViewingHistory(null)}>
@@ -753,22 +827,26 @@ export default function FacebookAdsPage() {
     </Modal>}
     {adding && <Modal title="Ajouter un lead" onClose={() => { if (!saving) setAdding(false); }}>
       <form onSubmit={register} className="space-y-4" noValidate>
-        <LeadFields className="grid grid-cols-1 gap-3 sm:grid-cols-2" sources={sources} value={form} onChange={setForm} />
+        <LeadFields className="grid grid-cols-1 gap-3 sm:grid-cols-2" sourceRequired sources={sources} value={form} onChange={setForm} />
+        {commercial && <AssignToMe checked={assignToMe} disabled={saving} onChange={setAssignToMe} />}
         <ErrorMessage>{formError}</ErrorMessage>
         <div className="flex justify-end gap-2"><button type="button" className={buttonClass} disabled={saving} onClick={() => setAdding(false)}>Annuler</button><button type="submit" className={primaryClass} disabled={saving}>{saving ? 'Enregistrement…' : 'Enregistrer'}</button></div>
       </form>
     </Modal>}
     {fileFor && <StudentFileModal {...fileFor} sources={sources} bookings={liveBookings(fileFor.lead)} problem={draft => draftProblem(draft, fileFor.invoice)} api={facebookAdsApi}
       onClose={() => { setFileFor(null); loadMatches(); }} onLeadUpdated={keepLead} onLinked={linkStudent} onDone={finishFile} />}
+    {sendingForm && <SendFormModal data={sendingForm} onClose={() => setSendingForm(null)}
+      onSent={(to, warning) => { setSendingForm(null); setNotice(warning ? `Formulaire envoyé à ${to}, mais absent de l’historique. Ne le renvoyez pas.` : `Formulaire envoyé à ${to}.`); }} />}
     {qualifying && <QualificationModal lead={qualifying} name={label(qualifying)} api={facebookAdsApi} onClose={() => setQualifying(null)}
       onSaved={lead => { keepLead(lead); setError(''); setNotice(`${label(lead)} : qualification enregistrée.`); setQualifying(null); }} />}
     {cancelling && <BookingCancelDialog booking={cancelling.item} onClose={() => setCancelling(null)}
       onConfirm={async () => { await changeBooking(cancelling.lead, cancelling.item, 'Cancelled', 'annulé'); setCancelling(null); }} />}
     {emailFor && <EmailModal endpoint="/api/facebook-ads" lead={{ ...emailFor, name: label(emailFor) }} onClose={() => setEmailFor(null)} />}
     {documentsOpen && <DocumentsToolModal leads={leads} canWrite={!!canWrite} onClose={() => setDocumentsOpen(false)} />}
-    {importing && <ImportModal onClose={() => setImporting(false)} onImported={created => setLeads(previous => [...created.map(lead => ({ ...lead, history: [] })), ...previous])} />}
+    {importing && <ImportModal commercial={commercial} onClose={() => setImporting(false)} onImported={created => { changes += 1; setLeads(previous => [...created.map(lead => ({ ...lead, history: [] })), ...previous]); }} />}
     {booking && <QuickBookingModal initial={booking} onClose={() => setBooking(null)} onCreated={created => setBooked(created)} />}
-    {contacting && <ContactModal lead={contacting} currentUser={user} canConvert={lead => !invoiceBlocked(lead)} onClose={() => setContacting(null)} onSaved={({ lead, call, task }, { convert } = {}) => {
+    {contacting && <ContactModal lead={contacting} currentUser={user} canConvert={lead => matchesCurrent && !invoiceBlocked(lead)} onClose={() => setContacting(null)} onSaved={({ lead, call, task }, { convert } = {}) => {
+      changes += 1;
       setLeads(previous => previous.map(item => item.id === lead.id ? { ...item, ...lead, history: [call, ...(item.history || [])] } : item));
       setContacting(null);
       if (convert) openFile({ ...lead, history: [call, ...(contacting.history || [])] }, true);

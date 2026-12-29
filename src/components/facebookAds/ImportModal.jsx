@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import Modal from '../Modal.jsx';
 import { readLeadWorkbook } from '../../lib/prospectionImport.js';
 import { normalizeFacebookInput, facebookLeadError, normalizeSource } from '../../lib/facebookAds.js';
+import AssignToMe from './AssignToMe.jsx';
 import { Field, ErrorMessage, inputClass, buttonClass, primaryClass } from '../prospection/controls.jsx';
 
 // CRM import: Excel/CSV rows → CRM leads with the chosen source code.
@@ -20,7 +21,8 @@ async function importBatch(body) {
   return result;
 }
 
-export default function ImportModal({ onClose, onImported }) {
+export default function ImportModal({ commercial = false, onClose, onImported }) {
+  const [assignToMe, setAssignToMe] = useState(false);
   const [sheets, setSheets] = useState([]), [sheet, setSheet] = useState(0), [mapping, setMapping] = useState({});
   const [source, setSource] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [done, setDone] = useState(0);
@@ -56,8 +58,8 @@ export default function ImportModal({ onClose, onImported }) {
     let cursor = done;
     try {
       for (; cursor < valid.length; cursor += 10) {
-        const result = await importBatch({ source: code, rows: valid.slice(cursor, cursor + 10).map(row => row.input) });
-        onImported(result.leads);
+        const result = await importBatch({ source: code, ...(commercial ? { assignToMe } : {}), rows: valid.slice(cursor, cursor + 10).map(row => row.input) });
+        if (!commercial || assignToMe) onImported(result.leads);
         setCreated(value => value + result.leads.length); setSkipped(value => value + result.skipped.length);
         setDone(Math.min(cursor + 10, valid.length));
       }
@@ -73,6 +75,7 @@ export default function ImportModal({ onClose, onImported }) {
         <Field label="Source (code) *"><input className={`${inputClass} uppercase`} maxLength={20} placeholder="ex. SALON01" value={source} disabled={started} onChange={event => setSource(event.target.value)} /></Field>
         <Field label="Fichier"><input aria-label="Fichier Excel ou CSV" type="file" accept=".xlsx,.csv" onChange={load} disabled={busy || started} className={inputClass} /></Field>
       </div>
+      {commercial && <AssignToMe many checked={assignToMe} disabled={busy || started} onChange={setAssignToMe} />}
       {!!sheets.length && <>
         {sheets.length > 1 && <Field label="Feuille"><select className={inputClass} value={sheet} disabled={busy || started} onChange={event => selectSheet(Number(event.target.value))}>{sheets.map((item, index) => <option key={index} value={index}>{item.name}</option>)}</select></Field>}
         <fieldset disabled={busy || started} className="grid gap-3 sm:grid-cols-3">{COLUMNS.map(([key, label]) => <Field key={key} label={label}>
@@ -89,7 +92,7 @@ export default function ImportModal({ onClose, onImported }) {
         </table></div>
       </>}
       <ErrorMessage>{error}</ErrorMessage>
-      {complete && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Import terminé : {created} leads créés en {code}{skipped ? `, ${skipped} déjà présents ignorés` : ''}.</p>}
+      {complete && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Import terminé : {created} leads créés en {code}{skipped ? `, ${skipped} déjà présents ignorés` : ''}.{commercial && created > 0 && (assignToMe ? ' Ils vous sont assignés.' : ' Ils ne s’affichent pas chez vous, car ils ne vous sont pas assignés.')}</p>}
       <div className="flex justify-end gap-2">
         <button type="button" className={buttonClass} disabled={busy} onClick={onClose}>{complete ? 'Fermer' : 'Annuler'}</button>
         {!complete && <button type="button" className={primaryClass} disabled={busy || !valid.length || !code} onClick={run}>{busy ? 'Import…' : started ? 'Reprendre l’import' : `Importer ${valid.length} leads`}</button>}
