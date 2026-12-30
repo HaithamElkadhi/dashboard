@@ -60,8 +60,9 @@ export function recommend(data) {
   const skipBac = level === 'master' && rows.some((d) => d.diploma && d.diploma !== 'Bac');
   const diplomas = rows.map((d, index) => {
     const saved = Array.isArray(d.domains) ? d.domains.filter((x) => DOMAINS.includes(x)).slice(0, 2) : [];
-    return { index, type: d.diploma, title: dipTitle({ type: d.diploma, name: d.name }), domains: saved.length ? saved : recognizeDomains(d.name) };
-  }).filter((d) => !(skipBac && d.type === 'Bac')).map(({ type, ...d }) => d);
+    const read = recognizeDomains(d.name);
+    return { index, type: d.diploma, named: read.length > 0, title: dipTitle({ type: d.diploma, name: d.name }), domains: saved.length ? saved : read };
+  }).filter((d) => !(skipBac && d.type === 'Bac'));
   const wish = recognizeDomains(prefs.fieldOfStudyPrimary), second = recognizeDomains(prefs.alternativeField);
 
   const alerts = [];
@@ -81,7 +82,7 @@ export function recommend(data) {
     let study = 0, domain = null, diploma = null;
     for (const d of diplomas) for (const x of d.domains) {
       const points = f.direct.includes(x) ? 70 : f.close.includes(x) ? 50 : f.partial.includes(x) ? 30 : 0;
-      if (points > study) { study = points; domain = x; diploma = d.title; }
+      if (points > study) { study = points; domain = x; diploma = d.named ? d.title : { type: dipTitle({ type: d.type }), domain: x }; }
     }
     const wishPoints = linked(f.direct, wish) ? 20 : linked(f.direct, second) ? 14 : linked([...f.close, ...f.partial], [...wish, ...second]) ? 10 : 0;
     const job = f.jobs.some((x) => jobs.has(x)) ? 10 : 0;
@@ -111,8 +112,9 @@ const STUDY_REASON = {
   30: { fr: (d) => `Lien partiel avec : ${d}. Prérequis à vérifier.`, en: (d) => `Partial link with ${d}: check the prerequisites.` },
   0: { fr: () => 'Pas de lien direct avec les études.', en: () => 'No direct link with the studies.' },
 };
+const diplomaText = (d, lang) => (typeof d === 'string' || !d ? d : [d.type, lang === 'en' ? DOMAIN_EN[d.domain] : d.domain].filter(Boolean).join(', '));
 /** Why a degree is recommended, from the rule that matched. */
-export const fieldReason = (x, lang = 'fr') => [STUDY_REASON[x.study][lang](x.diploma),
+export const fieldReason = (x, lang = 'fr') => [STUDY_REASON[x.study][lang](diplomaText(x.diploma, lang)),
   x.job ? { fr: 'En lien avec l’expérience professionnelle.', en: 'Linked to the work experience.' }[lang] : ''].filter(Boolean).join(' ');
 /** Label of a degree below 40, empty for the others. */
 export const weakLabel = (x, lang = 'fr') => (!x.weak ? '' : x.field.level === 'master'
@@ -136,7 +138,7 @@ export function scoreWith(profile, rec, excluded = new Set(), now = new Date()) 
     ? { level: 'medium', title: 'Test d’entrée', detail: `Un test d’entrée est habituel pour : ${tests}. Vérifier la date et l’inscription.` }
     : { level: 'medium', title: 'Entrance test', detail: `An entrance test is usual for: ${tests}. Check the date and the registration.` });
   const fieldFit = kept.length ? Math.max(...kept.map((x) => x.fit)) : undefined;
-  return computeScore(profile, { ai: { fieldFit, alerts }, now });
+  return computeScore(profile, { rules: { fieldFit, alerts }, now });
 }
 
 /** Catalogue rows -> Map of degree class to { total, english }. "mu" (multilingual) is not counted as English. */
@@ -158,3 +160,18 @@ export function englishWarning(rec, counts, tlang) {
   if (!counts || tlang !== 'en') return [];
   return [...new Set([...rec.fields, ...rec.career].map((x) => x.field.code))].filter((code) => !counts.get(code)?.english);
 }
+
+/** Counts from the dashboard's catalogue. Null when it is slow, refused or empty: the report works without it. */
+export async function loadCourseCounts(request = fetch, timeout = 12000) {
+  try {
+    const response = await request('/api/courses', { signal: AbortSignal.timeout(timeout) });
+    if (!response.ok) return null;
+    const counts = courseCounts((await response.json()).courses);
+    return counts.size ? counts : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Identifies what a report says: it changes when the answers or the kept degrees change. */
+export const reportKey = (profile, rec, excluded) => JSON.stringify([profile, rec.diplomas.map((d) => d.domains), selectedFields(rec, excluded).map((x) => x.field.id)]);

@@ -36,7 +36,7 @@ const badEnd = (start, end) => badYear(end) || (start && end && +end < +start ? 
 
 const Star = () => <span className="star" title="Compte dans le dossier"> ★</span>;
 
-/** One question. `need` is its label in missingForPrompt(): a star, and the target of "Il manque". */
+/** One question. `need` is its label in missingForReport(): a star, and the target of "Il manque". */
 function Field({ label, need, w = '', help, error, children }) {
   const id = useId();
   return (
@@ -64,9 +64,9 @@ function Area({ value, onChange, label, ...input }) {
   return <Field label={label} w="w">{(p) => <textarea {...p} {...input} value={value} onChange={(e) => onChange(e.target.value)} />}</Field>;
 }
 
-function Select({ value, onChange, options, empty = 'Choisir', label, need, w }) {
+export function Select({ value, onChange, options, empty = 'Choisir', label, need, w, help, error }) {
   return (
-    <Field label={label} need={need} w={w}>
+    <Field label={label} need={need} w={w} help={help} error={error}>
       {(p) => (
         <select {...p} value={value} onChange={(e) => onChange(e.target.value)}>
           {empty && <option value="">{empty}</option>}
@@ -161,7 +161,7 @@ export default function StudentFileFields({ step, data, setData, notify, contact
       setData((p) => withDiplomas(p, p.orientation.diplomas.filter((d) => d.diploma !== type)));
       if (rows.some((d) => d.name || d.institute || d.start || d.graduation || d.score || d.desc)) notify(`${dipLabel(type)} retiré`, () => addDip(...rows));
     };
-    const setDip = (i, k, v) => setO({ diplomas: o.diplomas.map((d, j) => (j === i ? { ...d, [k]: v } : d)) });
+    const setDip = (i, k, v) => setO({ diplomas: o.diplomas.map((d, j) => (j === i ? { ...d, [k]: v, ...(k === 'name' && d.domains ? { domains: undefined } : {}) } : d)) }); // a new name: its domain is read again
     const setExp = (i, k, v) => setO({ experiences: o.experiences.map((x, j) => (j === i ? { ...x, [k]: v } : x)) });
     const removeExp = (i) => {
       const row = o.experiences[i];

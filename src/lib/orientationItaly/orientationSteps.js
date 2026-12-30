@@ -1,5 +1,5 @@
 // The five steps of the student file (Orientation Italy and Proposal).
-// `needs` holds the labels returned by missingForPrompt().
+// `needs` holds the labels returned by missingForReport().
 export const NEED_SCORE = 'Diploma average';
 
 export const STEPS = [

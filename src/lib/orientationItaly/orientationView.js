@@ -1,5 +1,4 @@
-// Display helpers for the Orientation — Italy page, copied from the artifact's results panel.
-// Display only: the score, alerts and prompt come from orientationEngine.js, unchanged.
+// Display helpers for the Orientation — Italy page and its PDF.
 
 const yr = (v) => {
   const n = parseInt(v, 10);

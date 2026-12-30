@@ -3,7 +3,7 @@ import Modal from '../../Modal.jsx';
 
 const CC = 'contact@jeexpert-study.com';
 
-/** Sends the PDF made with Claude, read from Airtable by the server, with a short plain message. */
+/** Sends the PDF report, read from Airtable by the server, with a short plain message. */
 export default function SendProposalModal({ data, report, onSent, onClose }) {
   const firstName = data.studentName.trim().split(/\s+/)[0];
   const [to, setTo] = useState(data.email);

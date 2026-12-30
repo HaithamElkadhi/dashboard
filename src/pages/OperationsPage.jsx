@@ -22,13 +22,13 @@ const TOOLS = [
     to: '/operations/proposal-italy',
     icon: GraduationCapIcon,
     title: 'Proposal — Italy',
-    desc: 'Open a student file, copy the prompt for Claude, keep its PDF and send the proposal.',
+    desc: 'Open a student file, create the orientation report and send the proposal.',
   },
   {
     to: '/operations/orientation-italy',
     icon: GraduationCapIcon,
     title: 'Orientation — Italy',
-    desc: 'Fill the student file, save it to Airtable and generate the orientation prompt for Claude.',
+    desc: 'Fill the student file, save it to Airtable and create the orientation report.',
   },
 ];
 

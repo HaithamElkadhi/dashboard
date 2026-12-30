@@ -11,7 +11,6 @@ export const OF = {
   otherInterests: 'fldVSsDx2Q8SkQnLn', // singleLineText
   declaredAge: 'fldOrryVejdyYQaMA', // number (0 decimals)
   reportLanguage: 'fldo7IlkrWT4ibV17', // singleSelect English | French
-  promptDate: 'fldQvDrtX6h8aL0dL', // date (ISO) — last prompt generated
   report: 'fldJPLlVKsHR34D3U', // multipleAttachments — PDF uploaded back
 };
 
@@ -64,7 +63,7 @@ export function teachingLanguage(programLanguages = []) {
 }
 
 /**
- * Page state -> OrientationProfile for the engine (and the JEEXPERT_PROFILE line).
+ * Page state -> OrientationProfile for the engine.
  * data = { ...emptyProposalData() fields, orientation: emptyOrientationData() }
  */
 export function toOrientationProfile(data, now = new Date()) {
@@ -178,8 +177,8 @@ export function orientationFromRecord(record, proposal, PF) {
   };
 }
 
-/** Fields the colleague must fill before "Generate prompt" is enabled. */
-export function missingForPrompt(data) {
+/** Fields the colleague must fill before the report can be created. */
+export function missingForReport(data) {
   const p = toOrientationProfile(data);
   const miss = [];
   if (!p.form.name) miss.push('Full name');
@@ -194,9 +193,9 @@ export function missingForPrompt(data) {
   return miss;
 }
 
-/** Completion of a student file: the 9 prompt requirements + a diploma score, in %. */
+/** Completion of a student file: the 9 required answers + a diploma score, in %. */
 export function orientationCompletion(data) {
-  const missing = missingForPrompt(data);
+  const missing = missingForReport(data);
   const hasScore = (data.orientation?.diplomas || []).some((d) => d.score !== '' && d.score != null);
   return { missing, hasScore, pct: Math.round(((9 - missing.length) + (hasScore ? 1 : 0)) / 10 * 100) };
 }

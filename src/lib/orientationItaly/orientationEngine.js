@@ -1,11 +1,6 @@
-// JEEXPERT Orientation Italy — pure engine (no DOM, no React).
-// Port of the "JEEXPERT Orientation Italy" artifact: same rule-based score, same rule alerts,
-// same "Analyse with AI" prompt and same conversation prompt (with the JEEXPERT_PROFILE line
-// read by the jeexpert-orientation-assessment skill). Keep this file in sync with the artifact:
-// the prompt it builds must be byte-identical to the artifact's "Show the prompt" output for
-// the same profile.
+// JEEXPERT Orientation Italy — pure engine (no DOM, no React): the score out of 100 and its alerts.
 //
-// Input: an OrientationProfile (same shape as the JEEXPERT_PROFILE line):
+// Input: an OrientationProfile:
 // {
 //   form: { name, age, nat, res, intake, status, acLevel, level, tlang, primField, altField, fieldDesc, rlang },
 //   diplomas: [{ type, name, inst, start, end, ongoing, gpa, scale, desc }],
@@ -38,7 +33,7 @@ const yr = (v) => {
 const s = (v) => String(v ?? '').trim();
 export const dipTitle = (d) => [d.type ? DIP_LONG[d.type] || d.type : '', d.name].filter(Boolean).join(', ') || d.title || '';
 
-/** Normalises a profile exactly like the artifact's loader (field order matters for the prompt). */
+/** Normalises a profile: sorted diplomas and languages, texts trimmed. */
 export function normalizeProfile(p = {}, now = new Date()) {
   const f = p.form || {};
   const d = {
@@ -111,8 +106,8 @@ function timeline(n) {
   return { bacY, gapYears, gaps };
 }
 
-/** Rule-based score (without AI: field coherence = 10/20) and rule alerts. Pass ai to include the AI part. */
-export function computeScore(profile, { ai = null, now = new Date() } = {}) {
+/** Score and alerts. `rules` = { fieldFit, alerts } from recommend.js; without it, field coherence is 10/20. */
+export function computeScore(profile, { rules = null, now = new Date() } = {}) {
   const n = normalizeProfile(profile, now);
   const { d, dips } = n;
   const NOW_Y = now.getFullYear();
@@ -150,7 +145,7 @@ export function computeScore(profile, { ai = null, now = new Date() } = {}) {
   if (d.tlang !== 'it' && ita < 2) A('low', T('Learn some Italian', 'Apprendre l’italien'), T('Even in English-taught courses, A2–B1 Italian helps daily life, internships and some exams.', 'Même en anglais, un niveau A2–B1 aide pour la vie quotidienne, les stages et certains examens.'));
   crit.push({ k: tr(T('Language readiness', 'Niveau de langue')), p: Math.max(0, la), m: 25, n: `${langName} ${LV[need]}${cs ? ' · ' + certTxt(cs, L) : ''}` });
 
-  const fit = ai?.fieldFit;
+  const fit = rules?.fieldFit;
   const fc = fit != null ? Math.round((fit / 100) * 20) : 10;
   crit.push({ k: tr(T('Field coherence', 'Cohérence du projet')), p: fc, m: 20, n: fit != null ? fit + '%' : tr(T('Estimate, see the Report step', 'Estimation, voir l’étape Rapport')) });
 
@@ -169,72 +164,10 @@ export function computeScore(profile, { ai = null, now = new Date() } = {}) {
   }
   crit.push({ k: tr(T('Timeline and age', 'Parcours et âge')), p: Math.max(0, ts), m: 15, n: [gap != null ? `${gap} ${tr(T('gap year(s)', 'année(s) de rupture'))}` : tr(T('baccalaureate year missing', 'année du bac manquante')), ageAt ? `${tr(T('age', 'âge'))} ${ageAt}` : ''].filter(Boolean).join(' · ') });
 
-  (ai?.alerts || []).forEach((a) => alerts.push({ level: ['high', 'medium', 'low'].includes(a.level) ? a.level : 'medium', title: a.title, detail: a.detail, ai: true }));
+  (rules?.alerts || []).forEach((a) => alerts.push({ level: ['high', 'medium', 'low'].includes(a.level) ? a.level : 'medium', title: a.title, detail: a.detail, rule: true }));
   const ordL = ['high', 'medium', 'low'];
   alerts.sort((a, b) => ordL.indexOf(a.level) - ordL.indexOf(b.level));
   const total = crit.reduce((sum, c) => sum + c.p, 0);
   const band = total >= 75 ? T('Strong match', 'Profil très compatible') : total >= 55 ? T('Good match', 'Profil compatible') : total >= 40 ? T('Moderate: needs work', 'Moyen : à renforcer') : T('Weak match', 'Faible compatibilité');
   return { total, band: tr(band), criteria: crit, alerts, gapYears: tl.gapYears, normalized: n };
-}
-
-const langSummary = (langs, lrec) => langs.map((l) => `${l} ${lrec[l]?.level || '?'}${lrec[l]?.cert && lrec[l].cert !== 'None' ? ` (${lrec[l].cert})` : ''}`).join(', ');
-
-/** The "Analyse with AI" prompt. texts = [{kind,name,text}] extracted documents (the dashboard passes []). */
-export function buildPrompt(profile, { texts = [], nImages = 0, now = new Date() } = {}) {
-  const r = computeScore(profile, { now });
-  const { d, dips, exps, langs, lrec, goals, callCtx, airCtx } = r.normalized;
-  const lang = d.rlang === 'fr' ? 'French' : 'English';
-  const file = {
-    identity: { name: d.name, age: d.age, nationality: d.nat, residence: d.res }, targetLevel: d.level, intake: d.intake,
-    currentStatus: d.status, academicLevel: d.acLevel,
-    diplomas: dips.map(({ auto, ...x }) => x), experience: exps.map(({ auto, ...x }) => x),
-    gapYearsSinceBac: r.gapYears,
-    languages: { teaching: d.tlang, profile: langSummary(langs, lrec) || 'unknown', english: LV[+d.eng || 0], italian: LV[+d.ita || 0], certificate: certTxt(d.cert, 'en') || 'unknown' },
-    primaryField: d.primField, alternativeField: d.altField, whatTheStudentWantsToStudy: d.fieldDesc, otherInterests: goals.interests, openToCareerChange: goals.reconv || 'unknown', preferredCities: goals.cities,
-  };
-  const callText = callCtx ? `\n\nPHONE CALL NOTES (answers given by the student during the call):\n${callCtx}` : '';
-  const atText = airCtx ? `\n\nAIRTABLE CRM RECORD (counsellor notes and form answers; trust the student file above where they differ):\n${airCtx}` : '';
-  const hasExp = exps.some((x) => x.role || x.org) || ['work', 'freelance', 'intern'].includes(d.status);
-  return `You are JEEXPERT's senior orientation counsellor for degree studies at Italian PUBLIC universities, intake ${d.intake}/${+d.intake + 1}. Assess the student below. Write every text value in ${lang}.
-
-STUDENT FILE (JSON): ${JSON.stringify(file)}
-
-ALERTS ALREADY RAISED BY RULES (do not repeat them): ${JSON.stringify(r.alerts.filter((a) => !a.ai).map((a) => a.title))}${atText}${callText}
-
-DOCUMENTS (text extracted; ${nImages} page image(s) attached):
-${texts.map((t) => `--- ${t.kind.toUpperCase()}: ${t.name} ---\n${t.text}`).join('\n') || '(no text documents)'}
-
-Return ONLY a JSON object:
-{"profileType":string,
-"summary":string (3-4 sentences, a counsellor's profile: academic path, experience, current situation, strengths),
-"fieldFit":integer 0-100 (how well diplomas, grades and experience support the top recommended field),
-"fields":[{"name":string,"italianClass":string (e.g. "L-8 Ingegneria dell'informazione" or "LM-32"),"fit":integer 0-100,"demand":"High"|"Medium"|"Low","basis":"studies"|"experience","why":string (2 sentences: why this field matches THIS student, citing specific diplomas, subjects and marks, experience or interests, and the labour-market outlook; for basis "experience", name the job that supports it and any prerequisite or bridging course needed for admission)}],
-"alerts":[{"level":"high"|"medium"|"low","title":string,"detail":string}],
-"studiesCheck":[{"diploma":string,"institute":string,"summary":string (2 sentences: what this programme covers, its main courses and level, and what it means for the fields proposed; "No information found online." if nothing was found),"source":string|null (URL of the page used)}]}
-
-RESEARCH FIRST: for each post-secondary diploma (and the Bac track if useful), look up the institute and the programme the student followed: what is taught, main courses, level, accreditation. Use the web_search tool if you have one (at most 4 searches in total). Use what you find to judge prerequisites, how well each proposed field builds on the courses already taken, and the fit values. If nothing is found, say so in studiesCheck; never invent course content.
-
-Rules: start from the student's primaryField and alternativeField and from whatTheStudentWantsToStudy; when one of them is realistic, include it, with its exact Italian degree class. 4 to 6 fields with basis "studies" at the target level, best first, realistic for this background, with at least one safer alternative. ${hasExp ? `The student has professional experience and ${goals.reconv === 'yes' ? 'WANTS a career change' : goals.reconv === 'no' ? 'prefers to stay in the field of studies, but show the options anyway' : 'may consider a career change'}: add 1 or 2 more fields with basis "experience" that build on that work experience (a conversion, even outside the diploma's field), still admissible at the target level; their fit must reflect admission chances, including missing prerequisites.` : 'The student has no professional experience: do not add fields with basis "experience".'} Use real Italian degree class codes. Do not name universities. Add alerts only for issues not already raised: low-demand or saturated field, field switch without prerequisites, contradictions between documents and the file, weak marks in key subjects. Focus only on admission matchability: do not discuss finances, funding, visas or scholarships. Never promise admission.`;
-}
-
-/** The profile line the skill reads, in the artifact's exact key order. */
-export function profileForReport(profile, now = new Date()) {
-  const { d, dips, exps, langs, lrec, goals, callCtx, airCtx } = normalizeProfile(profile, now);
-  const o = { form: {} };
-  ['name', 'age', 'nat', 'res', 'intake', 'status', 'acLevel', 'level', 'tlang', 'primField', 'altField', 'fieldDesc', 'rlang'].forEach((k) => { o.form[k] = k === 'level' ? s(profile.form?.level) : d[k]; });
-  o.diplomas = dips.map(({ auto, title, ...x }) => x);
-  o.experiences = exps.map(({ auto, ...x }) => x);
-  o.languages = langs.map((l) => ({ language: l, level: lrec[l]?.level || '', cert: lrec[l]?.cert || '' }));
-  o.interests = goals.interests; o.openToCareerChange = goals.reconv; o.preferredCities = goals.cities; o.notes = callCtx || ''; o.airtable = airCtx || '';
-  return o;
-}
-
-/** What the colleague copies into Claude: analysis prompt + PDF instruction + JEEXPERT_PROFILE line. */
-export function buildConversationPrompt(profile, opts = {}) {
-  const now = opts.now || new Date();
-  return `${buildPrompt(profile, opts)}
-
-=== AFTER THE ANALYSIS: PDF REPORT ===
-This prompt comes from the JEEXPERT Orientation Italy tool. The task is not finished with the JSON: after writing it, produce the PDF report with the jeexpert-orientation-assessment skill (its "From a pasted prompt" workflow), using your JSON answer and the profile line below, then send the PDF. If that skill is not available, say so in one line and tell the user to paste the JSON into the tool's "Paste an AI answer" box.
-JEEXPERT_PROFILE: ${JSON.stringify(profileForReport(profile, now))}`;
 }

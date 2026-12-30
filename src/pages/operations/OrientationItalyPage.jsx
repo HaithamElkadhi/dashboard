@@ -10,7 +10,7 @@ import StudentPicker from '../../components/operations/orientationItaly/StudentP
 import Modal from '../../components/Modal.jsx';
 import { emptyProposalData } from '../../lib/proposalItaly/initialData.js';
 import { emptyOrientationData, orientationCompletion, toOrientationProfile } from '../../lib/orientationItaly/orientationMapping.js';
-import { computeScore } from '../../lib/orientationItaly/orientationEngine.js';
+import { loadCourseCounts, recommend, reportKey, scoreWith } from '../../lib/orientationItaly/recommend.js';
 import { NEED_LABELS, NEED_SCORE, REPORT_STEP, STEPS, firstOpenStep, missingBySteps } from '../../lib/orientationItaly/orientationSteps.js';
 import {
   fetchOrientationFromProspect,
@@ -35,7 +35,10 @@ export default function OrientationItalyPage({ proposal = false }) {
   const [data, setData] = useState(newFile);
   const [open, setOpen] = useState(Boolean(prospectParam)); // false: the search screen
   const [step, setStep] = useState(0);
-  const [copied, setCopied] = useState(false);
+  const [excluded, setExcluded] = useState(() => new Set()); // degrees left out of the report
+  const [created, setCreated] = useState(''); // what the PDF created here says, see reportKey()
+  const [counts, setCounts] = useState(null); // catalogue courses per degree class
+  const countsRequest = useRef(null);
   const [toast, setToast] = useState(null); // { message, undo }
   const [loading, setLoading] = useState(Boolean(prospectParam));
   const [saveState, setSaveState] = useState({ busy: false, error: '', at: '' });
@@ -66,8 +69,15 @@ export default function OrientationItalyPage({ proposal = false }) {
   const completion = useMemo(() => orientationCompletion(data), [data]);
   const lacks = useMemo(() => missingBySteps(completion), [completion]);
   const profile = useMemo(() => toOrientationProfile(data), [data]);
-  // On screen the score speaks French; the prompt keeps the report language.
-  const r = useMemo(() => computeScore({ ...profile, form: { ...profile.form, rlang: 'fr' } }), [profile]);
+  const rec = useMemo(() => recommend(data), [data]);
+  // On screen the score speaks French; the PDF uses the language of the report.
+  const r = useMemo(() => scoreWith({ ...profile, form: { ...profile.form, rlang: 'fr' } }, rec, excluded), [profile, rec, excluded]);
+  const nowKey = useMemo(() => reportKey(profile, rec, excluded), [profile, rec, excluded]);
+  // Asked once per visit, when the report step opens.
+  const loadCounts = () => {
+    countsRequest.current ??= loadCourseCounts().then((x) => { setCounts(x); return x; });
+    return countsRequest.current;
+  };
 
   const edit = (fn) => {
     revRef.current += 1;
@@ -91,7 +101,8 @@ export default function OrientationItalyPage({ proposal = false }) {
     setData(next);
     lastSaved.current = saved ? next : null;
     setSaveState({ busy: false, error: '', at: '' });
-    setCopied(false);
+    setExcluded(new Set());
+    setCreated('');
     setToast(null);
     setOpen(true);
     setStep(saved ? firstOpenStep(orientationCompletion(next)) : 0);
@@ -321,7 +332,7 @@ export default function OrientationItalyPage({ proposal = false }) {
           <div className="stepbar"><ol className="steps">{STEPS.map((s, i) => {
             const n = lacks[i].length;
             const done = i === REPORT_STEP ? reports > 0 : n === 0;
-            const hint = i < REPORT_STEP ? (n ? `${n} ★ à remplir` : 'Complet') : reports ? 'PDF ajouté' : completion.missing.length ? 'Bloqué' : 'Prompt prêt';
+            const hint = i < REPORT_STEP ? (n ? `${n} ★ à remplir` : 'Complet') : reports ? 'PDF ajouté' : completion.missing.length ? 'Bloqué' : rec.needs.length ? 'À vérifier' : 'Prêt';
             return (
               <li key={s.label}><button type="button" className={done ? 'done' : ''} aria-current={i === step ? 'step' : undefined} disabled={loading} onClick={() => go(i)}>
                 <span className="dot">{done && i !== step ? <Icon d="m4 9.5 3.3 3.3L14 6" /> : i + 1}</span>
@@ -337,13 +348,23 @@ export default function OrientationItalyPage({ proposal = false }) {
               <ReportStep
                 data={data}
                 profile={profile}
+                rec={rec}
+                score={r}
+                excluded={excluded}
+                onExclude={(id, out) => setExcluded((p) => { const n = new Set(p); if (out) n.add(id); else n.delete(id); return n; })}
+                counts={counts}
+                loadCounts={loadCounts}
+                stale={Boolean(created) && created !== nowKey}
+                onCreated={setCreated}
                 missing={completion.missing}
                 noScore={!completion.hasScore}
-                copied={copied}
-                onCopied={() => setCopied(true)}
                 onGo={goNeed}
                 onEdit={edit}
-                beforeUpload={async () => ((await persist()) ? dataRef.current.prospectRecordId : null)}
+                beforeUpload={async () => {
+                  // The student shown now, even if another one is opened while saving.
+                  const id = dataRef.current.prospectRecordId;
+                  return (await persist()) ? id || dataRef.current.prospectRecordId : null;
+                }}
                 onReports={(id, list) => {
                   setData((p) => (p.prospectRecordId === id ? { ...p, orientationReports: list } : p));
                   loadRequests();
@@ -361,7 +382,7 @@ export default function OrientationItalyPage({ proposal = false }) {
               <h2>{todo.length ? `Il manque ${todo.length} champ${todo.length > 1 ? 's' : ''} ★` : 'Tous les champs ★ sont remplis'}</h2>
               {todo.length
                 ? <div className="miss">{todo.map((m) => <button key={m} type="button" onClick={() => goNeed(m)}>{NEED_LABELS[m]}<span>{m === NEED_SCORE ? 'conseillé' : STEPS.find((s) => s.needs.includes(m)).label}</span></button>)}</div>
-                : <p className="small muted">Le prompt est prêt à copier dans l’étape Rapport.</p>}
+                : <p className="small muted">{rec.needs.length ? 'Vérifie les domaines dans l’étape Rapport.' : 'Le rapport est prêt à créer dans l’étape Rapport.'}</p>}
             </aside>
           )}
         </div>

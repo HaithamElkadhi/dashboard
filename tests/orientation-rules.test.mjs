@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DOMAINS, DOMAIN_EN, FIELDS } from '../src/lib/orientationItaly/fieldRules.js';
-import { courseCounts, englishWarning, recognizeDomains, recommend, scoreWith } from '../src/lib/orientationItaly/recommend.js';
+import { courseCounts, englishWarning, fieldReason, loadCourseCounts, recognizeDomains, recommend, reportKey, scoreWith } from '../src/lib/orientationItaly/recommend.js';
 import { emptyOrientationData, toOrientationProfile } from '../src/lib/orientationItaly/orientationMapping.js';
 import { emptyProposalData } from '../src/lib/proposalItaly/initialData.js';
 import { NOW, file, licence } from './fixtures/orientation-file.mjs';
@@ -150,4 +150,34 @@ test('catalogue counts per class, and English warning', () => {
   assert.deepEqual(englishWarning(rec, counts, 'en'), ['LM-56', 'LM-77', 'LM-83']);
   assert.deepEqual(englishWarning(rec, counts, 'it'), []);
   assert.deepEqual(englishWarning(rec, null, 'en'), []);
+});
+
+test('the catalogue never blocks the report', async () => {
+  const row = []; row[0] = 'rec'; row[6] = 'EN'; row[12] = 'LM-16';
+  const reply = (ok, body) => async () => ({ ok, json: async () => body });
+  assert.deepEqual((await loadCourseCounts(reply(true, { courses: [row] }))).get('LM-16'), { total: 1, english: 1 });
+  assert.equal(await loadCourseCounts(reply(false, { error: 'Accès refusé' })), null);
+  assert.equal(await loadCourseCounts(reply(true, { courses: [] })), null);
+  assert.equal(await loadCourseCounts(async () => { throw new TypeError('offline'); }), null);
+  assert.equal(await loadCourseCounts(async () => ({ ok: true, json: async () => { throw new SyntaxError('html'); } })), null);
+  const hangs = (url, { signal }) => new Promise((resolve, reject) => { signal.addEventListener('abort', () => reject(signal.reason)); });
+  const alive = setTimeout(() => {}, 5000);
+  assert.equal(await loadCourseCounts(hangs, 20), null);
+  clearTimeout(alive);
+});
+
+test('the report state changes with the answers and the selection only', () => {
+  const key = (data, excluded = []) => reportKey(toOrientationProfile(data, NOW), recommend(data), new Set(excluded));
+  assert.equal(key(file()), key(file()));
+  assert.equal(key(file(), ['LM-16', 'LM-56']), key(file(), ['LM-56', 'LM-16']));
+  assert.notEqual(key(file()), key(file(), ['LM-16']));
+  assert.notEqual(key(file()), key(file({ reportLanguage: 'French' })));
+  assert.notEqual(key(file()), key(file({ diplomas: [licence({ domains: ['Droit'] })] })));
+});
+
+test('the reason names the chosen domain when the diploma text is unclear', () => {
+  const [best] = recommend(file({ diplomas: [licence({ name: 'V', domains: ['Économie'] })] })).fields;
+  assert.equal(fieldReason(best, 'fr'), 'Lien direct avec : Licence, Économie.');
+  assert.equal(fieldReason(best, 'en'), 'Direct link with Licence, Economics.');
+  assert.equal(fieldReason(recommend(file()).fields[0], 'fr'), 'Lien direct avec : Licence, Économie finance.');
 });

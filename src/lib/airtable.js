@@ -1688,7 +1688,6 @@ export async function fetchOrientationRequests() {
         contact: f[PF.email] || f[PF.phone] || '',
         studyGoal: f[PF.orientationStudyGoal] || '',
         receivedAt: r.createdTime || '',
-        promptDate: f[PF.orientationPromptDate] || '',
       };
     })
     .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
@@ -1764,12 +1763,6 @@ export async function saveOrientationToAirtable(data, previous = null, names = u
     created = true;
   }
   return { prospectRecordId, created };
-}
-
-/** Records today (Africa/Tunis) as the last orientation prompt date. */
-export async function markOrientationPromptDate(recordId) {
-  if (!recordId) return;
-  await updateProspectRecord(recordId, { [PF.orientationPromptDate]: tunisToday() });
 }
 
 /** Appends a PDF to "Orientation — Report" (max 5 MB); returns the field's attachments. */

@@ -13,7 +13,7 @@ export default function RequestsModal({ requests, error, onOpen, onRefresh, onCl
             <li key={q.id}>
               <span className="n">
                 <b>{q.fullName || 'Sans nom'}</b>
-                <span className="small muted">{[q.receivedAt && `Reçue le ${new Date(q.receivedAt).toLocaleDateString('fr-FR')}`, q.contact, q.promptDate && `prompt du ${q.promptDate.split('-').reverse().join('/')}`].filter(Boolean).join(' · ')}</span>
+                <span className="small muted">{[q.receivedAt && `Reçue le ${new Date(q.receivedAt).toLocaleDateString('fr-FR')}`, q.contact].filter(Boolean).join(' · ')}</span>
               </span>
               <span className={`badge ${q.pct === 100 ? 'ok' : ''}`}>Dossier {q.pct} %</span>
               <button type="button" className="btn" aria-label={`Ouvrir ${q.fullName}`} onClick={() => onOpen(q.id)}>Ouvrir</button>

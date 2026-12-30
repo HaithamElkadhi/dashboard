@@ -86,9 +86,14 @@
 /* report and dialogs */
 .oi .lock{background:var(--warnbg);border-radius:8px;padding:12px 14px;margin-top:16px}.oi .lock strong{font-weight:600}.oi .lock .chips{margin-top:8px}
 .oi .drop{border:2px dashed var(--line);border-radius:10px;padding:20px;text-align:center;margin-top:16px}.oi .drop>p:first-child{margin-bottom:12px}.oi .drop.on{background:var(--tint);border-color:var(--primary)}
-.oi .pText{width:100%;border:0;border-radius:8px;padding:14px;background:var(--bg);font:13px/1.55 ui-monospace,Menlo,monospace}
 .oi .crit{display:grid;gap:4px}.oi .crit b{font-weight:500}.oi .crit i{display:block;height:8px;background:var(--border);border-radius:8px}.oi .crit u{display:block;height:100%;background:var(--accent);border-radius:8px}
 .oi .dots{margin-top:8px;padding-left:20px;list-style:disc}
+.oi .fields li{align-items:flex-start;flex-wrap:nowrap}.oi .fields label{display:flex;flex:1;gap:12px;cursor:pointer}.oi .fields input{flex:none;width:20px;height:20px;margin:1px 0 0;accent-color:var(--primary)}
+.oi .fields b{display:block;color:var(--primary);font-weight:500}.oi .fields .n>span{display:block}.oi .fields .weak{color:var(--danger);font-weight:500}
+.oi .fields .fit{flex:none;text-align:right;color:var(--primary);font-size:18px;font-weight:600;line-height:1.3}.oi .fields .fit span{display:block;font-size:12px;font-weight:400;color:var(--muted)}
+.oi .fields .off{opacity:.55}
+.oi .points{display:grid;gap:8px}.oi .points li{border-left:3px solid var(--warning);background:var(--warnbg);border-radius:0 8px 8px 0;padding:10px 14px}.oi .points .high{border-color:var(--danger)}.oi .points .low{border-color:var(--accent);background:var(--tint)}.oi .points b{font-weight:600;color:var(--primary)}
+.oi .drop.plain{border-color:transparent;padding:0;text-align:left;margin-top:8px}.oi .drop.plain.on{border-color:var(--primary);padding:12px}
 
 @media(max-width:1250px){.oi .work{grid-template-columns:minmax(0,1fr);gap:16px;padding:16px}.oi .side{position:static;order:-1}.oi .miss{display:flex;gap:8px;overflow-x:auto;padding:4px 4px 6px;margin:0 -4px}.oi .miss button{flex:none;margin:0;padding:8px 14px;border:1px solid var(--line)}.oi .miss span{display:none}.oi .who,.oi .steps,.oi .foot>div{padding-inline:16px}.oi .start{padding:16px}}
 @media(max-width:900px){.oi .head{position:static}}

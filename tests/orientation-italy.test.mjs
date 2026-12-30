@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { buildConversationPrompt, computeScore } from '../src/lib/orientationItaly/orientationEngine.js';
+import { readFileSync, readdirSync } from 'node:fs';
+import { computeScore } from '../src/lib/orientationItaly/orientationEngine.js';
 import {
   OF,
   emptyOrientationData,
-  missingForPrompt,
+  missingForReport,
   toOrientationProfile,
 } from '../src/lib/orientationItaly/orientationMapping.js';
 import { emptyProposalData } from '../src/lib/proposalItaly/initialData.js';
@@ -81,7 +81,7 @@ function samirPageState() {
     countryOfResidence: 'Tunisia',
     diplomas: [
       { diploma: 'Bac', name: 'Bac Math', institute: 'Lycée Chabbi', start: '', graduation: '2023', score: '17', maxScore: '20', desc: '' },
-      { diploma: 'Licence', name: 'Computer science', institute: "ENET'Com Sfax", start: '2023', graduation: 'ongoing', score: '3.4', maxScore: '4', desc: 'Algorithms 16' },
+      { diploma: 'Licence', name: 'Computer science', institute: "ENET'Com Sfax", start: '2023', graduation: 'ongoing', score: '3.4', maxScore: '4', desc: 'Algorithms 16', domains: ['Informatique'] },
     ],
     experiences: [{ role: 'Web developer', org: 'SAGEMCOM', from: '2026', to: '', desc: 'Web' }],
     studyGoal: 'AI',
@@ -90,22 +90,11 @@ function samirPageState() {
   return data;
 }
 
-test('parity: Samir acceptance profile gives the artifact prompt and score', () => {
-  const prompt = buildConversationPrompt(SAMIR, { now: NOW });
-  assert.equal(prompt.length, 5430);
+test('score of the Samir acceptance profile', () => {
   const score = computeScore(SAMIR, { now: NOW });
   assert.equal(score.total, 90);
   assert.equal(score.band, 'Strong match');
-  assert.equal(computeScore(SAMIR, { now: NOW, ai: { fieldFit: 88 } }).total, 98);
-});
-
-test('the prompt ends with one JEEXPERT_PROFILE line holding valid JSON', () => {
-  const lines = buildConversationPrompt(SAMIR, { now: NOW }).split('\n');
-  const profileLines = lines.filter((l) => l.startsWith('JEEXPERT_PROFILE: '));
-  assert.equal(profileLines.length, 1);
-  assert.equal(lines.at(-1), profileLines[0]);
-  const parsed = JSON.parse(profileLines[0].slice('JEEXPERT_PROFILE: '.length));
-  assert.equal(parsed.form.name, 'Samir Trabelsi');
+  assert.equal(computeScore(SAMIR, { now: NOW, rules: { fieldFit: 88 } }).total, 98);
 });
 
 test('page state maps to the engine profile (status, intake, language, cities, notes)', () => {
@@ -120,13 +109,13 @@ test('page state maps to the engine profile (status, intake, language, cities, n
   assert.deepEqual(p.diplomas[1], { type: 'Licence', name: 'Computer science', inst: "ENET'Com Sfax", start: 2023, end: '', ongoing: true, gpa: 3.4, scale: '4', desc: 'Algorithms 16' });
 });
 
-test('missingForPrompt lists what blocks Generate', () => {
+test('missingForReport lists what blocks the report', () => {
   const empty = { ...emptyProposalData(), orientation: emptyOrientationData() };
-  assert.deepEqual(missingForPrompt(empty), [
+  assert.deepEqual(missingForReport(empty), [
     'Full name', 'Birthday or declared age', 'Nationality', 'Current status', 'Academic level',
     'Degree level', 'Primary field', 'At least one diploma', 'Language profile',
   ]);
-  assert.deepEqual(missingForPrompt(samirPageState()), []);
+  assert.deepEqual(missingForReport(samirPageState()), []);
 });
 
 test('round trip: save then load gives back every orientation field', async () => {
@@ -150,8 +139,8 @@ test('round trip: save then load gives back every orientation field', async () =
   assert.equal(loaded.studyPreferences.fieldOfStudyPrimary, 'Computer Science');
   assert.equal(loaded.studyPreferences.intendedIntake, '2027/2028');
   assert.deepEqual(loaded.studentProfile.languageRecords, data.studentProfile.languageRecords);
-  assert.equal(buildConversationPrompt(toOrientationProfile(loaded, NOW), { now: NOW }),
-    buildConversationPrompt(toOrientationProfile(data, NOW), { now: NOW }));
+  assert.deepEqual(toOrientationProfile(loaded, NOW), toOrientationProfile(data, NOW));
+  assert.deepEqual(loaded.orientation.diplomas[1].domains, ['Informatique']);
 });
 
 test('Proposal compatibility: the diploma text and list stay in step with the Orientation rows', async () => {
@@ -187,7 +176,7 @@ test('fetchOrientationRequests lists prospects with orientation answers and no r
       json: async () => ({
         records: [
           { id: 'recOld', createdTime: '2026-12-10T09:00:00.000Z', fields: { [PF.name]: 'Ali', [PF.surname]: 'Ben', [PF.email]: 'ali@x.tn', [PF.orientationStudyGoal]: 'informatique' } },
-          { id: 'recNew', createdTime: '2026-12-20T09:00:00.000Z', fields: { [PF.name]: 'Sara', [PF.phone]: '+21650000000', [PF.orientationPromptDate]: '2026-12-21' } },
+          { id: 'recNew', createdTime: '2026-12-20T09:00:00.000Z', fields: { [PF.name]: 'Sara', [PF.phone]: '+21650000000' } },
         ],
       }),
     };
@@ -198,7 +187,7 @@ test('fetchOrientationRequests lists prospects with orientation answers and no r
   assert.match(params.get('filterByFormula'), /NOT\(\{Orientation — Report\}\)/);
   assert.deepEqual(list.map((r) => r.id), ['recNew', 'recOld']);
   const { pct, missing, ...rest } = list[0];
-  assert.deepEqual(rest, { id: 'recNew', fullName: 'Sara', contact: '+21650000000', studyGoal: '', receivedAt: '2026-12-20T09:00:00.000Z', promptDate: '2026-12-21' });
+  assert.deepEqual(rest, { id: 'recNew', fullName: 'Sara', contact: '+21650000000', studyGoal: '', receivedAt: '2026-12-20T09:00:00.000Z' });
   // Same completion as the Orientation file: only the name of the 9 requirements, no score.
   assert.equal(pct, 10);
   assert.ok(missing.includes('Nationality') && !missing.includes('Full name'));
@@ -219,4 +208,12 @@ test('Proposal content follows the Orientation file, without finances, services 
   assert.equal(rows['Experience 1'], 'Web developer, SAGEMCOM\n2026 - ongoing\nWeb');
   assert.equal(rows['What the student wants to study'], 'AI');
   assert.doesNotMatch(JSON.stringify(sections) + buildProposalEmailBody(data), /9000|secret service|Visa|2027-01-31|31\/01\/2027/);
+});
+
+test('the Orientation page no longer mentions the former assistant', () => {
+  const root = new URL('../src/', import.meta.url);
+  const files = ['lib/orientationItaly/', 'components/operations/orientationItaly/'].flatMap((dir) => readdirSync(new URL(dir, root)).map((f) => dir + f));
+  for (const f of [...files, 'pages/operations/OrientationItalyPage.jsx']) {
+    assert.doesNotMatch(readFileSync(new URL(f, root), 'utf8'), /claude|prompt/i, f);
+  }
 });
