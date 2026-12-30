@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import handler, { mailingSenders } from '../api/_lib/mailing.js';
 import { validateMailInput, renderMailText, parseMailCc } from '../src/lib/mailing.js';
+import { composeProblem, modelsFor } from '../src/lib/mailingCompose.js';
 import { PF, FIN, TABLES } from '../src/lib/config.js';
 import { ADMISSION_TEMPLATE_ID, ONBOARDING_TEMPLATE_ID, ONBOARDING_TEXT_TEMPLATE_ID } from '../src/lib/mailingSystemTemplates.js';
 import { describeProposal,describeInvoices } from '../src/lib/mailingStudentAttachments.js';
@@ -203,4 +204,33 @@ test('two invoice attachments remain attached and canonical amounts sum by curre
   if(secondCurrency==='EUR')assert.ok(plain.includes('300,25EUR'));else{assert.ok(plain.includes('100,125EUR'));assert.ok(plain.includes('200,125TND'));}
   assert.ok(!plain.includes('999USD'));assert.ok(!sent.html.includes('}} DT'));
  }
+});
+
+test('an email can go to somebody outside the database, and is kept in the history',async()=>{
+ const calls=mock(),send={...input,action:'send',recipient:{email:' guest@example.com ',firstName:'Lina'},idempotencyKey:'outside-request-1234'};
+ let response=res();await handler(req(send),response,env);assert.equal(response.code,200,JSON.stringify(response.body));
+ const payload=JSON.parse(calls.find(call=>call.url.includes('api.resend.com')).body);
+ assert.deepEqual(payload.to,['guest@example.com']);assert.equal(payload.subject,'Bonjour Lina');assert.equal(payload.text,'Bonjour Lina, guest@example.com');
+ assert.equal(JSON.parse(calls.find(call=>call.method==='POST'&&call.url.includes('tblh1SfFHOgW7gLPK')).body).fields.Recipient,'guest@example.com');
+ assert.ok(!calls.some(call=>call.url.includes(TABLES.prospects)));
+ for(const patch of [{recipient:{email:'bad'}},{recipient:{email:'a@example.com,b@example.com'}},{recipient:{email:'a@example.com',firstName:'x\r\nBcc: y'}},{recipient:{email:'a@example.com',firstName:'x'.repeat(101)}},{recipient:['a@example.com']},{studentId:'recStudent'},{recipient:undefined},
+  {systemTemplateId:ONBOARDING_TEMPLATE_ID,variables:{formule:'Premium',date_echeance:'2026-10-30',montant_a_payer:'1200'}},{attachments:[{studentDocument:'proposal',studentId:'recStudent',filename:'p.pdf'}]}]){
+  response=res();await handler(req({...send,...patch}),response,env);assert.equal(response.code,400,JSON.stringify(patch));
+ }
+ assert.equal(calls.filter(call=>call.url.includes('api.resend.com')).length,1);
+ const view=mock('View');response=res();await handler(req(send),response,env);assert.equal(response.code,403);assert.ok(!view.some(call=>call.url.includes('api.resend.com')));
+});
+test('without a first name the greeting has no stray space',()=>{
+ assert.equal(renderMailText('Bonjour {{firstName}},\nMerci {{fullName}}.',{email:'a@example.com'}),'Bonjour,\nMerci.');
+});
+test('models: the file models need a client; the others are open to everybody',()=>{
+ const list=[{id:'s',system:true},{id:'recA'}];
+ assert.deepEqual(modelsFor(list,'client').map(item=>item.id),['s','recA']);
+ assert.deepEqual(modelsFor(list,'other').map(item=>item.id),['recA']);
+});
+test('the page says what is missing before sending',()=>{
+ const ready={type:'other',recipient:{email:'a@example.com'},subject:'S',body:'B',cc:'',fromKey:'default'};
+ assert.equal(composeProblem(ready),'');
+ for(const [patch,word] of [[{recipient:{email:'x'}},/email/],[{type:'client',client:null},/client/],[{type:'client',client:{email:''}},/email/],[{subject:' '},/objet/],[{body:''},/message/],[{fromKey:''},/expéditeur/],[{cc:'bad'},/CC/]])assert.match(composeProblem({...ready,...patch}),word);
+ assert.equal(composeProblem({...ready,type:'client',client:{email:'c@example.com'},body:'',system:true}),'');
 });

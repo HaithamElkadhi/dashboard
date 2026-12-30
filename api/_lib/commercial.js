@@ -32,6 +32,7 @@ async function listAll(base, table, fields, token) {
 }
 
 const studentPhones = record => [PF.phone, PF.whatsappNumber].map(id => phoneMatchKey(record.fields?.[id])).filter(Boolean);
+const emailKey = value => String(value || '').trim().toLowerCase();
 const situations = record => list(record.fields?.[PF.situation]);
 
 // The CRM opens several lists at once: they share one reading. Kept a few seconds only.
@@ -56,7 +57,11 @@ async function readScope(user, env) {
     ...everyLead.filter(lead => !ownsLead(lead, user)).map(lead => phoneMatchKey(lead.phone)),
     ...students.filter(record => !mine.has(record.id)).flatMap(studentPhones),
   ].filter(key => key && !phones.has(key)));
-  return { userId: user.id, leads, phones, students, mine, otherPhones };
+  const otherEmails = new Set([
+    ...everyLead.filter(lead => !ownsLead(lead, user)).map(lead => emailKey(lead.email)),
+    ...students.filter(record => !mine.has(record.id)).map(record => emailKey(record.fields?.[PF.email])),
+  ].filter(Boolean));
+  return { userId: user.id, leads, phones, students, mine, otherPhones, otherEmails };
 }
 /** `fresh`: read again now, before refusing or writing something. */
 export function commercialScope(user, env, { fresh = false } = {}) {
@@ -77,6 +82,8 @@ async function scopeWhere(user, env, allowed, message) {
 }
 const NOT_YOURS = 'Cette fiche n’est pas celle d’un de vos leads.';
 export const requireOwnStudent = (user, env, id) => scopeWhere(user, env, scope => scope.mine.has(id), NOT_YOURS);
+/** Typed addresses: never the one of somebody else's lead or client. */
+export const refuseOthersEmails = (user, env, emails) => scopeWhere(user, env, scope => !emails.some(email => scope.otherEmails.has(emailKey(email))), 'Cette adresse est celle d’un lead ou d’un client suivi par quelqu’un d’autre.');
 
 // ── Bookings ──
 const bookingView = fields => ({ phone: fields[BK.phone] || '', studentName: fields[BK.studentName] || '', name: fields[BK.name] || '', prospectRecordIds: list(fields[BK.linkedProspect]) });

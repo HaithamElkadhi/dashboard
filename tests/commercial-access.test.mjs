@@ -373,3 +373,19 @@ test('Mailing: the shared templates are changed by the team only', async () => {
   assert.equal((await mailing(save)).code, 200);
   assert.equal((await mailing(null, `?studentId=${id('STheirs')}`)).code, 200);
 });
+
+test('Mailing: a Commercial may write outside the database, never to somebody else’s lead or client', async () => {
+  const data = seed();
+  data.leads.find(record => record.id === id('Free')).fields[F.email] = 'free@example.com';
+  const { sent } = mailMock({ data });
+  const other = (email, extra = {}) => mailing({ ...mail, recipient: { email, firstName: '' }, ...extra });
+  for (const email of ['theirs@example.com', 'THEIRS@example.com', 'free@example.com']) assert.equal((await other(email)).code, 403, email);
+  assert.equal((await other('guest@example.com', { cc: 'Theirs@example.com' })).code, 403);
+  assert.equal((await mailing({ ...mail, studentId: id('SMine'), cc: 'theirs@example.com' })).code, 403);
+  assert.equal(sent.length, 0);
+  assert.equal((await other('guest@example.com')).code, 200);
+  assert.equal((await other('mine@example.com')).code, 200);
+  assert.deepEqual(sent.map(item => item.to[0]), ['guest@example.com', 'mine@example.com']);
+  const team = mailMock({ role: 'Editor', data });
+  assert.equal((await other('theirs@example.com')).code, 200); assert.equal(team.sent.length, 1);
+});

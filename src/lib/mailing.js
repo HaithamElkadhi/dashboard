@@ -48,7 +48,8 @@ export function validateMailInput(input, { template = false, system = false } = 
 }
 export function renderMailText(text, student) {
   const values = { fullName: student.fullName || '', firstName: student.firstName || student.fullName?.split(/\s+/)[0] || '', email: student.email || '' };
-  return String(text).replace(/\{\{\s*(fullName|firstName|email)\s*\}\}/g, (_, key) => values[key]);
+  // An unknown name also takes away the space before it: "Bonjour," and not "Bonjour ,".
+  return String(text).replace(/( ?)\{\{\s*(fullName|firstName|email)\s*\}\}/g, (_, space, key) => values[key] ? space + values[key] : '');
 }
 export function normalizeMailTemplate(record) {
   const fields = record.fields || {};

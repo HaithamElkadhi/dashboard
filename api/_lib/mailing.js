@@ -1,6 +1,6 @@
 import { invoiceSelectionVariables } from '../../src/lib/mailingInvoiceTotals.js';
 import { requireUser, checkOrigin, authError, sendAuthError } from './auth.js';
-import { requireOwnStudent } from './commercial.js';
+import { refuseOthersEmails, requireOwnStudent } from './commercial.js';
 import { BASE_ID, TABLES, PF, FIN, DUE_STATUS } from '../../src/lib/config.js';
 import { SYSTEM_MAIL_TEMPLATES, findSystemTemplate, normalizeMailingStudent, renderOnboarding, validateOnboardingVariables } from '../../src/lib/mailingSystemTemplates.js';
 import { MAILING_LOGO_BASE64 } from './mailingLogo.js';
@@ -96,14 +96,21 @@ export default async function handler(req, res, env = process.env) {
     };
     let scope = null; // the leads of a Commercial, once a student is chosen
     const getStudent = async id => {
-      if (!validId(id)) throw authError(400, 'Choisissez un étudiant.');
+      if (!validId(id)) throw authError(400, 'Choisissez un client.');
       if (user.isCommercial) scope = await requireOwnStudent(user, env, id);
       const record = await request(`${TABLES.prospects}/${id}?returnFieldsByFieldId=true`);
-      if(record.id!==id)throw authError(400,'Étudiant introuvable.');
+      if(record.id!==id)throw authError(400,'Client introuvable.');
       studentRecords.set(id,record);
       const student = normalizeMailingStudent(record);
-      if (!isMailEmail(student.email)) throw authError(400, 'Cet étudiant ne possède pas une adresse email valide.');
+      if (!isMailEmail(student.email)) throw authError(400, 'Ce client ne possède pas une adresse email valide.');
       return student;
+    };
+    /** Somebody who has no file: only an email, and a first name if known. */
+    const getOutsider = ({ email, firstName = '' }) => {
+      const address = typeof email === 'string' ? email.trim() : '';
+      if (!isMailEmail(address) || address.length > 254) throw authError(400, 'Adresse email du destinataire invalide.');
+      if (typeof firstName !== 'string' || firstName.length > 100 || /[\r\n]/.test(firstName)) throw authError(400, 'Prénom du destinataire invalide.');
+      return { email: address, firstName: firstName.trim(), fullName: firstName.trim() };
     };
     if (req.method === 'GET') {
       const result = { senders, templates: SYSTEM_MAIL_TEMPLATES.map(template => ({ ...template, reservedAttachmentBytes: template.plainText ? 0 : Buffer.from(MAILING_LOGO_BASE64, 'base64').length })), history: [] };
@@ -133,7 +140,7 @@ export default async function handler(req, res, env = process.env) {
         const shared = scope?.students.some(record => !scope.mine.has(record.id) && String(record.fields?.[PF.email] || '').trim().toLowerCase() === student.email.trim().toLowerCase());
         const safeEmail = student.email.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
         const params = new URLSearchParams({ filterByFormula: `LOWER({Recipient})=LOWER('${safeEmail}')` });
-        if (shared) result.warning = [result.warning, 'Historique indisponible : cet email est aussi celui d’un autre étudiant.'].filter(Boolean).join(' ');
+        if (shared) result.warning = [result.warning, 'Historique indisponible : cet email est aussi celui d’un autre client.'].filter(Boolean).join(' ');
         else try { result.history = (await list(`${EMAIL_HISTORY_TABLE}?${params}`)).map(r => ({ id: r.id, subject: r.fields.Subject || '', recipient: r.fields.Recipient || '', sentAt: r.fields['Sent At'] || r.createdTime, actor: r.fields.Actor || '' })).sort((a,b) => b.sentAt.localeCompare(a.sentAt)); } catch { result.warning = [result.warning, 'Historique indisponible.'].filter(Boolean).join(' '); }
       }
       return res.json(result);
@@ -173,7 +180,12 @@ export default async function handler(req, res, env = process.env) {
     if (!/^[A-Za-z0-9_-]{16,100}$/.test(body.idempotencyKey || '')) throw authError(400, 'Identifiant d’envoi invalide.');
     if (!env.RESEND_API_KEY) throw authError(503, 'Envoi email non configuré.');
     if (systemTemplate?.admissionList && !input.attachments.some(file => file.studentDocument === 'admission')) throw authError(400, 'Joignez la liste des documents d’admission de l’étudiant.');
-    const student = await getStudent(body.studentId);
+    const outside = body.recipient !== undefined;
+    if (outside && (!body.recipient || typeof body.recipient !== 'object' || body.studentId)) throw authError(400, 'Choisissez un client ou une autre personne.');
+    if (outside && systemTemplate) throw authError(400, 'Ce modèle demande un client de la base.');
+    const student = outside ? getOutsider(body.recipient) : await getStudent(body.studentId);
+    const typed = [...(outside ? [student.email] : []), ...parseMailCc(input.cc)];
+    if (user.isCommercial && typed.length) await refuseOthersEmails(user, env, typed);
     const attachments = await resolveAttachments(input.attachments, systemTemplate ? MAX_SYSTEM_ATTACHMENT_BYTES : MAX_ATTACHMENT_BYTES,body.studentId);
     let message = { text: renderMailText(input.body, student) };
     if (systemTemplate) {

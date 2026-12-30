@@ -1,13 +1,16 @@
 import { invoiceSelectionVariables, formatInvoiceTotals } from '../../lib/mailingInvoiceTotals.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { fetchProspectsForSearch } from '../../lib/airtable.js';
+import { composeProblem, modelsFor } from '../../lib/mailingCompose.js';
 import { renderMailText, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_COUNT } from '../../lib/mailing.js';
 import { MAX_SYSTEM_ATTACHMENT_BYTES } from '../../lib/mailingAttachments.js';
 import { getOnboardingDefaults, getInvoiceMailingVariables, renderOnboarding, validateOnboardingVariables, findSystemTemplate } from '../../lib/mailingSystemTemplates.js';
 import StudentPicker from '../../components/documents/StudentPicker.jsx';
 import Modal from '../../components/Modal.jsx';
+import { ChoiceCard, MailPreview, Step, fileCount } from '../../components/mailing/ComposeParts.jsx';
+import { CheckCircleIcon, FileTextIcon, GraduationCapIcon, LayersIcon, MailIcon, PencilIcon, PlusIcon, UserIcon } from '../../components/icons.jsx';
 import { Field, ErrorMessage, inputClass, buttonClass, primaryClass } from '../../components/prospection/controls.jsx';
 
 async function api(body, signal, studentId = '') {
@@ -20,12 +23,6 @@ const empty = () => ({ name: '', subject: '', body: '', cc: '', fromKey: '', att
 const bytes = files => files.reduce((sum, file) => sum + (file.size ?? Math.floor(file.content.length * 3 / 4)), 0);
 const emptyVariables = () => ({ formule: '', date_echeance: '', montant_a_payer: '' });
 const documentKey = file => `${file.studentDocument}:${file.studentId}:${file.paymentId || ''}:${file.invoiceAttachmentId || ''}`;
-function HtmlPreview({ html }) {
-  return <iframe title="Aperçu du mail de bienvenue JEEXPERT" sandbox="" referrerPolicy="no-referrer" srcDoc={html} className="h-[620px] w-full rounded-xl border border-border bg-white" />;
-}
-function TextPreview({ text }) {
-  return <p className="max-h-[620px] overflow-auto whitespace-pre-wrap break-words rounded-lg bg-canvas p-4 text-sm">{text}</p>;
-}
 
 // The student document a system email attaches on its own.
 const automaticDocument = (template, context) => (!template?.system ? null : template.admissionList ? context?.admissionAttachment : template.plainText ? null : context?.proposalAttachment) || null;
@@ -33,7 +30,10 @@ const automaticDocument = (template, context) => (!template?.system ? null : tem
 export default function MailingPage() {
   const { canWrite, user } = useAuth();
   const commercial = !!user?.isCommercial; // their own leads only; the shared templates are changed by the team
-  const [students, setStudents] = useState([]), [studentId, setStudentId] = useState('');
+  const [students, setStudents] = useState([]), [clientId, setClientId] = useState('');
+  const [type, setType] = useState('client'), [recipient, setRecipient] = useState({ email: '', firstName: '' });
+  const [start, setStart] = useState(''), [edited, setEdited] = useState(false), [search, setSearch] = useState(''), [showCc, setShowCc] = useState(false);
+  const studentId = type === 'client' ? clientId : '';
   const [senders, setSenders] = useState([]), [templates, setTemplates] = useState([]), [history, setHistory] = useState([]);
   const [draft, setDraft] = useState(empty), [templateId, setTemplateId] = useState('');
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState(''), [warning, setWarning] = useState('');
@@ -41,12 +41,12 @@ export default function MailingPage() {
   const [historyStatus, setHistoryStatus] = useState('');
   const [context, setContext] = useState(null), [contextLoading, setContextLoading] = useState(false), [contextWarning, setContextWarning] = useState('');
   const [variables, setVariables] = useState(emptyVariables), [paymentId, setPaymentId] = useState('');
-  const key = useRef(crypto.randomUUID());
+  const key = useRef(crypto.randomUUID()), message = useRef(null), writeStep = useRef(null), top = useRef(null), fileId = useId();
   const student = students.find(item => item.id === studentId);
   const systemTemplate = findSystemTemplate(templateId), isSystem = !!systemTemplate, isPlainText = !!systemTemplate?.plainText, isAdmission = !!systemTemplate?.admissionList;
   const checkSystemMail = () => {
     if (!isAdmission) return validateOnboardingVariables(emailVariables);
-    if (!draft.attachments.some(file => file.studentDocument === 'admission')) throw new Error(context?.admissionAttachment ? 'Cochez la liste des documents d’admission à joindre.' : 'Cet étudiant n’a pas encore de liste. Préparez-la dans Documents requis.');
+    if (!draft.attachments.some(file => file.studentDocument === 'admission')) throw new Error(context?.admissionAttachment ? 'Cochez la liste des documents d’admission à joindre.' : 'Ce client n’a pas encore de liste. Préparez-la dans Documents requis.');
   };
   const selectedInvoices = (context?.invoices || []).filter(invoice => draft.attachments.some(file => file.studentDocument==='invoice' && documentKey(file)===documentKey(invoice)));
   const selectedTotals = selectedInvoices.length ? invoiceSelectionVariables(selectedInvoices) : null;
@@ -64,9 +64,10 @@ export default function MailingPage() {
         setPaymentId('');
       }
     }
+    if (field !== 'name') setEdited(true);
     setDraft(old => ({...old,[field]:value})); key.current = crypto.randomUUID(); setSent(false); setNotice('');
   };
-  const changeVariable = (field, value) => { setVariables(old => ({ ...old, [field]: value })); key.current = crypto.randomUUID(); setSent(false); setNotice(''); };
+  const changeVariable = (field, value) => { setEdited(true); setVariables(old => ({ ...old, [field]: value })); key.current = crypto.randomUUID(); setSent(false); setNotice(''); };
   const load = async () => {
     setLoading(true); setError('');
     try {
@@ -96,13 +97,34 @@ export default function MailingPage() {
     setDraft(old => old.attachments.some(file => file.studentDocument && documentKey(file) === documentKey(automatic)) ? old : { ...old, attachments: [...old.attachments, automatic] });
     key.current = crypto.randomUUID(); setSent(false);
   }, [systemTemplate, studentId, context?.student?.id, context?.proposalAttachment, context?.admissionAttachment]);
+  const canReplace = () => !edited || window.confirm('Remplacer le message que vous avez modifié ?');
+  const goTo = place => requestAnimationFrame(() => place.current?.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
   const chooseTemplate = id => {
-    if ((draft.body || draft.subject) && !window.confirm('Remplacer le message actuel ?')) return;
     const model = templates.find(item => item.id === id);
     const automatic = context?.student?.id === studentId ? automaticDocument(model, context) : null;
     setTemplateId(id); setDraft(model ? { ...model, fromKey: senders.some(sender => sender.key === model.fromKey) ? model.fromKey : senders[0]?.key || '', attachments: [...model.attachments, ...(automatic ? [automatic] : [])] } : { ...empty(), fromKey: senders[0]?.key || '' });
-    key.current = crypto.randomUUID(); setSent(false); setNotice(''); setError('');
+    setShowCc(!!model?.cc); setEdited(false); key.current = crypto.randomUUID(); setSent(false); setNotice(''); setError('');
   };
+  const chooseStart = next => {
+    if (next === start || !canReplace()) return;
+    chooseTemplate(''); setStart(next); if (next === 'blank') goTo(writeStep);
+  };
+  const chooseModel = id => { if (id === templateId || !canReplace()) return; chooseTemplate(id); goTo(writeStep); };
+  const newRecipient = () => { setPreview(false); key.current = crypto.randomUUID(); setSent(false); setNotice(''); setError(''); };
+  const dropDocuments = () => setDraft(old => ({ ...old, attachments: old.attachments.filter(file => !file.studentDocument) }));
+  const chooseType = next => {
+    if (next === type) return;
+    if (next === 'other' && isSystem) { if (!canReplace()) return; chooseTemplate(''); }
+    dropDocuments(); setType(next); newRecipient();
+  };
+  const chooseClient = id => { if (id === clientId) return; dropDocuments(); setClientId(id); setContext(null); newRecipient(); };
+  const changeRecipient = (field, value) => { setRecipient(old => ({ ...old, [field]: value })); newRecipient(); };
+  const insert = tag => {
+    const area = message.current, from = area?.selectionStart ?? draft.body.length, to = area?.selectionEnd ?? from;
+    change('body', draft.body.slice(0, from) + tag + draft.body.slice(to));
+    requestAnimationFrame(() => { area?.focus(); area?.setSelectionRange(from + tag.length, from + tag.length); });
+  };
+  const startAgain = () => { chooseTemplate(''); setStart(''); setRecipient({ email: '', firstName: '' }); goTo(top); };
   const toggleDocument = (document, checked) => {
     const remaining = draft.attachments.filter(file => !file.studentDocument || documentKey(file) !== documentKey(document));
     const next = checked ? [...remaining, document] : remaining;
@@ -128,7 +150,7 @@ export default function MailingPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       const result = await api({ action: 'save-template', ...(update ? { id: templateId } : {}), input: { name: draft.name, subject: draft.subject, body: draft.body, cc: draft.cc, fromKey: draft.fromKey, attachments: draft.attachments } });
-      setTemplates(old => [...old.filter(item => item.id !== result.template.id), result.template]); setTemplateId(result.template.id); setDraft(result.template); setNotice('Modèle enregistré avec ses pièces jointes.');
+      setTemplates(old => [...old.filter(item => item.id !== result.template.id), result.template]); setTemplateId(result.template.id); setDraft(result.template); setStart('model'); setEdited(false); setNotice('Modèle enregistré avec ses pièces jointes.');
     } catch (err) {
       setError(err.message);
       if (err.partial) {
@@ -145,42 +167,66 @@ export default function MailingPage() {
     if (busy || sent) return; setBusy(true); setError('');
     try {
       if (isSystem) checkSystemMail();
-      const result = await api({ action: 'send', studentId, subject: draft.subject, body: draft.body, cc: draft.cc, fromKey: draft.fromKey, attachments: draft.attachments, idempotencyKey: key.current, ...(isSystem ? { systemTemplateId: templateId, variables: emailVariables } : {}) });
-      setSent(true); setPreview(false); setNotice(`Email accepté par le service d’envoi pour ${student.email}.${result.warning ? ` ${result.warning}` : ''}`);
-      try { const data = await api(null, undefined, studentId); setHistory(data.history || []); } catch { /* Sending succeeded; preserve the confirmation. */ }
+      const result = await api({ action: 'send', ...(type === 'other' ? { recipient } : { studentId }), subject: draft.subject, body: draft.body, cc: draft.cc, fromKey: draft.fromKey, attachments: draft.attachments, idempotencyKey: key.current, ...(isSystem ? { systemTemplateId: templateId, variables: emailVariables } : {}) });
+      setSent(true); setPreview(false); setNotice(`Email accepté par le service d’envoi pour ${person.email}.${result.warning ? ` ${result.warning}` : ''}`);
+      if (studentId) try { const data = await api(null, undefined, studentId); setHistory(data.history || []); } catch { /* Sending succeeded; preserve the confirmation. */ }
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
+  const person = type === 'client' ? { ...student, ...context?.student } : { email: recipient.email.trim(), firstName: recipient.firstName.trim(), fullName: recipient.firstName.trim() };
+  const models = modelsFor(templates, type), shownModels = models.filter(model => model.name.toLowerCase().includes(search.trim().toLowerCase()));
+  const sender = senders.find(item => item.key === draft.fromKey);
+  const writing = start === 'blank' || !!templateId;
+  const subject = renderMailText(draft.subject, person), text = isPlainText ? onboarding.text : renderMailText(draft.body, person);
+  const review = event => {
+    event.preventDefault(); setError('');
+    try {
+      const problem = composeProblem({ type, client: student, recipient, ...draft, system: isSystem });
+      if (problem) throw new Error(problem);
+      if (type === 'client' && contextLoading) throw new Error('La fiche du client se charge. Réessayez dans un instant.');
+      if (type === 'client' && !context?.student) throw new Error(contextWarning || 'La fiche du client n’a pas pu être chargée.');
+      if (isSystem) checkSystemMail();
+      setPreview(true);
+    } catch (err) { setError(err.message); }
+  };
   return <div className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
-    <div><Link to="/operations" className="text-sm text-brand">← Operations</Link><h1 className="mt-3 text-2xl font-semibold text-text-strong">Mailing</h1><p className="mt-1 text-sm text-text-muted">Vos modèles, vos pièces jointes et vos emails personnalisés aux étudiants.</p></div>
-    <ErrorMessage>{error}</ErrorMessage>
-    {notice && <p role="status" className="rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-800">{notice}</p>}
+    <div ref={top}><Link to="/operations" className="text-sm text-brand">← Operations</Link><h1 className="mt-3 text-2xl font-semibold text-text-strong">Nouvel email</h1><p className="mt-1 text-sm text-text-muted">Choisissez la personne, partez d’un modèle ou d’une page blanche, puis envoyez.</p></div>
     {warning && <p role="status" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">{warning}</p>}
-    {loading ? <p role="status">Chargement de Mailing…</p> : <div className="grid gap-5 lg:grid-cols-[300px_1fr]">
-      <aside className="space-y-5">
-        <section className="space-y-4 rounded-xl border border-border bg-surface p-5"><h2 className="font-semibold text-text-strong">Bibliothèque de modèles</h2>
-          <Field label="Email type"><select className={inputClass} value={templateId} disabled={busy} onChange={event => chooseTemplate(event.target.value)}><option value="">Rédiger un nouvel email</option>{templates.map(model => <option key={model.id} value={model.id}>{model.system ? 'Système · ' : ''}{model.name}</option>)}</select></Field>
-          {!templates.length && !commercial && <p className="text-sm text-text-muted">Créez votre premier modèle depuis le formulaire.</p>}
-          <p className="text-xs text-text-muted">Le modèle reste intact lorsque vous adaptez le message ou ses pièces jointes.{!commercial && ' Enregistrez explicitement pour le modifier.'}</p>
-          {isSystem && <p className="rounded-lg bg-brand/10 p-3 text-xs text-brand">{isAdmission ? 'Modèle système en texte simple, sans design ni logo. La liste PDF de l’étudiant, le guide de la moussadaka et la liste des traducteurs sont joints automatiquement. Le texte d’origine est protégé.' : isPlainText ? 'Modèle système en texte simple, sans design ni logo : identité étudiant, formule et premier paiement personnalisés. Le texte d’origine est protégé.' : 'Modèle système HTML : identité étudiant, formule et premier paiement personnalisés. Le design d’origine est protégé.'}</p>}
-        </section>
-        <section className="space-y-3 rounded-xl border border-border bg-surface p-5"><h2 className="font-semibold text-text-strong">Historique de l’étudiant</h2>
-          {!studentId ? <p className="text-sm text-text-muted">Choisissez un étudiant pour consulter ses envois.</p> : historyStatus ? <p role="status" className="text-sm text-text-muted">{historyStatus}</p> : !history.length ? <p className="text-sm text-text-muted">Aucun envoi enregistré.</p> : <ul className="max-h-96 space-y-3 overflow-auto">{history.map(item => <li key={item.id} className="border-b border-border pb-3 text-sm"><p className="break-words font-medium">{item.subject}</p><p className="text-xs text-text-muted">{item.sentAt ? new Date(item.sentAt).toLocaleString('fr-FR') : ''}</p><p className="break-words text-xs text-text-muted">{item.actor}</p></li>)}</ul>}
-        </section>
-      </aside>
-      <section className="rounded-xl border border-border bg-surface p-5 sm:p-6">
-        <form className="space-y-4" onSubmit={event => {
-          event.preventDefault(); setError('');
-          try { if (!context?.student || contextLoading) throw new Error('Attendez le chargement de la fiche étudiant.'); if (isSystem) checkSystemMail(); setPreview(true); }
-          catch (err) { setError(err.message); }
-        }}>
-            <StudentPicker students={students} value={studentId} disabled={busy} onChange={id => { if (id === studentId) return; setDraft(old => ({ ...old, attachments: old.attachments.filter(file => !file.studentDocument) })); setStudentId(id); setContext(null); setPreview(false); key.current = crypto.randomUUID(); setSent(false); setNotice(''); }} />
-            {student && <p className="break-words text-sm text-text-muted">À : {student.email || 'Adresse email manquante dans la fiche étudiant.'}</p>}
-          <fieldset disabled={busy || !canWrite} className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2"><Field label="Expéditeur JEEXPERT"><select required className={inputClass} value={draft.fromKey} onChange={event => change('fromKey', event.target.value)}><option value="">Choisir une adresse</option>{senders.map(sender => <option key={sender.key} value={sender.key}>{sender.label} · {sender.email}</option>)}</select></Field><Field label="CC (facultatif)"><input className={inputClass} value={draft.cc} placeholder="nom@exemple.com, autre@exemple.com" onChange={event => change('cc', event.target.value)} /></Field></div>
-            {!senders.length && <p className="text-sm text-amber-800">Aucune adresse d’expédition configurée.</p>}
-            <Field label="Objet"><input required maxLength={300} className={inputClass} value={studentId ? renderMailText(draft.subject, context?.student || student || {}) : draft.subject} onChange={event => change('subject', event.target.value)} /></Field>
-            {isAdmission ? null : isSystem ? <div className="space-y-4">
-              <h2 className="font-semibold text-text-strong">Informations du mail de bienvenue</h2>
+    {!canWrite && <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">Votre rôle permet la consultation uniquement.</p>}
+    {loading ? <p role="status">Chargement de Mailing…</p> : !templates.length ? <div className="space-y-3"><ErrorMessage>{error || 'Mailing n’a pas pu être chargé.'}</ErrorMessage><button type="button" className={buttonClass} onClick={load}>Recharger les données</button></div> : <form noValidate className="space-y-5" onSubmit={review}>
+      <Step number={1} title="À qui écrivez-vous ?">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <ChoiceCard icon={UserIcon} title="Un client" text="Choisi dans la base" selected={type === 'client'} disabled={busy} onClick={() => chooseType('client')} />
+          <ChoiceCard icon={MailIcon} title="Une autre personne" text="Pas dans la base : tapez son email" selected={type === 'other'} disabled={busy} onClick={() => chooseType('other')} />
+        </div>
+        <div className="mt-4">{type === 'client' ? <>
+          <StudentPicker noun="client" students={students} value={clientId} disabled={busy} onChange={chooseClient} />
+          {student && !student.email && <p className="mt-2 text-sm text-amber-800">Adresse email manquante dans la fiche de ce client.</p>}
+          {studentId && <details className="mt-3 rounded-xl bg-canvas px-4 py-3 text-sm"><summary className="cursor-pointer font-medium text-text-strong">Derniers envois à ce client{historyStatus ? '' : ` (${history.length})`}</summary>
+            {historyStatus ? <p role="status" className="mt-2 text-text-muted">{historyStatus}</p> : !history.length ? <p className="mt-2 text-text-muted">Aucun envoi enregistré.</p> : <ul className="mt-3 max-h-64 space-y-3 overflow-auto">{history.map(item => <li key={item.id} className="border-b border-border pb-3"><p className="break-words font-medium">{item.subject}</p><p className="break-words text-xs text-text-muted">{[item.sentAt && new Date(item.sentAt).toLocaleString('fr-FR'), item.actor].filter(Boolean).join(' · ')}</p></li>)}</ul>}
+          </details>}
+        </> : <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Email"><input type="email" autoComplete="off" maxLength={254} disabled={busy} className={inputClass} value={recipient.email} placeholder="nom@exemple.com" onChange={event => changeRecipient('email', event.target.value)} /></Field>
+          <Field label="Prénom (facultatif)"><input autoComplete="off" maxLength={100} disabled={busy} className={inputClass} value={recipient.firstName} placeholder="Pour « Bonjour … »" onChange={event => changeRecipient('firstName', event.target.value)} /></Field>
+        </div>}</div>
+      </Step>
+      <Step number={2} title="Comment voulez-vous commencer ?">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <ChoiceCard icon={LayersIcon} title="Utiliser un modèle" text="Texte et fichiers déjà prêts" selected={start === 'model'} disabled={busy} onClick={() => chooseStart('model')} />
+          <ChoiceCard icon={PencilIcon} title="Écrire moi-même" text="Une page blanche" selected={start === 'blank'} disabled={busy} onClick={() => chooseStart('blank')} />
+        </div>
+        {start === 'model' && <div className="mt-5 space-y-3 border-t border-border pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-sm font-semibold text-text-strong">Choisissez un modèle</h3>{models.length > 6 && <input type="search" aria-label="Rechercher un modèle" placeholder="Rechercher un modèle…" className={`${inputClass} sm:max-w-xs`} value={search} onChange={event => setSearch(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} />}</div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{shownModels.map(model => <ChoiceCard key={model.id} icon={model.system ? GraduationCapIcon : FileTextIcon} title={model.name} text={fileCount(model.attachments.length)} badge={model.system ? 'Dossier client' : ''} selected={templateId === model.id} disabled={busy} onClick={() => chooseModel(model.id)} />)}</div>
+          {!shownModels.length && <p className="text-sm text-text-muted">{models.length ? 'Aucun modèle ne correspond à cette recherche.' : 'Aucun modèle enregistré pour l’instant. Choisissez « Écrire moi-même ».'}</p>}
+          {type === 'other' && <p className="text-xs text-text-muted">Les modèles de dossier (bienvenue, facture, admission) demandent un client de la base.</p>}
+        </div>}
+      </Step>
+      <Step number={3} title="Vérifiez et envoyez" sectionRef={writeStep}>
+        {!writing ? <p className="text-sm text-text-muted">{start === 'model' ? 'Choisissez un modèle ci-dessus pour voir votre email ici.' : 'Choisissez d’abord un modèle ou une page blanche.'}</p> : <div className="grid gap-6 lg:grid-cols-2">
+          <fieldset disabled={busy || !canWrite} className="min-w-0 space-y-4">
+            <Field label="Objet"><input maxLength={300} className={inputClass} value={draft.subject} placeholder="De quoi parle votre email ?" onChange={event => change('subject', event.target.value)} /></Field>
+            {isAdmission ? <p className="rounded-xl bg-canvas p-3 text-sm text-text-muted">Le texte de ce modèle est fixe. Vérifiez la liste du client ci-dessous.</p> : isSystem ? <div className="space-y-4">
+              <h3 className="font-semibold text-text-strong">Informations à vérifier</h3>
               {contextLoading && <p role="status" className="text-sm text-text-muted">Chargement de la fiche et des paiements…</p>}
               {contextWarning && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{contextWarning}</p>}
               {context?.student && <p className="break-words text-sm text-text-muted">Prénom : {context.student.firstName || '—'} · Nom : {context.student.lastName || '—'} · Email : {context.student.email}</p>}
@@ -192,41 +238,57 @@ export default function MailingPage() {
               }}><option value="">Saisie manuelle / choisir un paiement</option>{context.payments.map(payment => <option key={payment.id} value={payment.id}>{payment.amount} DT · {payment.dueDate || 'Sans échéance'}</option>)}</select></Field>}
               <div className="grid gap-4 sm:grid-cols-2"><Field label="Échéance"><input required disabled={contextLoading} type="date" className={inputClass} value={variables.date_echeance} onChange={event => changeVariable('date_echeance', event.target.value)} /></Field>{selectedTotals ? <Field label="Total des factures sélectionnées"><input readOnly className={inputClass} value={formatInvoiceTotals(selectedTotals.totaux)} /></Field> : <><Field label="Montant à payer"><input required disabled={contextLoading} type="number" min="0.001" step="0.001" className={inputClass} value={variables.montant_a_payer} onChange={event => changeVariable('montant_a_payer', event.target.value)} /></Field><Field label="Devise"><select className={inputClass} value={variables.devise || 'TND'} onChange={event=>changeVariable('devise',event.target.value)}>{['TND','EUR','USD','GBP','CAD'].map(code=><option key={code}>{code}</option>)}</select></Field></>}</div>
               <p className="text-xs text-text-muted">Les données sont préremplies quand elles existent. Vérifiez-les avant envoi. Ces ajustements concernent uniquement cet email.</p>
-            </div> : <>
-              <Field label="Message"><textarea required rows={10} maxLength={20000} className={inputClass} value={draft.body} onChange={event => change('body', event.target.value)} /></Field>
-              <p className="text-xs text-text-muted">Texte simple. Variables disponibles : {'{{fullName}}, {{firstName}}, {{email}}'}. Elles seront remplacées pour l’étudiant choisi.</p>
-            </>}
+            </div> : <div className="space-y-2">
+              <Field label="Message"><textarea ref={message} rows={12} maxLength={20000} className={inputClass} value={draft.body} placeholder="Bonjour," onChange={event => change('body', event.target.value)} /></Field>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted"><span>Insérer :</span>{[['Prénom', '{{firstName}}'], ['Nom complet', '{{fullName}}'], ['Email', '{{email}}']].map(([label, tag]) => <button key={tag} type="button" className={buttonClass} onClick={() => insert(tag)}>{label}</button>)}</div>
+              {/\{\{/.test(draft.subject + draft.body) && <p className="text-xs text-text-muted">Les mots entre accolades sont remplacés pour chaque personne : regardez l’aperçu.</p>}
+            </div>}
             {isSystem && <section className="space-y-3 rounded-xl border border-border bg-canvas p-4">
-              <h2 className="text-sm font-semibold text-text-strong">Documents de l’étudiant</h2>
-              {!studentId ? <p className="text-sm text-text-muted">{isAdmission ? 'Choisissez un étudiant pour charger sa liste de documents.' : 'Choisissez un étudiant pour charger son Proposal et ses factures.'}</p> : contextLoading ? <p role="status" className="text-sm text-text-muted">Chargement des documents disponibles…</p> : context?.student?.id === studentId ? isAdmission ? <>
-                {context.admissionAttachment ? <label className="flex min-h-11 items-start gap-3 text-sm"><input type="checkbox" className="mt-1 h-4 w-4 accent-current" checked={draft.attachments.some(file => file.studentDocument && documentKey(file) === documentKey(context.admissionAttachment))} onChange={event => toggleDocument(context.admissionAttachment, event.target.checked)} /><span><strong className="block">Liste de {context.student.fullName}</strong><span className="text-xs text-text-muted">{context.admissionAttachment.count} documents cochés dans « Documents requis ». Le PDF est préparé avec la liste enregistrée au moment de l’envoi.</span></span></label> : <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Cet étudiant n’a pas encore de liste enregistrée.</p>}
+              <h3 className="text-sm font-semibold text-text-strong">Documents du client</h3>
+              {!studentId ? <p className="text-sm text-text-muted">{isAdmission ? 'Choisissez un client pour charger sa liste de documents.' : 'Choisissez un client pour charger son Proposal et ses factures.'}</p> : contextLoading ? <p role="status" className="text-sm text-text-muted">Chargement des documents disponibles…</p> : context?.student?.id === studentId ? isAdmission ? <>
+                {context.admissionAttachment ? <label className="flex min-h-11 items-start gap-3 text-sm"><input type="checkbox" className="mt-1 h-4 w-4 accent-current" checked={draft.attachments.some(file => file.studentDocument && documentKey(file) === documentKey(context.admissionAttachment))} onChange={event => toggleDocument(context.admissionAttachment, event.target.checked)} /><span><strong className="block">Liste de {context.student.fullName}</strong><span className="text-xs text-text-muted">{context.admissionAttachment.count} documents cochés dans « Documents requis ». Le PDF est préparé avec la liste enregistrée au moment de l’envoi.</span></span></label> : <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Ce client n’a pas encore de liste enregistrée.</p>}
                 {commercial ? <p className="text-sm text-text-muted">Demandez à un admin de préparer ou de modifier cette liste.</p> : <Link className="inline-flex min-h-11 items-center text-sm text-brand underline underline-offset-4" to={`/operations/documents?studentId=${studentId}`}>{context.admissionAttachment ? 'Modifier la liste dans Documents' : 'Préparer la liste dans Documents → Documents requis'}</Link>}
               </> : <>
-                {context.proposalAttachment ? <label className="flex min-h-11 items-start gap-3 text-sm"><input type="checkbox" className="mt-1 h-4 w-4 accent-current" checked={draft.attachments.some(file => file.studentDocument && documentKey(file) === documentKey(context.proposalAttachment))} onChange={event => toggleDocument(context.proposalAttachment, event.target.checked)} /><span><strong className="block">Proposal de {context.student.fullName}</strong><span className="text-xs text-text-muted">PDF personnalisé, préparé avec les données enregistrées au moment de l’envoi.</span></span></label> : <p className="text-sm text-text-muted">Aucun Proposal enregistré pour cet étudiant. Complétez son Proposal {commercial ? 'depuis le CRM' : 'dans Operations'} pour pouvoir le joindre.</p>}
-                <h3 className="pt-2 text-sm font-medium text-text-strong">Factures disponibles ({context.invoices.length})</h3>
-                {!context.invoices.length ? <p className="text-sm text-text-muted">Aucune facture disponible dans les paiements liés à cet étudiant.</p> : <ul className="max-h-72 space-y-2 overflow-y-auto">{context.invoices.map(invoice => <li key={documentKey(invoice)}><label className="flex min-h-11 items-start gap-3 rounded-lg border border-border bg-surface p-3 text-sm"><input type="checkbox" className="mt-1 h-4 w-4 accent-current" checked={draft.attachments.some(file => file.studentDocument && documentKey(file) === documentKey(invoice))} onChange={event => toggleDocument(invoice, event.target.checked)} /><span className="min-w-0"><strong className="block break-words">{invoice.reference || invoice.filename}</strong><span className="block text-xs text-text-muted">{invoice.amount} {invoice.currency} · {invoice.status || 'Sans statut'}</span><span className="block break-words text-xs text-text-muted">{invoice.invoiceAttachmentId ? 'PDF enregistré' : 'PDF généré depuis le paiement'} · {invoice.filename}</span></span></label></li>)}</ul>}
-              </> : <p className="text-sm text-text-muted">Les documents de cet étudiant n’ont pas pu être chargés.</p>}
+                {context.proposalAttachment ? <label className="flex min-h-11 items-start gap-3 text-sm"><input type="checkbox" className="mt-1 h-4 w-4 accent-current" checked={draft.attachments.some(file => file.studentDocument && documentKey(file) === documentKey(context.proposalAttachment))} onChange={event => toggleDocument(context.proposalAttachment, event.target.checked)} /><span><strong className="block">Proposal de {context.student.fullName}</strong><span className="text-xs text-text-muted">PDF personnalisé, préparé avec les données enregistrées au moment de l’envoi.</span></span></label> : <p className="text-sm text-text-muted">Aucun Proposal enregistré pour ce client. Complétez son Proposal {commercial ? 'depuis le CRM' : 'dans Operations'} pour pouvoir le joindre.</p>}
+                <h4 className="pt-2 text-sm font-medium text-text-strong">Factures disponibles ({context.invoices.length})</h4>
+                {!context.invoices.length ? <p className="text-sm text-text-muted">Aucune facture disponible dans les paiements liés à ce client.</p> : <ul className="max-h-72 space-y-2 overflow-y-auto">{context.invoices.map(invoice => <li key={documentKey(invoice)}><label className="flex min-h-11 items-start gap-3 rounded-lg border border-border bg-surface p-3 text-sm"><input type="checkbox" className="mt-1 h-4 w-4 accent-current" checked={draft.attachments.some(file => file.studentDocument && documentKey(file) === documentKey(invoice))} onChange={event => toggleDocument(invoice, event.target.checked)} /><span className="min-w-0"><strong className="block break-words">{invoice.reference || invoice.filename}</strong><span className="block text-xs text-text-muted">{invoice.amount} {invoice.currency} · {invoice.status || 'Sans statut'}</span><span className="block break-words text-xs text-text-muted">{invoice.invoiceAttachmentId ? 'PDF enregistré' : 'PDF généré depuis le paiement'} · {invoice.filename}</span></span></label></li>)}</ul>}
+              </> : <p className="text-sm text-text-muted">Les documents de ce client n’ont pas pu être chargés.</p>}
             </section>}
-            <div className="space-y-2"><Field label="Pièces jointes"><input type="file" multiple onChange={addFiles} className="block w-full text-sm" /></Field><p className="text-xs text-text-muted">{isSystem ? '20 fichiers, 6 Mo au total, documents par défaut' + (isPlainText ? ' inclus. ' : ' et logo inclus. ') + 'Ajouts manuels : 3 Mo maximum. Vous pouvez retirer un document pour cet envoi.' : '20 fichiers, 3 Mo au total maximum.' + (commercial ? '' : ' Les fichiers sont conservés dans le modèle uniquement après enregistrement.')}</p>
+            <div className="space-y-2">
+              <div className="relative flex flex-wrap gap-2">
+                <input id={fileId} type="file" multiple onChange={addFiles} className="peer sr-only" />
+                <label htmlFor={fileId} className={`${buttonClass} cursor-pointer gap-2 peer-focus-visible:ring-2 peer-focus-visible:ring-brand ${busy || !canWrite ? 'pointer-events-none opacity-50' : ''}`}><PlusIcon size={16} />Ajouter un fichier</label>
+                {!showCc && <button type="button" className={buttonClass} onClick={() => setShowCc(true)}>Ajouter un CC</button>}
+              </div>
               <ul className="space-y-2">{draft.attachments.map((file, index) => <li key={`${index}-${file.filename}`} className="flex items-center justify-between gap-2 rounded-lg bg-canvas px-3 py-2 text-sm"><span className="break-all">{file.filename}</span><button type="button" className={buttonClass} aria-label={`Retirer ${file.filename}`} onClick={() => change('attachments', draft.attachments.filter((_, i) => i !== index))}>Retirer</button></li>)}</ul>
+              <p className="text-xs text-text-muted">{isSystem ? `20 fichiers et 6 Mo au total, dont 3 Mo ajoutés par vous.` : '20 fichiers et 3 Mo au total.'}</p>
             </div>
-            {isSystem && !isAdmission && <p className="rounded-lg bg-canvas p-3 text-xs text-text-muted">{isPlainText ? 'Conditions générales FR/AR et présentation des services ajoutées par défaut.' : 'Conditions générales FR/AR, manuel du portail, brochure et Proposal disponible ajoutés par défaut.'} Cochez les factures à joindre. La liste des documents reste fixe dans le mail.</p>}
-            {!isSystem && !commercial && <div className="border-t border-border pt-4"><Field label="Nom du modèle (pour enregistrer)"><input maxLength={100} className={inputClass} value={draft.name} onChange={event => change('name', event.target.value)} placeholder="Ex. Documents à fournir pour le visa" /></Field>
-              <div className="mt-3 flex flex-wrap gap-2"><button type="button" className={buttonClass} disabled={!draft.name.trim() || !draft.subject.trim() || !draft.body.trim()} onClick={() => saveTemplate(false)}>Enregistrer comme nouveau modèle</button>{templateId && <button type="button" className={buttonClass} disabled={!draft.name.trim()} onClick={() => saveTemplate(true)}>Mettre à jour le modèle</button>}</div>
-            </div>}
+            {showCc && <Field label="CC"><input className={inputClass} value={draft.cc} placeholder="nom@exemple.com, autre@exemple.com" onChange={event => change('cc', event.target.value)} /></Field>}
+            <Field label="Envoyer depuis"><select className={inputClass} value={draft.fromKey} onChange={event => change('fromKey', event.target.value)}><option value="">Choisir une adresse</option>{senders.map(item => <option key={item.key} value={item.key}>{item.label} · {item.email}</option>)}</select></Field>
+            {!senders.length && <p className="text-sm text-amber-800">Aucune adresse d’expédition configurée.</p>}
+            {!isSystem && !commercial && <details className="rounded-xl border border-border px-4 py-3"><summary className="cursor-pointer text-sm font-medium text-text-strong">{templateId ? 'Modifier ou copier ce modèle' : 'Garder cet email comme modèle'}</summary><div className="mt-3 space-y-3">
+              <Field label="Nom du modèle"><input maxLength={100} className={inputClass} value={draft.name} onChange={event => change('name', event.target.value)} placeholder="Ex. Documents à fournir pour le visa" /></Field>
+              <p className="text-xs text-text-muted">Sans enregistrement, vos changements concernent seulement cet email.</p>
+              <div className="flex flex-wrap gap-2"><button type="button" className={buttonClass} disabled={!draft.name.trim() || !draft.subject.trim() || !draft.body.trim()} onClick={() => saveTemplate(false)}>Enregistrer comme nouveau modèle</button>{templateId && <button type="button" className={buttonClass} disabled={!draft.name.trim()} onClick={() => saveTemplate(true)}>Mettre à jour le modèle</button>}</div>
+            </div></details>}
           </fieldset>
-          {isSystem && <div className="space-y-2"><h2 className="text-sm font-semibold text-text-strong">{isPlainText ? 'Aperçu du message' : 'Aperçu du design HTML'}</h2>{isPlainText ? <TextPreview text={onboarding.text} /> : <HtmlPreview html={onboarding.html} />}</div>}
-          {!canWrite && <p className="text-sm text-text-muted">Votre rôle permet la consultation uniquement.</p>}
-          <div className="flex justify-end"><button className={primaryClass} disabled={busy || !canWrite || !student?.email || !draft.fromKey || sent || contextLoading || !context?.student}>Aperçu avant envoi</button></div>
-        </form>
-      </section>
-    </div>}
-    {!loading && error && <button className={buttonClass} disabled={busy} onClick={load}>Recharger les données</button>}
-    {preview && <Modal title="Vérifier l’email avant envoi" onClose={() => { if (!busy) setPreview(false); }}><div className="space-y-4">
-      <p className="break-words text-sm"><strong>De :</strong> {senders.find(item => item.key === draft.fromKey)?.email}<br /><strong>À :</strong> {student?.fullName} · {student?.email}{draft.cc && <><br /><strong>CC :</strong> {draft.cc}</>}</p>
-      <h3 className="break-words font-semibold">{renderMailText(draft.subject, context?.student || student || {})}</h3>{isSystem && !isPlainText ? <HtmlPreview html={onboarding.html} /> : <TextPreview text={isPlainText ? onboarding.text : renderMailText(draft.body, context?.student || student || {})} />}
-      <p className="break-words text-sm">Pièces jointes : {draft.attachments.map(file => file.filename).join(', ') || 'Aucune'}</p><ErrorMessage>{error}</ErrorMessage>
-      <div className="flex justify-end gap-2"><button disabled={busy} className={buttonClass} onClick={() => setPreview(false)}>Modifier</button><button disabled={busy || sent} className={primaryClass} onClick={send}>{busy ? 'Envoi…' : 'Envoyer l’email'}</button></div>
+          <div className="min-w-0"><div className="space-y-2 lg:sticky lg:top-4"><h3 className="text-sm font-semibold text-text-strong">Aperçu en direct</h3>
+            <MailPreview from={sender?.email} to={[person.fullName, person.email].filter(Boolean).join(' · ')} cc={draft.cc} subject={subject} text={text} html={isSystem && !isPlainText ? onboarding.html : ''} files={draft.attachments} />
+          </div></div>
+        </div>}
+        <div className="mt-5 space-y-3 empty:hidden">
+          <ErrorMessage>{!preview && error}</ErrorMessage>
+          {notice && <p role="status" className="flex items-start gap-2 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-800"><CheckCircleIcon size={20} className="shrink-0" /><span className="min-w-0 break-words">{notice}</span></p>}
+          {writing && <div className="flex flex-wrap items-center justify-end gap-3 border-t border-border pt-4">
+            {sent ? <button type="button" className={primaryClass} onClick={startAgain}>Écrire un autre email</button> : <button className={`${primaryClass} gap-2 px-6`} disabled={busy || !canWrite}><MailIcon size={18} />Envoyer</button>}
+          </div>}
+        </div>
+      </Step>
+    </form>}
+    {preview && <Modal title="Envoyer cet email ?" onClose={() => { if (!busy) setPreview(false); }}><div className="space-y-4">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">{[['À', [person.fullName, person.email].filter(Boolean).join(' · ')], ['CC', draft.cc], ['De', sender?.email], ['Objet', subject], ['Fichiers', draft.attachments.map(file => file.filename).join(', ') || 'Aucun']].filter(([, value]) => value).map(([label, value]) => <div key={label} className="contents"><dt className="text-text-muted">{label}</dt><dd className="min-w-0 break-words font-medium text-text-strong">{value}</dd></div>)}</dl>
+      <ErrorMessage>{error}</ErrorMessage>
+      <div className="flex justify-end gap-2"><button type="button" disabled={busy} className={buttonClass} onClick={() => setPreview(false)}>Modifier</button><button type="button" disabled={busy || sent} className={primaryClass} onClick={send}>{busy ? 'Envoi…' : 'Envoyer l’email'}</button></div>
     </div></Modal>}
   </div>;
 }
