@@ -22,10 +22,10 @@ async function api(body, signal, studentId = '') {
 const empty = () => ({ name: '', subject: '', body: '', cc: '', fromKey: '', attachments: [] });
 const bytes = files => files.reduce((sum, file) => sum + (file.size ?? Math.floor(file.content.length * 3 / 4)), 0);
 const emptyVariables = () => ({ formule: '', date_echeance: '', montant_a_payer: '' });
-const documentKey = file => `${file.studentDocument}:${file.studentId}:${file.paymentId || ''}:${file.invoiceAttachmentId || ''}`;
+const documentKey = file => `${file.studentDocument}:${file.studentId}:${file.paymentId || ''}:${file.invoiceAttachmentId || ''}:${file.reportId || ''}`;
 
 // The student document a system email attaches on its own.
-const automaticDocument = (template, context) => (!template?.system ? null : template.admissionList ? context?.admissionAttachment : template.plainText ? null : context?.proposalAttachment) || null;
+const automaticDocument = (template, context) => (!template?.system ? null : template.admissionList ? context?.admissionAttachment : template.orientationReport ? context?.orientationAttachment : template.plainText ? null : context?.proposalAttachment) || null;
 
 export default function MailingPage() {
   const { canWrite, user } = useAuth();
@@ -43,8 +43,12 @@ export default function MailingPage() {
   const [variables, setVariables] = useState(emptyVariables), [paymentId, setPaymentId] = useState('');
   const key = useRef(crypto.randomUUID()), message = useRef(null), writeStep = useRef(null), top = useRef(null), fileId = useId();
   const student = students.find(item => item.id === studentId);
-  const systemTemplate = findSystemTemplate(templateId), isSystem = !!systemTemplate, isPlainText = !!systemTemplate?.plainText, isAdmission = !!systemTemplate?.admissionList;
+  const systemTemplate = findSystemTemplate(templateId), isSystem = !!systemTemplate, isPlainText = !!systemTemplate?.plainText, isAdmission = !!systemTemplate?.admissionList, isOrientation = !!systemTemplate?.orientationReport;
   const checkSystemMail = () => {
+    if (isOrientation) {
+      if (!draft.attachments.some(file => file.studentDocument === 'orientation')) throw new Error(context?.orientationAttachment ? 'Cochez le Proposal du client à joindre.' : `Ce client n’a pas encore de Proposal. ${commercial ? 'Demandez à un admin de créer son PDF' : 'Créez son PDF dans Orientation — Italy'}.`);
+      return;
+    }
     if (!isAdmission) return validateOnboardingVariables(emailVariables);
     if (!draft.attachments.some(file => file.studentDocument === 'admission')) throw new Error(context?.admissionAttachment ? 'Cochez la liste des documents d’admission à joindre.' : 'Ce client n’a pas encore de liste. Préparez-la dans Documents requis.');
   };
@@ -85,7 +89,7 @@ export default function MailingPage() {
     api(null, controller.signal, studentId).then(data => {
       if (controller.signal.aborted) return;
       setHistory(data.history || []); setHistoryStatus(data.warning || '');
-      setContext({ student: data.student, payments: data.payments || [], proposalAttachment: data.proposalAttachment || null, admissionAttachment: data.admissionAttachment || null, invoices: data.invoices || [] }); setContextWarning(data.contextWarning || '');
+      setContext({ student: data.student, payments: data.payments || [], proposalAttachment: data.proposalAttachment || null, admissionAttachment: data.admissionAttachment || null, orientationAttachment: data.orientationAttachment || null, invoices: data.invoices || [] }); setContextWarning(data.contextWarning || '');
       setVariables(getOnboardingDefaults(data.student, data.payments || []));
       setPaymentId(data.payments?.length === 1 ? data.payments[0].id : ''); key.current = crypto.randomUUID();
     }).catch(err => { if (err.name !== 'AbortError') { setHistoryStatus(err.message); setContextWarning(err.message); } }).finally(() => { if (!controller.signal.aborted) setContextLoading(false); });
@@ -96,7 +100,7 @@ export default function MailingPage() {
     if (!automatic) return;
     setDraft(old => old.attachments.some(file => file.studentDocument && documentKey(file) === documentKey(automatic)) ? old : { ...old, attachments: [...old.attachments, automatic] });
     key.current = crypto.randomUUID(); setSent(false);
-  }, [systemTemplate, studentId, context?.student?.id, context?.proposalAttachment, context?.admissionAttachment]);
+  }, [systemTemplate, studentId, context?.student?.id, context?.proposalAttachment, context?.admissionAttachment, context?.orientationAttachment]);
   const canReplace = () => !edited || window.confirm('Remplacer le message que vous avez modifié ?');
   const goTo = place => requestAnimationFrame(() => place.current?.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
   const chooseTemplate = id => {
@@ -225,7 +229,7 @@ export default function MailingPage() {
         {!writing ? <p className="text-sm text-text-muted">{start === 'model' ? 'Choisissez un modèle ci-dessus pour voir votre email ici.' : 'Choisissez d’abord un modèle ou une page blanche.'}</p> : <div className="grid gap-6 lg:grid-cols-2">
           <fieldset disabled={busy || !canWrite} className="min-w-0 space-y-4">
             <Field label="Objet"><input maxLength={300} className={inputClass} value={draft.subject} placeholder="De quoi parle votre email ?" onChange={event => change('subject', event.target.value)} /></Field>
-            {isAdmission ? <p className="rounded-xl bg-canvas p-3 text-sm text-text-muted">Le texte de ce modèle est fixe. Vérifiez la liste du client ci-dessous.</p> : isSystem ? <div className="space-y-4">
+            {isAdmission || isOrientation ? <p className="rounded-xl bg-canvas p-3 text-sm text-text-muted">Le texte de ce modèle est fixe. Vérifiez {isAdmission ? 'la liste' : 'le Proposal'} du client ci-dessous.</p> : isSystem ? <div className="space-y-4">
               <h3 className="font-semibold text-text-strong">Informations à vérifier</h3>
               {contextLoading && <p role="status" className="text-sm text-text-muted">Chargement de la fiche et des paiements…</p>}
               {contextWarning && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{contextWarning}</p>}
@@ -245,7 +249,11 @@ export default function MailingPage() {
             </div>}
             {isSystem && <section className="space-y-3 rounded-xl border border-border bg-canvas p-4">
               <h3 className="text-sm font-semibold text-text-strong">Documents du client</h3>
-              {!studentId ? <p className="text-sm text-text-muted">{isAdmission ? 'Choisissez un client pour charger sa liste de documents.' : 'Choisissez un client pour charger son Proposal et ses factures.'}</p> : contextLoading ? <p role="status" className="text-sm text-text-muted">Chargement des documents disponibles…</p> : context?.student?.id === studentId ? isAdmission ? <>
+              {!studentId ? <p className="text-sm text-text-muted">{isAdmission ? 'Choisissez un client pour charger sa liste de documents.' : isOrientation ? 'Choisissez un client pour charger son Proposal.' : 'Choisissez un client pour charger son Proposal et ses factures.'}</p> : contextLoading ? <p role="status" className="text-sm text-text-muted">Chargement des documents disponibles…</p> : context?.student?.id === studentId ? isOrientation ? <>
+                {context.orientationAttachment ? <label className="flex min-h-11 items-start gap-3 text-sm"><input type="checkbox" className="mt-1 h-4 w-4 accent-current" checked={draft.attachments.some(file => file.studentDocument && documentKey(file) === documentKey(context.orientationAttachment))} onChange={event => toggleDocument(context.orientationAttachment, event.target.checked)} /><span className="min-w-0"><strong className="block">Proposal de {context.student.fullName}</strong><span className="block break-words text-xs text-text-muted">Dernier PDF d’orientation · {context.orientationAttachment.filename}</span></span></label> : <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Ce client n’a pas encore de Proposal (PDF d’orientation).</p>}
+                {context.orientationAttachment?.stale && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Le dossier a changé depuis ce PDF. Créez un nouveau PDF avant l’envoi.</p>}
+                {commercial ? <p className="text-sm text-text-muted">Demandez à un admin de créer ou de refaire ce PDF.</p> : <Link className="inline-flex min-h-11 items-center text-sm text-brand underline underline-offset-4" to={`/operations/orientation-italy?prospect=${studentId}`}>{context.orientationAttachment ? 'Ouvrir son orientation' : 'Créer son PDF dans Orientation — Italy'}</Link>}
+              </> : isAdmission ? <>
                 {context.admissionAttachment ? <label className="flex min-h-11 items-start gap-3 text-sm"><input type="checkbox" className="mt-1 h-4 w-4 accent-current" checked={draft.attachments.some(file => file.studentDocument && documentKey(file) === documentKey(context.admissionAttachment))} onChange={event => toggleDocument(context.admissionAttachment, event.target.checked)} /><span><strong className="block">Liste de {context.student.fullName}</strong><span className="text-xs text-text-muted">{context.admissionAttachment.count} documents cochés dans « Documents requis ». Le PDF est préparé avec la liste enregistrée au moment de l’envoi.</span></span></label> : <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Ce client n’a pas encore de liste enregistrée.</p>}
                 {commercial ? <p className="text-sm text-text-muted">Demandez à un admin de préparer ou de modifier cette liste.</p> : <Link className="inline-flex min-h-11 items-center text-sm text-brand underline underline-offset-4" to={`/operations/documents?studentId=${studentId}`}>{context.admissionAttachment ? 'Modifier la liste dans Documents' : 'Préparer la liste dans Documents → Documents requis'}</Link>}
               </> : <>

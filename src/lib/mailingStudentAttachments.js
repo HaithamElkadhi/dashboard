@@ -17,6 +17,11 @@ export function describeAdmissionList(studentRecord) {
   return count ? { studentDocument:'admission',studentId:studentRecord.id,filename:`Documents admission - ${safeName(studentRecord.fields[PF.fullName])}.pdf`,count,size:350000 } : null;
 }
 export const isInvoicePdf = file => file && typeof file.filename === 'string' && /\.pdf$/i.test(file.filename) && (!file.type || file.type === 'application/pdf');
+/** The latest PDF of the Orientation page. `isStale(report)`: the answers changed since that PDF. */
+export function describeOrientation(studentRecord, isStale = () => false) {
+  const latest = (Array.isArray(studentRecord.fields?.[PF.orientationReport]) ? studentRecord.fields[PF.orientationReport] : []).filter(isInvoicePdf).at(-1);
+  return latest ? { studentDocument:'orientation',studentId:studentRecord.id,reportId:latest.id,filename:safePdfName(latest.filename),size:Number(latest.size)||350000,stale:isStale(latest) } : null;
+}
 export function describeInvoices(paymentRecords,studentRecord) {
   return paymentRecords.filter(record=>record.fields?.[FIN.prospects]?.includes(studentRecord.id)).flatMap(record=>{
     const f=record.fields, reference=String(f[FIN.reference] || record.id).slice(0,150);

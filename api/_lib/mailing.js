@@ -7,11 +7,18 @@ import { CONTACT_TEMPLATE } from '../../src/lib/mailingContact.js';
 import { MAILING_LOGO_BASE64 } from './mailingLogo.js';
 import { readDefaultMailingAttachment } from './mailingDefaultAttachments.js';
 import { MAX_SYSTEM_ATTACHMENT_BYTES } from '../../src/lib/mailingAttachments.js';
-import { describeAdmissionList, describeProposal, describeInvoices, isInvoicePdf } from '../../src/lib/mailingStudentAttachments.js';
+import { orientationDataFromRecord } from '../../src/lib/airtable.js';
+import { toOrientationProfile } from '../../src/lib/orientationItaly/orientationMapping.js';
+import { recommend, reportCode, reportStale } from '../../src/lib/orientationItaly/recommend.js';
+import { describeAdmissionList, describeOrientation, describeProposal, describeInvoices, isInvoicePdf } from '../../src/lib/mailingStudentAttachments.js';
 import { buildMailingAdmissionList, buildMailingProposal, buildMailingInvoice } from './mailingPdfDocuments.js';
 import { EMAIL_HISTORY_TABLE } from '../../src/lib/contactActivity.js';
 import { MAX_ATTACHMENT_BYTES, isMailEmail, parseMailCc, validateMailInput, renderMailText, normalizeMailTemplate } from '../../src/lib/mailing.js';
 const DEFAULT_ATTACHMENTS_FIELD = 'fldMh2yYS25eewHIM';
+/** Same check as the Orientation page. Only a warning: an unreadable file must not close Mailing. */
+const orientationStale = record => latest => {
+  try { const data = orientationDataFromRecord(record); return reportStale({ latest, made: null, code: reportCode(toOrientationProfile(data), recommend(data)) }); } catch { return false; }
+};
 const validId = value => /^rec[A-Za-z0-9]+$/.test(value || '');
 export function mailingSenders(env) {
   return [['default', 'Principal', env.RESEND_FROM], ['contact', 'Contact', env.RESEND_FROM_CONTACT], ['ecole', 'École', env.RESEND_FROM_ECOLE || env.RESEND_FROM_CONTACT_Ecole]].filter(([, , address]) => address?.trim()).map(([key, label, address]) => ({ key, label, email: address.trim() }));
@@ -32,6 +39,16 @@ export default async function handler(req, res, env = process.env) {
     const list = async path => { const records = []; let offset; do { const page = await request(path + (path.includes('?') ? '&' : '?') + new URLSearchParams({ pageSize: '100', ...(offset ? { offset } : {}) })); records.push(...(page.records || [])); offset = page.offset; } while (offset); return records; };
     const studentRecords = new Map();
     const selectedInvoices = new Map();
+    const readStoredPdf = async (stored, room, name) => {
+      const url=new URL(stored.url);
+      if (url.protocol!=='https:' || url.username || url.password || !/^(?:[a-z0-9-]+\.)*(?:airtableusercontent\.com|dl\.airtable\.com)$/.test(url.hostname)) throw authError(400,`Adresse invalide : ${name}.`);
+      const download=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(20000)});
+      if (!download.ok) throw authError(503,`Téléchargement impossible : ${name}.`);
+      if (stored.size>room || Number(download.headers.get('content-length'))>room) throw authError(400,'Pièces jointes trop volumineuses.');
+      let size=0;const chunks=[];
+      for await (const chunk of download.body) {size+=chunk.length;if(size>room)throw authError(400,'Pièces jointes trop volumineuses.');chunks.push(Buffer.from(chunk));}
+      return Buffer.concat(chunks).toString('base64');
+    };
     const resolveAttachments = async (files, maxBytes = MAX_ATTACHMENT_BYTES, studentId = '') => {
       const cache = new Map(); let total = 0; const resolved = [];
       for (const file of files) {
@@ -47,6 +64,10 @@ export default async function handler(req, res, env = process.env) {
             const descriptor=describeAdmissionList(studentRecord);
             if (!descriptor || descriptor.filename!==file.filename) throw authError(400,'Liste des documents d’admission introuvable. Enregistrez-la dans Documents requis.');
             loaded=await buildMailingAdmissionList(studentRecord,descriptor.filename);
+          } else if (file.studentDocument==='orientation') {
+            const descriptor=describeOrientation(studentRecord);
+            if (!descriptor || descriptor.reportId!==file.reportId || descriptor.filename!==file.filename) throw authError(400,'Le PDF d’orientation a changé ou n’existe plus. Rechargez la page.');
+            loaded={filename:descriptor.filename,content:await readStoredPdf(studentRecord.fields[PF.orientationReport].find(item=>item.id===file.reportId),maxBytes-total,'Proposal')};
           } else {
             const payment=await request(`${TABLES.paiements}/${file.paymentId}?returnFieldsByFieldId=true`);
             if (!payment.fields?.[FIN.prospects]?.includes(studentId)) throw authError(400,'Facture liée à un autre étudiant.');
@@ -55,14 +76,7 @@ export default async function handler(req, res, env = process.env) {
             selectedInvoices.set(file.paymentId,descriptor);
             if (file.invoiceAttachmentId) {
               const stored=payment.fields[FIN.invoice].find(item=>item.id===file.invoiceAttachmentId && isInvoicePdf(item));
-              const url=new URL(stored.url);
-              if (url.protocol!=='https:' || url.username || url.password || !/^(?:[a-z0-9-]+\.)*(?:airtableusercontent\.com|dl\.airtable\.com)$/.test(url.hostname)) throw authError(400,'Adresse de facture invalide.');
-              if (stored.size > maxBytes) throw authError(400,'Facture trop volumineuse.');
-              const download=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(20000)});
-              if (!download.ok || Number(download.headers.get('content-length'))>maxBytes) throw authError(503,'Téléchargement de facture impossible.');
-              let size=0;const chunks=[];
-              for await (const chunk of download.body) {size+=chunk.length;if(size+total>maxBytes)throw authError(400,'Pièces jointes trop volumineuses.');chunks.push(Buffer.from(chunk));}
-              loaded={filename:descriptor.filename,content:Buffer.concat(chunks).toString('base64')};
+              loaded={filename:descriptor.filename,content:await readStoredPdf(stored,maxBytes-total,'facture')};
             } else { loaded=await buildMailingInvoice(payment,studentRecord); loaded.filename=descriptor.filename; }
           }
           total+=Buffer.from(loaded.content,'base64').length;
@@ -122,6 +136,7 @@ export default async function handler(req, res, env = process.env) {
         result.student = student;
         result.proposalAttachment = describeProposal(studentRecords.get(studentId));
         result.admissionAttachment = describeAdmissionList(studentRecords.get(studentId));
+        result.orientationAttachment = describeOrientation(studentRecords.get(studentId), orientationStale(studentRecords.get(studentId)));
         result.invoices = [];
         result.payments = [];
         try {
@@ -181,6 +196,7 @@ export default async function handler(req, res, env = process.env) {
     if (!/^[A-Za-z0-9_-]{16,100}$/.test(body.idempotencyKey || '')) throw authError(400, 'Identifiant d’envoi invalide.');
     if (!env.RESEND_API_KEY) throw authError(503, 'Envoi email non configuré.');
     if (systemTemplate?.admissionList && !input.attachments.some(file => file.studentDocument === 'admission')) throw authError(400, 'Joignez la liste des documents d’admission de l’étudiant.');
+    if (systemTemplate?.orientationReport && !input.attachments.some(file => file.studentDocument === 'orientation')) throw authError(400, 'Joignez le Proposal (PDF d’orientation) du client.');
     const outside = body.recipient !== undefined;
     if (outside && (!body.recipient || typeof body.recipient !== 'object' || body.studentId)) throw authError(400, 'Choisissez un client ou une autre personne.');
     if (outside && systemTemplate) throw authError(400, 'Ce modèle demande un client de la base.');
@@ -196,7 +212,7 @@ export default async function handler(req, res, env = process.env) {
           const {montant_a_payer,devise,totaux} = invoiceSelectionVariables([...selectedInvoices.values()]);
           Object.assign(inputVariables,{montant_a_payer,devise,totaux});
         }
-        const variables = systemTemplate.admissionList ? {} : validateOnboardingVariables(inputVariables);
+        const variables = systemTemplate.admissionList || systemTemplate.orientationReport ? {} : validateOnboardingVariables(inputVariables);
         const rendered = renderOnboarding({student,variables,attachments,templateId:systemTemplate.id});
         message = systemTemplate.plainText ? {text:rendered.text} : {html:rendered.html,text:rendered.text};
       } catch (error) { throw authError(400,error.message); }

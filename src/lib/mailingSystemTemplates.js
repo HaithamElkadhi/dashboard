@@ -1,7 +1,7 @@
 import { formatInvoiceTotals } from './mailingInvoiceTotals.js';
 import { PF } from './config.js';
 import { ONBOARDING_HTML } from './mailingTemplates/onboardingHtml.js';
-import { ADMISSION_DEFAULT_ATTACHMENTS, ONBOARDING_DEFAULT_ATTACHMENTS } from './mailingAttachments.js';
+import { ADMISSION_DEFAULT_ATTACHMENTS, ONBOARDING_DEFAULT_ATTACHMENTS, ORIENTATION_DEFAULT_ATTACHMENTS } from './mailingAttachments.js';
 
 export const ONBOARDING_TEMPLATE_ID = 'system-onboarding';
 export const ONBOARDING_TEXT_TEMPLATE_ID = 'system-onboarding-text';
@@ -121,6 +121,35 @@ Vos documents en pièces jointes
 
 L’équipe JEEXPERT
 www.jeexpert-study.com`;
+export const ORIENTATION_TEMPLATE_ID = 'system-orientation-proposal';
+// Always sent with the student's latest orientation PDF, called "Proposal" with clients. Prices stay in the PDF only.
+const ORIENTATION_TEXT = `Bonjour {{prenom_etudiant}},
+
+Nous avons étudié votre profil et préparé votre Proposal pour vos études en Italie. Tout est en pièces jointes.
+
+Voici dans quel ordre lire vos documents
+
+1. Votre Proposal : votre orientation, avec les domaines d’études adaptés à votre profil.
+2. Nos services : ce que nous faisons pour vous, de l’orientation à votre installation en Italie.
+3. Nos tarifs : le prix de l’accompagnement, les étapes de paiement et ce qui est inclus.
+4. Le tableau des universités : les universités publiques italiennes, leur niveau de sélection, leurs frais de dossier et leurs dates de candidature pour 2027/28.
+
+Les dates de candidature peuvent changer : le site officiel de chaque université fait foi.
+
+Et maintenant ?
+
+Lisez votre Proposal tranquillement, puis écrivez-nous ou prenez rendez-vous. Nous répondrons à vos questions et nous choisirons ensemble la suite.
+
+- Rendez-vous : https://book.jeexpert.com/
+- WhatsApp Tunisie : +216 50 511 915
+- WhatsApp Italie : +39 352 088 0880
+- E-mail : contact@jeexpert-study.com
+- Notre bureau : Bureau 3/4, 11 Avenue Habib Thameur, 1000 Tunis
+
+À très bientôt,
+
+L’équipe JEEXPERT
+www.jeexpert-study.com`;
 export const SYSTEM_MAIL_TEMPLATES = Object.freeze([Object.freeze({
   id: ONBOARDING_TEMPLATE_ID, system: true, name: 'Bienvenue / Onboarding JEEXPERT',
   subject: 'Bienvenue chez JEEXPERT — {{fullName}}', body: ONBOARDING_TEXT, cc: '', fromKey: 'contact', attachments: ONBOARDING_DEFAULT_ATTACHMENTS,
@@ -130,6 +159,9 @@ export const SYSTEM_MAIL_TEMPLATES = Object.freeze([Object.freeze({
 }), Object.freeze({
   id: ADMISSION_TEMPLATE_ID, system: true, plainText: true, admissionList: true, name: 'Documents d’admission',
   subject: 'Votre dossier Italie : documents d’admission', body: ADMISSION_TEXT, cc: '', fromKey: 'contact', attachments: ADMISSION_DEFAULT_ATTACHMENTS,
+}), Object.freeze({
+  id: ORIENTATION_TEMPLATE_ID, system: true, plainText: true, orientationReport: true, name: 'Onboarding : Proposal et Tarifs',
+  subject: 'Votre Proposal pour vos études en Italie', body: ORIENTATION_TEXT, cc: '', fromKey: 'contact', attachments: ORIENTATION_DEFAULT_ATTACHMENTS,
 })]);
 export const findSystemTemplate = id => SYSTEM_MAIL_TEMPLATES.find(template => template.id === id) || null;
 

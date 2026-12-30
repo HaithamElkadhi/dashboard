@@ -52,3 +52,9 @@ Les descriptions sélectionnées préremplissent la formule et la première date
 ## Nos coordonnées
 
 **Nos coordonnées** (`src/lib/mailingContact.js`) gives the office address, hours, phone numbers, website and Facebook page. It is plain text, can be sent to a client or to anybody else, and can be adapted before each send. The page cannot overwrite it: change the file, or save an adapted copy as a new model.
+
+## Onboarding : Proposal et Tarifs
+
+Text-only email for a client of the database. It always carries the latest PDF saved by Orientation — Italy (called "Proposal" with clients), plus the services brochure, the service fees and the universities table. Without an orientation PDF the send is refused; the page warns when the client's answers changed after the PDF was made.
+
+The fees and the universities table are `service-fees.pdf` and `universities-table.pdf` in `api/_lib/mailing-defaults`. To replace one, overwrite the file and update its size in `src/lib/mailingAttachments.js`. The table shows the statuses of 21 December 2026, so it needs regular updates.

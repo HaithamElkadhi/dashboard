@@ -5,7 +5,7 @@ import { validateMailInput, renderMailText, parseMailCc } from '../src/lib/maili
 import { CONTACT_TEMPLATE } from '../src/lib/mailingContact.js';
 import { composeProblem, modelsFor } from '../src/lib/mailingCompose.js';
 import { PF, FIN, TABLES } from '../src/lib/config.js';
-import { SYSTEM_MAIL_TEMPLATES, ADMISSION_TEMPLATE_ID, ONBOARDING_TEMPLATE_ID, ONBOARDING_TEXT_TEMPLATE_ID } from '../src/lib/mailingSystemTemplates.js';
+import { ORIENTATION_TEMPLATE_ID, SYSTEM_MAIL_TEMPLATES, ADMISSION_TEMPLATE_ID, ONBOARDING_TEMPLATE_ID, ONBOARDING_TEXT_TEMPLATE_ID } from '../src/lib/mailingSystemTemplates.js';
 import { describeProposal,describeInvoices } from '../src/lib/mailingStudentAttachments.js';
 import { ADMISSION_DEFAULT_ATTACHMENTS, ONBOARDING_DEFAULT_ATTACHMENTS } from '../src/lib/mailingAttachments.js';
 import { readFileSync } from 'node:fs';
@@ -241,7 +241,7 @@ test('the two welcome models are hidden from the list, the others stay',()=>{
  assert.deepEqual(modelsFor(list,'other').map(item=>item.id),['recB']);
 });
 test('the file models have short names in the list; the subject the client reads is unchanged',()=>{
- assert.deepEqual(modelsFor(SYSTEM_MAIL_TEMPLATES,'client').map(item=>[item.name,item.subject]),[['Facture et Contrat','Votre dossier Italie : conditions et facture'],['Documents d’admission','Votre dossier Italie : documents d’admission']]);
+ assert.deepEqual(modelsFor(SYSTEM_MAIL_TEMPLATES,'client').map(item=>[item.name,item.subject]),[['Facture et Contrat','Votre dossier Italie : conditions et facture'],['Documents d’admission','Votre dossier Italie : documents d’admission'],['Onboarding : Proposal et Tarifs','Votre Proposal pour vos études en Italie']]);
 });
 test('the contact model gives address, hours, numbers, site and Facebook, to a client or anybody else',async()=>{
  for(const value of ['11 Avenue Habib Thameur, Bureau 3/4','1000 Tunis','9h à 17h','+216 50 511 915','+39 352 088 0880','contact@jeexpert-study.com','https://www.jeexpert-study.com','https://facebook.com/jeexpertstd'])assert.ok(CONTACT_TEMPLATE.body.includes(value),value);
@@ -252,4 +252,25 @@ test('the contact model gives address, hours, numbers, site and Facebook, to a c
  response=res();await handler(req({action:'send',recipient:{email:'guest@example.com',firstName:''},idempotencyKey:'contact-request-1234',...model,fromKey:'default'}),response,env);
  assert.equal(response.code,200,JSON.stringify(response.body));assert.ok(JSON.parse(calls.find(call=>call.url.includes('api.resend.com')).body).text.startsWith('Bonjour,\n'));
  response=res();await handler(req({action:'save-template',id:model.id,input:{...input,name:'Overwrite'}}),response,env);assert.equal(response.code,400);
+});
+test('the Proposal onboarding sends the latest orientation PDF, the services, the fees and the universities',async()=>{
+ const calls=mock(),normal=globalThis.fetch;
+ const report=(id,name,url='https://v5.airtableusercontent.com/'+id)=>({id,filename:name,type:'application/pdf',size:5,url});
+ let reports=[report('attOld','JEEXPERT_Orientation_Ada.pdf'),report('attNew','JEEXPERT_Orientation_Ada-0000000.pdf')];
+ globalThis.fetch=async(url,init)=>String(url).includes('/recStudent')?{ok:true,json:async()=>({id:'recStudent',fields:{[PF.fullName]:'Ada Lovelace',[PF.name]:'Ada',[PF.email]:'ada@example.com',[PF.orientationReport]:reports}})}:String(url).startsWith('https://v5.airtableusercontent.com/')?new Response('%PDF-'):normal(url,init);
+ const get=req({},'GET');get.url+='?studentId=recStudent';let response=res();await handler(get,response,env);
+ const found=response.body.orientationAttachment,model=response.body.templates.find(item=>item.id===ORIENTATION_TEMPLATE_ID);
+ assert.equal(found.reportId,'attNew');assert.equal(found.url,undefined);assert.equal(found.stale,true);
+ assert.deepEqual(model.attachments.map(file=>file.filename),['JEEXPERT_Nos_services.pdf','JEEXPERT_Frais_de_service.pdf','JEEXPERT_Tableau_Universites_Italie_2027-28.pdf']);
+ const send={...input,action:'send',studentId:'recStudent',systemTemplateId:ORIENTATION_TEMPLATE_ID,idempotencyKey:'orientation-request-1',attachments:[...model.attachments,found]};
+ response=res();await handler(req(send),response,env);assert.equal(response.code,200,JSON.stringify(response.body));
+ const payload=JSON.parse(calls.find(call=>call.url.includes('api.resend.com')).body);
+ assert.equal(payload.html,undefined);assert.ok(payload.text.startsWith('Bonjour Ada,\n'));assert.ok(!/\{\{|À compléter/.test(payload.text));
+ assert.deepEqual(payload.attachments.map(file=>file.filename),[...model.attachments,found].map(file=>file.filename));
+ for(const file of payload.attachments)assert.equal(Buffer.from(file.content,'base64').subarray(0,5).toString(),'%PDF-');
+ for(const patch of [{attachments:model.attachments},{attachments:[{...found,studentId:'recOther'}]},{attachments:[{...found,reportId:'attOld'}]},{attachments:[{...found,reportId:'../x'}]},{attachments:[{...found,filename:'forged.pdf'}]},{systemTemplateId:undefined}]){response=res();await handler(req({...send,...patch}),response,env);assert.equal(response.code,400,JSON.stringify(patch));}
+ reports=[report('attNew','JEEXPERT_Orientation_Ada-0000000.pdf','https://localhost/private')];response=res();await handler(req(send),response,env);assert.equal(response.code,400);
+ reports=[];response=res();await handler(req(send),response,env);assert.equal(response.code,400);
+ response=res();await handler(get,response,env);assert.equal(response.body.orientationAttachment,null);
+ assert.equal(calls.filter(call=>call.url.includes('api.resend.com')).length,1);
 });
