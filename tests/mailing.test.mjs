@@ -4,7 +4,7 @@ import handler, { mailingSenders } from '../api/_lib/mailing.js';
 import { validateMailInput, renderMailText, parseMailCc } from '../src/lib/mailing.js';
 import { composeProblem, modelsFor } from '../src/lib/mailingCompose.js';
 import { PF, FIN, TABLES } from '../src/lib/config.js';
-import { ADMISSION_TEMPLATE_ID, ONBOARDING_TEMPLATE_ID, ONBOARDING_TEXT_TEMPLATE_ID } from '../src/lib/mailingSystemTemplates.js';
+import { SYSTEM_MAIL_TEMPLATES, ADMISSION_TEMPLATE_ID, ONBOARDING_TEMPLATE_ID, ONBOARDING_TEXT_TEMPLATE_ID } from '../src/lib/mailingSystemTemplates.js';
 import { describeProposal,describeInvoices } from '../src/lib/mailingStudentAttachments.js';
 import { ADMISSION_DEFAULT_ATTACHMENTS, ONBOARDING_DEFAULT_ATTACHMENTS } from '../src/lib/mailingAttachments.js';
 import { readFileSync } from 'node:fs';
@@ -238,4 +238,7 @@ test('the two welcome models are hidden from the list, the others stay',()=>{
  const list=[{id:ONBOARDING_TEMPLATE_ID,system:true,name:'Bienvenue / Onboarding JEEXPERT'},{id:ONBOARDING_TEXT_TEMPLATE_ID,system:true,name:'Votre dossier Italie'},{id:'recA',name:' onboarding mail '},{id:'recB',name:'Onboarding Mail 2'}];
  assert.deepEqual(modelsFor(list,'client').map(item=>item.id),[ONBOARDING_TEXT_TEMPLATE_ID,'recB']);
  assert.deepEqual(modelsFor(list,'other').map(item=>item.id),['recB']);
+});
+test('the file models have short names in the list; the subject the client reads is unchanged',()=>{
+ assert.deepEqual(modelsFor(SYSTEM_MAIL_TEMPLATES,'client').map(item=>[item.name,item.subject]),[['Facture et Contrat','Votre dossier Italie : conditions et facture'],['Documents d’admission','Votre dossier Italie : documents d’admission']]);
 });

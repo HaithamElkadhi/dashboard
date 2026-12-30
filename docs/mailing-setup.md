@@ -31,7 +31,7 @@ Formula, due date and amount remain editable for this email, without modifying t
 
 The supplied FR/AR general conditions, portal manual and services brochure are selected by default for onboarding. Their original PDFs are bundled privately under api/_lib/mailing-defaults and resolved server-side from allowlisted references. They can be removed for an individual send. Add the student sheet and invoice as needed. The email displays only the fixed five-document checklist; attachment filenames are not inserted into the message. The student portal is https://student.jeexpert.com. Onboarding supports 6 MiB total attachments including the embedded logo, with at most 2 MiB of manually uploaded files per send. Ordinary templates retain their 2 MiB limit. No emails are sent automatically when a student or template is selected.
 
-**Système · Votre dossier Italie : conditions et facture** is the plain welcome email. It uses the same variables, attaches the general conditions and brochure by default (neither the portal manual nor the saved Proposal, which can still be ticked), and is sent as `text` only: no HTML part and no logo, so it reads like a personal message. It has the same protections as the HTML template.
+**Facture et Contrat** is the plain welcome email. It uses the same variables, attaches the general conditions and brochure by default (neither the portal manual nor the saved Proposal, which can still be ticked), and is sent as `text` only: no HTML part and no logo, so it reads like a personal message. It has the same protections as the HTML template.
 
 When an onboarding student is selected, their saved Proposal is selected automatically when available. The PDF is generated from the latest saved student data using the same branded generator as the Proposal page. It can be unchecked or removed for that send. A missing saved proposal is reported rather than inventing a proposal date.
 
@@ -47,4 +47,4 @@ Les descriptions sélectionnées préremplissent la formule et la première date
 
 ## Documents d’admission
 
-**Système · Votre dossier Italie : documents d’admission** is a protected text-only email with no payment information. It always carries the student's own list, generated at send time from the ticks saved in Documents requis, plus the moussadaka guide and the list of sworn translators. Without a saved list the page links to Documents and the server refuses the send.
+**Documents d’admission** is a protected text-only email with no payment information. It always carries the student's own list, generated at send time from the ticks saved in Documents requis, plus the moussadaka guide and the list of sworn translators. Without a saved list the page links to Documents and the server refuses the send.

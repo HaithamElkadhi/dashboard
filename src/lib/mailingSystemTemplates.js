@@ -125,10 +125,10 @@ export const SYSTEM_MAIL_TEMPLATES = Object.freeze([Object.freeze({
   id: ONBOARDING_TEMPLATE_ID, system: true, name: 'Bienvenue / Onboarding JEEXPERT',
   subject: 'Bienvenue chez JEEXPERT — {{fullName}}', body: ONBOARDING_TEXT, cc: '', fromKey: 'contact', attachments: ONBOARDING_DEFAULT_ATTACHMENTS,
 }), Object.freeze({
-  id: ONBOARDING_TEXT_TEMPLATE_ID, system: true, plainText: true, name: 'Votre dossier Italie : conditions et facture',
+  id: ONBOARDING_TEXT_TEMPLATE_ID, system: true, plainText: true, name: 'Facture et Contrat',
   subject: 'Votre dossier Italie : conditions et facture', body: ONBOARDING_PLAIN_TEXT, cc: '', fromKey: 'contact', attachments: ONBOARDING_TEXT_ATTACHMENTS,
 }), Object.freeze({
-  id: ADMISSION_TEMPLATE_ID, system: true, plainText: true, admissionList: true, name: 'Votre dossier Italie : documents d’admission',
+  id: ADMISSION_TEMPLATE_ID, system: true, plainText: true, admissionList: true, name: 'Documents d’admission',
   subject: 'Votre dossier Italie : documents d’admission', body: ADMISSION_TEXT, cc: '', fromKey: 'contact', attachments: ADMISSION_DEFAULT_ATTACHMENTS,
 })]);
 export const findSystemTemplate = id => SYSTEM_MAIL_TEMPLATES.find(template => template.id === id) || null;
