@@ -20,7 +20,7 @@ import AssignModal from '../../components/facebookAds/AssignModal.jsx';
 import ActivityForm from '../../components/facebookAds/ActivityForm.jsx';
 import LeadFields from '../../components/facebookAds/LeadFields.jsx';
 import FilterSelect from '../../components/facebookAds/FilterSelect.jsx';
-import { NO_STATUS, filterLeads, lastActivityAt } from '../../lib/crmFilters.js';
+import { NO_STATUS, filterLeads, lastActivityAt, waitingForInvoice } from '../../lib/crmFilters.js';
 import { fetchBookings, fetchPaiements, fetchStudentsForMatching, updateBooking } from '../../lib/airtable.js';
 import { indexStudents, findExistingStudent, bookingsForLead, mainBooking, bookingStage } from '../../lib/facebookAdsMatching.js';
 import { formatBookingWhen, isInPerson } from '../../lib/bookings/mode.js';
@@ -552,7 +552,7 @@ export default function FacebookAdsPage() {
       { id: NO_STATUS, label: 'Sans statut', count: count(NO_STATUS) }];
   }, [bySource, flags]); // eslint-disable-line react-hooks/exhaustive-deps
   // "À facturer": booked, qualified and interested leads without an invoice yet.
-  const waitingIds = useMemo(() => new Set(leads.filter(lead => !invoiceBlocked(lead)).map(lead => lead.id)), [leads, matchOf, students, bookingsLoaded, studentsLoaded]);
+  const waitingIds = useMemo(() => waitingForInvoice(leads, flags, invoiceBlocked), [leads, flags, matchOf, students, bookingsLoaded, studentsLoaded]); // eslint-disable-line react-hooks/exhaustive-deps
   const tabLeads = useMemo(() => bySource.filter(lead => statusTab === 'all' || shownStatus(lead) === (statusTab === NO_STATUS ? '' : statusTab)), [bySource, statusTab, flags]); // eslint-disable-line react-hooks/exhaustive-deps
   const matching = useMemo(() => {
     const assignedOk = lead => assignedFilter === 'all' || (assignedFilter === 'none' ? !lead.assignedToId : lead.assignedToId === assignedFilter);
@@ -812,7 +812,7 @@ export default function FacebookAdsPage() {
     {documentsOpen && <DocumentsToolModal leads={leads} canWrite={!!canWrite} onClose={() => setDocumentsOpen(false)} />}
     {importing && <ImportModal commercial={commercial} onClose={() => setImporting(false)} onImported={created => { changes += 1; setLeads(previous => [...created.map(lead => ({ ...lead, history: [] })), ...previous]); }} />}
     {booking && <QuickBookingModal initial={booking} onClose={() => setBooking(null)} onCreated={created => setBooked(created)} />}
-    {contacting && <ContactModal lead={contacting} currentUser={user} canConvert={lead => matchesCurrent && !invoiceBlocked(lead)} onClose={() => setContacting(null)} onSaved={({ lead, call, task }, { convert } = {}) => {
+    {contacting && <ContactModal lead={contacting} currentUser={user} canConvert={lead => matchesCurrent && !flags.get(lead.id)?.invoiced && !invoiceBlocked(lead)} onClose={() => setContacting(null)} onSaved={({ lead, call, task }, { convert } = {}) => {
       changes += 1;
       setLeads(previous => previous.map(item => item.id === lead.id ? { ...item, ...lead, history: [call, ...(item.history || [])] } : item));
       setContacting(null);

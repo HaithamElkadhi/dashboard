@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { crmStatus as shown, hasPaid, quickChanges, STATUSES, CRM_STATUSES } from '../src/lib/facebookAds.js';
+import { waitingForInvoice } from '../src/lib/crmFilters.js';
 import { isOpenLead, pendingRecalls, queueOverview } from '../src/lib/smartProspection.js';
 import { crmEvents, dayReport } from '../src/lib/crmReport.js';
 
@@ -52,4 +53,11 @@ test('a lost lead leaves the calls and the recalls, and is counted in the report
   const { due, closed } = queueOverview([lost], { agent: { id: 'a', name: 'A' }, now: '2026-12-29T12:00', nowMs: Date.parse('2026-12-29T11:00:00Z') });
   assert.deepEqual([due.length, closed[0].reason], [0, 'Perdu']);
   assert.equal(dayReport(crmEvents({ leads: [lost] }), '2026-12-28', '2026-12-29T12:00').lost, 1);
+});
+
+test('a client who already has an invoice is no longer "À facturer"', () => {
+  const leads = ['new', 'billed', 'paid', 'blocked', 'unknown'].map(id => ({ id }));
+  const flags = new Map([['new', { invoiced: false }], ['billed', { status: 'Facturé', invoiced: true }], ['paid', { status: 'Payé', invoiced: true }], ['blocked', { invoiced: false }]]);
+  // "billed" is still a Lead in Students, so nothing else blocks it.
+  assert.deepEqual([...waitingForInvoice(leads, flags, lead => (lead.id === 'blocked' ? 'Il manque : booking' : ''))], ['new', 'unknown']);
 });

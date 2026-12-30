@@ -4,6 +4,9 @@ import { leadTimeline, qualification } from './facebookAds.js';
 export const NO_STATUS = '__none__';
 export const NO_FILTERS = Object.freeze({ query: '', source: 'all', status: 'all', qualification: 'all', booked: 'all', converted: 'all', activity: 'all' });
 
+/** Ids of the leads "À facturer": nothing blocks their invoice (`blocked(lead)` says why, or '') and they have none yet. */
+export const waitingForInvoice = (leads, flags, blocked) => new Set(leads.filter(lead => !flags.get(lead.id)?.invoiced && !blocked(lead)).map(lead => lead.id));
+
 /** Latest call or activity of a lead (ISO string), or '' if never contacted. */
 export const lastActivityAt = lead => leadTimeline(lead)[0]?.at || lead.lastContactAt || '';
 // Start of today / this week (Monday) / this month, in local time.
