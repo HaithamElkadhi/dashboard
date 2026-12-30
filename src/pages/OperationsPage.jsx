@@ -1,5 +1,7 @@
 import { Link } from 'react-router-dom';
 import { GraduationCapIcon, ListChecksIcon } from '../components/icons.jsx';
+import { useAuth } from '../contexts/AuthContext.jsx';
+import { COMMERCIAL_TOOLS } from '../lib/commercialAccess.js';
 
 const TOOLS = [
   { to: '/operations/visa-checker', icon: ListChecksIcon, title: 'Visa Checker', desc: 'Vérifier les statuts Universitaly de plusieurs étudiants.' },
@@ -33,11 +35,13 @@ const TOOLS = [
 ];
 
 export default function OperationsPage() {
+  const { user } = useAuth();
+  const tools = user.isCommercial ? TOOLS.filter(tool => COMMERCIAL_TOOLS.includes(tool.to)) : TOOLS;
   return (
     <div className="mx-auto max-w-5xl px-4 py-5 sm:px-6 sm:py-6">
       <p className="mb-1 text-sm text-text-muted">Internal tools used day to day, gathered in one place.</p>
       <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {TOOLS.map((tool) => (
+        {tools.map((tool) => (
           <Link
             key={tool.title}
             to={tool.to || '#'}

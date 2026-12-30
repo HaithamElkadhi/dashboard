@@ -1,4 +1,4 @@
-// "Commercial" access: this person only reaches the CRM leads given to them, the student files, bookings and invoices of these leads,
+// "Commercial" access: this person only reaches the CRM leads given to them, the student files, emails, bookings and invoices of these leads,
 // and the bookings and commissions given to them. Everything is
 // checked here, on the server: hiding a button in the browser protects nothing.
 import { authError } from './auth.js';

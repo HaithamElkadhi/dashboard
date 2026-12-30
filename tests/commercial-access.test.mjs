@@ -15,7 +15,7 @@ import studentContact from '../api/student-contact.js';
 import contactActivity from '../api/contact-activity.js';
 import { operationHandlers } from '../api/operations.js';
 import { BASE_ID, EXPENSES_BASE_ID, TABLES, PF, BK, FIN } from '../src/lib/config.js';
-import { commercialPath } from '../src/lib/commercialAccess.js';
+import { COMMERCIAL_TOOLS, commercialPath } from '../src/lib/commercialAccess.js';
 import { CAMPAIGNS_TABLE, CAMPAIGN_FIELDS as K } from '../src/lib/smartProspection.js';
 import { FACEBOOK_ADS_TABLE, FACEBOOK_ADS_FIELDS as F, FACEBOOK_CALLS_TABLE } from '../src/lib/facebookAds.js';
 
@@ -95,7 +95,7 @@ test('Commercial writes in the CRM but is never an admin', () => {
 
 test('every other route is closed to a Commercial, reading included', async () => {
   const writes = mock();
-  const open = ['facebook-ads', 'smart-prospection'];
+  const open = ['facebook-ads', 'smart-prospection', 'mailing'];
   const closed = [...Object.entries(operationHandlers).filter(([name]) => !open.includes(name)).map(([name, handler]) => [handler, `/api/${name}`]),
     [users, '/api/admin/users'], [ticketing, '/api/ticketing'], [studentDocuments, `/api/student-documents?studentId=${id('SMine')}`], [studentContact, '/api/student-contact'], [contactActivity, '/api/contact-activity']];
   assert.ok(closed.length > 20);
@@ -313,6 +313,63 @@ test('an admin or an Editor keeps the whole proxy', async () => {
 });
 
 test('pages open to a Commercial', () => {
-  for (const path of ['/operations/crm', '/bookings', '/finance', '/operations/proposal-italy', '/finance/paiements/rec1/document']) assert.equal(commercialPath(path), true);
-  for (const path of ['/', '/prospects', '/finance/x', '/bookings/x', '/operations', '/admin/users', '/finance/paiements/rec1/document/x']) assert.equal(commercialPath(path), false);
+  for (const path of ['/operations/crm', '/bookings', '/finance', '/operations/proposal-italy', '/operations', '/operations/mailing', '/finance/paiements/rec1/document']) assert.equal(commercialPath(path), true);
+  for (const path of ['/', '/prospects', '/finance/x', '/bookings/x', '/operations/documents', '/operations/visa-checker', '/operations/orientation-italy', '/admin/users', '/finance/paiements/rec1/document/x']) assert.equal(commercialPath(path), false);
+});
+
+test('Operations: a Commercial finds Mailing and nothing else', () => {
+  assert.deepEqual(COMMERCIAL_TOOLS, ['/operations/mailing']);
+});
+
+const HISTORY = 'tblh1SfFHOgW7gLPK';
+const mailing = async (body, query = '') => {
+  const request = { method: body ? 'POST' : 'GET', url: `/api/mailing${query}`, body, headers: { host: 'dashboard.example', origin: 'https://dashboard.example', cookie: `jeexpert_session=${'ab'.repeat(32)}` } };
+  const response = { code: 200, setHeader() {}, status(code) { this.code = code; return this; }, json(value) { this.body = value; } };
+  await operationHandlers.mailing(request, response, env);
+  return response;
+};
+/** The usual mock, with the email provider and the sending history. */
+const mailMock = (options) => {
+  const writes = mock(options), base = globalThis.fetch, sent = [], read = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const path = decodeURIComponent(String(url));
+    if (path.includes('api.resend.com')) { sent.push(JSON.parse(init.body)); return { ok: true, status: 200, json: async () => ({ id: 'mail-1' }) }; }
+    if (path.includes(HISTORY) && !init.body) { if (path.includes('Provider')) return { ok: true, status: 200, json: async () => ({ records: [] }) }; read.push(path); return { ok: true, status: 200, json: async () => ({ records: [{ id: 'recH', fields: { Subject: 'Old mail', Recipient: 'x' } }] }) }; }
+    if (path.includes('Mailing Templates') && !init.body) return { ok: true, status: 200, json: async () => ({ records: [] }) };
+    return base(url, init);
+  };
+  return { writes, sent, read };
+};
+const mail = { action: 'send', subject: 'Bonjour {{firstName}}', body: 'Message', cc: '', fromKey: 'default', attachments: [], idempotencyKey: 'unique-request-1234' };
+
+test('Mailing: a Commercial writes only to the students of their leads', async () => {
+  const { sent, read, writes } = mailMock();
+  assert.equal((await mailing()).code, 200);
+  const own = await mailing(null, `?studentId=${id('SMine')}`);
+  assert.equal(own.code, 200); assert.equal(own.body.student.email, 'mine@example.com'); assert.equal(own.body.history.length, 1);
+  for (const name of ['STheirs', 'SClient']) {
+    assert.equal((await mailing(null, `?studentId=${id(name)}`)).code, 403, name);
+    assert.equal((await mailing({ ...mail, studentId: id(name) })).code, 403, name);
+  }
+  assert.equal(sent.length, 0); assert.equal(read.length, 1);
+  assert.equal((await mailing({ ...mail, studentId: id('SMine') })).code, 200);
+  assert.deepEqual(sent.map(item => item.to), [['mine@example.com']]);
+  assert.ok(writes.some(item => item.path.includes(HISTORY)));
+});
+
+test('Mailing: typing somebody else’s email on their lead does not open that person’s history', async () => {
+  const data = seed();
+  data.students[0].fields[PF.email] = 'Theirs@example.com';
+  const { read } = mailMock({ data });
+  const response = await mailing(null, `?studentId=${id('SMine')}`);
+  assert.equal(response.code, 200); assert.deepEqual(response.body.history, []); assert.equal(read.length, 0);
+});
+
+test('Mailing: the shared templates are changed by the team only', async () => {
+  const save = { action: 'save-template', input: { name: 'Model', subject: 'S', body: 'B', cc: '', fromKey: 'default', attachments: [] } };
+  const mine = mailMock();
+  assert.equal((await mailing(save)).code, 403); assert.equal(mine.writes.length, 0);
+  mailMock({ role: 'Editor' });
+  assert.equal((await mailing(save)).code, 200);
+  assert.equal((await mailing(null, `?studentId=${id('STheirs')}`)).code, 200);
 });

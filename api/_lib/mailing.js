@@ -1,6 +1,7 @@
 import { invoiceSelectionVariables } from '../../src/lib/mailingInvoiceTotals.js';
 import { requireUser, checkOrigin, authError, sendAuthError } from './auth.js';
-import { BASE_ID, TABLES, FIN, DUE_STATUS } from '../../src/lib/config.js';
+import { requireOwnStudent } from './commercial.js';
+import { BASE_ID, TABLES, PF, FIN, DUE_STATUS } from '../../src/lib/config.js';
 import { SYSTEM_MAIL_TEMPLATES, findSystemTemplate, normalizeMailingStudent, renderOnboarding, validateOnboardingVariables } from '../../src/lib/mailingSystemTemplates.js';
 import { MAILING_LOGO_BASE64 } from './mailingLogo.js';
 import { readDefaultMailingAttachment } from './mailingDefaultAttachments.js';
@@ -18,7 +19,7 @@ export default async function handler(req, res, env = process.env) {
   res.setHeader('Cache-Control', 'no-store');
   if (!['GET', 'POST'].includes(req.method)) return res.status(405).json({ error: 'Method not allowed.' });
   try {
-    const { user } = await requireUser(req, env);
+    const { user } = await requireUser(req, env, { allowCommercial: true });
     if (req.method === 'POST') checkOrigin(req, env);
     const attachmentField = env.MAILING_ATTACHMENTS_FIELD || DEFAULT_ATTACHMENTS_FIELD;
     const senders = mailingSenders(env), table = encodeURIComponent(env.MAILING_TEMPLATES_TABLE || 'Mailing Templates');
@@ -93,8 +94,10 @@ export default async function handler(req, res, env = process.env) {
       }
       return resolved;
     };
+    let scope = null; // the leads of a Commercial, once a student is chosen
     const getStudent = async id => {
       if (!validId(id)) throw authError(400, 'Choisissez un étudiant.');
+      if (user.isCommercial) scope = await requireOwnStudent(user, env, id);
       const record = await request(`${TABLES.prospects}/${id}?returnFieldsByFieldId=true`);
       if(record.id!==id)throw authError(400,'Étudiant introuvable.');
       studentRecords.set(id,record);
@@ -126,13 +129,17 @@ export default async function handler(req, res, env = process.env) {
           result.invoices = describeInvoices(records,studentRecords.get(studentId));
           result.payments = records.filter(record=>record.fields[FIN.currency]==='TND' && [DUE_STATUS, 'En retard'].includes(record.fields[FIN.status])).map(record=>({ id:record.id,amount:record.fields[FIN.amount] ?? '',currency:'TND',status:record.fields[FIN.status],dueDate:record.fields[FIN.dueDate] || '' })).sort((a,b)=>(a.dueDate || '9999').localeCompare(b.dueDate || '9999'));
         } catch { result.contextWarning = 'Informations de paiement indisponibles. Renseignez et vérifiez les valeurs manuellement.'; }
+        // The history is found by email: an address that also belongs to somebody else's student stays closed.
+        const shared = scope?.students.some(record => !scope.mine.has(record.id) && String(record.fields?.[PF.email] || '').trim().toLowerCase() === student.email.trim().toLowerCase());
         const safeEmail = student.email.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
         const params = new URLSearchParams({ filterByFormula: `LOWER({Recipient})=LOWER('${safeEmail}')` });
-        try { result.history = (await list(`${EMAIL_HISTORY_TABLE}?${params}`)).map(r => ({ id: r.id, subject: r.fields.Subject || '', recipient: r.fields.Recipient || '', sentAt: r.fields['Sent At'] || r.createdTime, actor: r.fields.Actor || '' })).sort((a,b) => b.sentAt.localeCompare(a.sentAt)); } catch { result.warning = [result.warning, 'Historique indisponible.'].filter(Boolean).join(' '); }
+        if (shared) result.warning = [result.warning, 'Historique indisponible : cet email est aussi celui d’un autre étudiant.'].filter(Boolean).join(' ');
+        else try { result.history = (await list(`${EMAIL_HISTORY_TABLE}?${params}`)).map(r => ({ id: r.id, subject: r.fields.Subject || '', recipient: r.fields.Recipient || '', sentAt: r.fields['Sent At'] || r.createdTime, actor: r.fields.Actor || '' })).sort((a,b) => b.sentAt.localeCompare(a.sentAt)); } catch { result.warning = [result.warning, 'Historique indisponible.'].filter(Boolean).join(' '); }
       }
       return res.json(result);
     }
     const body = req.body || {};
+    if (user.isCommercial && body.action === 'save-template') throw authError(403, 'Les modèles sont partagés avec l’équipe. Demandez à un admin de les modifier.');
     const systemTemplate = findSystemTemplate(body.systemTemplateId);
     if (body.systemTemplateId && !systemTemplate) throw authError(400,'Modèle système inconnu.');
     if (body.action === 'save-template' && (findSystemTemplate(body.id) || body.systemTemplateId)) throw authError(400,'Le modèle système ne peut pas être modifié.');
