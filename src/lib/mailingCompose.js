@@ -1,7 +1,13 @@
 import { isMailEmail, parseMailCc } from './mailing.js';
+import { ONBOARDING_TEMPLATE_ID } from './mailingSystemTemplates.js';
+
+// Masked on request, not deleted: remove a line here to show the model again.
+const HIDDEN_IDS = [ONBOARDING_TEMPLATE_ID];
+const HIDDEN_NAMES = ['onboarding mail']; // saved in Airtable, known by its name
+const hidden = model => HIDDEN_IDS.includes(model.id) || HIDDEN_NAMES.includes(String(model.name || '').trim().toLowerCase());
 
 /** The file models (welcome, invoice, admission) read a client's file: nobody else can receive them. */
-export const modelsFor = (templates, type) => templates.filter(model => type === 'client' || !model.system);
+export const modelsFor = (templates, type) => templates.filter(model => !hidden(model) && (type === 'client' || !model.system));
 
 /** What is still missing before sending, in the order of the page; '' when the email is ready. */
 export function composeProblem({ type, client, recipient, subject, body, cc, fromKey, system = false }) {

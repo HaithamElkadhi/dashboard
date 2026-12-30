@@ -234,3 +234,8 @@ test('the page says what is missing before sending',()=>{
  for(const [patch,word] of [[{recipient:{email:'x'}},/email/],[{type:'client',client:null},/client/],[{type:'client',client:{email:''}},/email/],[{subject:' '},/objet/],[{body:''},/message/],[{fromKey:''},/expéditeur/],[{cc:'bad'},/CC/]])assert.match(composeProblem({...ready,...patch}),word);
  assert.equal(composeProblem({...ready,type:'client',client:{email:'c@example.com'},body:'',system:true}),'');
 });
+test('the two welcome models are hidden from the list, the others stay',()=>{
+ const list=[{id:ONBOARDING_TEMPLATE_ID,system:true,name:'Bienvenue / Onboarding JEEXPERT'},{id:ONBOARDING_TEXT_TEMPLATE_ID,system:true,name:'Votre dossier Italie'},{id:'recA',name:' onboarding mail '},{id:'recB',name:'Onboarding Mail 2'}];
+ assert.deepEqual(modelsFor(list,'client').map(item=>item.id),[ONBOARDING_TEXT_TEMPLATE_ID,'recB']);
+ assert.deepEqual(modelsFor(list,'other').map(item=>item.id),['recB']);
+});

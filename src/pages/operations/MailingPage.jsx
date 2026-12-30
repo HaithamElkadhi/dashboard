@@ -218,7 +218,7 @@ export default function MailingPage() {
           <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-sm font-semibold text-text-strong">Choisissez un modèle</h3>{models.length > 6 && <input type="search" aria-label="Rechercher un modèle" placeholder="Rechercher un modèle…" className={`${inputClass} sm:max-w-xs`} value={search} onChange={event => setSearch(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} />}</div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{shownModels.map(model => <ChoiceCard key={model.id} icon={model.system ? GraduationCapIcon : FileTextIcon} title={model.name} text={fileCount(model.attachments.length)} badge={model.system ? 'Dossier client' : ''} selected={templateId === model.id} disabled={busy} onClick={() => chooseModel(model.id)} />)}</div>
           {!shownModels.length && <p className="text-sm text-text-muted">{models.length ? 'Aucun modèle ne correspond à cette recherche.' : 'Aucun modèle enregistré pour l’instant. Choisissez « Écrire moi-même ».'}</p>}
-          {type === 'other' && <p className="text-xs text-text-muted">Les modèles de dossier (bienvenue, facture, admission) demandent un client de la base.</p>}
+          {type === 'other' && <p className="text-xs text-text-muted">Les modèles de dossier (facture, admission) demandent un client de la base.</p>}
         </div>}
       </Step>
       <Step number={3} title="Vérifiez et envoyez" sectionRef={writeStep}>
