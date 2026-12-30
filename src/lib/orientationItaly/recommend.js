@@ -1,25 +1,118 @@
 // JEEXPERT Orientation Italy: recommends Italian degrees from the student file, with fixed rules.
 // Same answers, same result. The table of degrees is fieldRules.js.
-import { DOMAINS, DOMAIN_EN, SYNONYMS } from './fieldRules.js';
+import { DOMAINS, DOMAIN_EN, FIELDS, SYNONYMS } from './fieldRules.js';
+import { computeScore, dipTitle } from './orientationEngine.js';
 
 /** Lowercase words only: no accents, no punctuation, one space between words. */
 export const plain = (text) => String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   .replace(/œ/g, 'oe').replace(/[^a-z0-9]+/g, ' ').trim();
 
-// Longest first, so that "génie informatique" is not also read as "informatique".
-const PHRASES = DOMAINS.flatMap((domain) => [domain, DOMAIN_EN[domain], ...SYNONYMS[domain]].map((x) => ({ domain, phrase: ` ${plain(x)} ` })))
-  .sort((a, b) => b.phrase.length - a.phrase.length);
+const byLength = (a, b) => b.phrase.length - a.phrase.length;
+// Longest phrases first, so that "génie informatique" is not also read as "informatique".
+const DOMAIN_PHRASES = DOMAINS.flatMap((domain) => [domain, DOMAIN_EN[domain], ...SYNONYMS[domain]].map((x) => ({ value: domain, phrase: ` ${plain(x)} ` }))).sort(byLength);
+const JOB_PHRASES = [...new Set(FIELDS.flatMap((f) => f.jobs))].map((job) => ({ value: job, phrase: ` ${plain(job)} ` })).sort(byLength);
 
-/** The domains named in a text, in its order, two at most. Empty when nothing is recognised. */
-export function recognizeDomains(text) {
+/** Values of the phrases found in a text, in its order. A word is read once, in the longest phrase. */
+function findPhrases(text, phrases) {
   let rest = ` ${plain(text)} `;
   const found = [];
-  for (const { domain, phrase } of PHRASES) {
+  for (const { value, phrase } of phrases) {
     const at = rest.indexOf(phrase);
     if (at < 0) continue;
-    if (!found.some((x) => x.domain === domain)) found.push({ domain, at });
+    if (!found.some((x) => x.value === value)) found.push({ value, at });
     // Blanked, not removed: positions stay right and the words around keep their spaces.
     rest = `${rest.slice(0, at)} ${'#'.repeat(phrase.length - 2)} ${rest.slice(at + phrase.length)}`;
   }
-  return found.sort((a, b) => a.at - b.at).slice(0, 2).map((x) => x.domain);
+  return found.sort((a, b) => a.at - b.at).map((x) => x.value);
+}
+
+/** The domains named in a text, in its order, two at most. Empty when nothing is recognised. */
+export const recognizeDomains = (text) => findPhrases(text, DOMAIN_PHRASES).slice(0, 2);
+
+const MIN_FIT = 40, MAX_FIELDS = 6, MAX_CAREER = 2;
+const filled = (v) => String(v ?? '').trim() !== '';
+
+const ALERTS = {
+  wish: { level: 'high', title: { fr: 'Choix sans lien avec les études', en: 'Choice not linked to the studies' },
+    detail: { fr: 'Le domaine souhaité n’a pas de lien avec les diplômes. Vérifier les prérequis avant de candidater.', en: 'The preferred field has no link with the diplomas. Check the prerequisites before applying.' } },
+  contradiction: { level: 'medium', title: { fr: 'Statut du diplôme contradictoire', en: 'Contradictory diploma status' },
+    detail: { fr: 'Le niveau d’études indique un diplôme obtenu, mais ce diplôme est marqué « En cours ». Vérifier avec l’étudiant.', en: 'The academic level says the diploma is completed, but the diploma is marked as ongoing. Check with the student.' } },
+  experience: { level: 'low', title: { fr: 'Expérience incomplète', en: 'Incomplete work experience' },
+    detail: { fr: 'Une expérience n’a ni entreprise, ni dates, ni description. Elle n’est pas comptée.', en: 'One experience has no organisation, dates or description. It is not counted.' } },
+};
+
+/** "Bac +3 accompli (Licence)" with a Licence that is only ongoing. */
+function contradictory(level, diplomas) {
+  if (!/accompli/i.test(level || '')) return false;
+  const types = /master/i.test(level) ? ['Master', 'Engineering Degree'] : /licence/i.test(level) ? ['Licence'] : ['Bac'];
+  const rows = diplomas.filter((d) => types.includes(d.diploma));
+  return rows.length > 0 && rows.every((d) => d.graduation === 'ongoing');
+}
+
+/** Page state -> recommended degrees. Points: studies 70/50/30, wish 20/14/10, related job 10. */
+export function recommend(data) {
+  const o = data.orientation || {}, prefs = data.studyPreferences || {};
+  const level = prefs.targetDegreeLevel;
+  const supported = level === 'bachelor' || level === 'master';
+  const rows = o.diplomas || [];
+  // For a Master the Bac says little about the prerequisites, unless it is the only diploma.
+  const skipBac = level === 'master' && rows.some((d) => d.diploma && d.diploma !== 'Bac');
+  const diplomas = rows.map((d, index) => {
+    const saved = Array.isArray(d.domains) ? d.domains.filter((x) => DOMAINS.includes(x)).slice(0, 2) : [];
+    return { index, type: d.diploma, title: dipTitle({ type: d.diploma, name: d.name }), domains: saved.length ? saved : recognizeDomains(d.name) };
+  }).filter((d) => !(skipBac && d.type === 'Bac')).map(({ type, ...d }) => d);
+  const wish = recognizeDomains(prefs.fieldOfStudyPrimary), second = recognizeDomains(prefs.alternativeField);
+
+  const alerts = [];
+  if (contradictory(data.studentProfile?.academicLevel, rows)) alerts.push(ALERTS.contradiction);
+  const experiences = (o.experiences || []).filter((x) => ['role', 'org', 'from', 'to', 'desc'].some((k) => filled(x[k])));
+  const counted = experiences.filter((x) => filled(x.org) || filled(x.from) || filled(x.desc));
+  if (counted.length < experiences.length) alerts.push(ALERTS.experience);
+  const result = { supported, diplomas, wish, second, needs: [], fields: [], career: [], alerts };
+  if (!supported) return result;
+  if (!diplomas.some((d) => d.domains.length)) result.needs.push('diploma');
+  if (!wish.length) result.needs.push('wish');
+  if (result.needs.includes('diploma')) return result;
+
+  const jobs = new Set(counted.flatMap((x) => findPhrases(`${x.role ?? ''} ${x.desc ?? ''}`, JOB_PHRASES)));
+  const linked = (list, domains) => domains.some((d) => list.includes(d));
+  const items = FIELDS.filter((f) => f.level === level).map((f) => {
+    let study = 0, domain = null, diploma = null;
+    for (const d of diplomas) for (const x of d.domains) {
+      const points = f.direct.includes(x) ? 70 : f.close.includes(x) ? 50 : f.partial.includes(x) ? 30 : 0;
+      if (points > study) { study = points; domain = x; diploma = d.title; }
+    }
+    const wishPoints = linked(f.direct, wish) ? 20 : linked(f.direct, second) ? 14 : linked([...f.close, ...f.partial], [...wish, ...second]) ? 10 : 0;
+    const job = f.jobs.some((x) => jobs.has(x)) ? 10 : 0;
+    const fit = study + wishPoints + job;
+    return { field: f, fit, study, wishPoints, job, domain, diploma, weak: fit < MIN_FIT };
+  }).sort((a, b) => b.fit - a.fit || b.study - a.study || a.field.name.fr.localeCompare(b.field.name.fr, 'fr'));
+
+  // What the student asked for is always shown. A domain without its own degree shows the closest ones.
+  const chosen = (domains) => domains.flatMap((d) => {
+    const direct = items.filter((x) => x.field.direct.includes(d));
+    return direct.length ? direct : items.filter((x) => x.field.close.includes(d));
+  });
+  const top = items.filter((x) => !x.weak).slice(0, MAX_FIELDS);
+  const asked = new Set(chosen([...wish, ...second]));
+  result.fields = [...top, ...items.filter((x) => asked.has(x) && !top.includes(x))];
+  if (o.openToCareerChange !== 'No') result.career = items.filter((x) => x.job && !x.study && !result.fields.includes(x)).slice(0, MAX_CAREER);
+  if (wish.length && chosen(wish).every((x) => !x.study)) alerts.unshift(ALERTS.wish);
+  return result;
+}
+
+/** The degrees kept for the report. */
+export const selectedFields = (rec, excluded = new Set()) => [...rec.fields, ...rec.career].filter((x) => !excluded.has(x.field.id));
+
+/** The score of the file, with the best kept degree as "Cohérence du projet" and the alerts of the rules. */
+export function scoreWith(profile, rec, excluded = new Set(), now = new Date()) {
+  const lang = profile.form?.rlang === 'fr' ? 'fr' : 'en';
+  const kept = selectedFields(rec, excluded);
+  const alerts = rec.alerts.map((a) => ({ level: a.level, title: a.title[lang], detail: a.detail[lang] }));
+  const tests = kept.filter((x) => x.field.note === 'test').map((x) => `${x.field.name[lang]} (${x.field.code})`).join(', ');
+  if (tests) alerts.push(lang === 'fr'
+    ? { level: 'medium', title: 'Test d’entrée', detail: `Un test d’entrée est habituel pour : ${tests}. Vérifier la date et l’inscription.` }
+    : { level: 'medium', title: 'Entrance test', detail: `An entrance test is usual for: ${tests}. Check the date and the registration.` });
+  const fieldFit = kept.length ? Math.max(...kept.map((x) => x.fit)) : undefined;
+  return computeScore(profile, { ai: { fieldFit, alerts }, now });
 }

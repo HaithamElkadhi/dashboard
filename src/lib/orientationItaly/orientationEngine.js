@@ -152,7 +152,7 @@ export function computeScore(profile, { ai = null, now = new Date() } = {}) {
 
   const fit = ai?.fieldFit;
   const fc = fit != null ? Math.round((fit / 100) * 20) : 10;
-  crit.push({ k: tr(T('Field coherence', 'Cohérence du projet')), p: fc, m: 20, n: fit != null ? fit + '%' : tr(T('Estimate, run the AI analysis', 'Estimation, lancer l’analyse IA')) });
+  crit.push({ k: tr(T('Field coherence', 'Cohérence du projet')), p: fc, m: 20, n: fit != null ? fit + '%' : tr(T('Estimate, see the Report step', 'Estimation, voir l’étape Rapport')) });
 
   const ageAt = age ? age + Math.max(0, intake - NOW_Y) : null, gap = tl.bacY ? tl.gapYears : null;
   let ts = gap == null ? 9 : [15, 13, 10, 7, 4][gap] ?? 2;
@@ -177,7 +177,7 @@ export function computeScore(profile, { ai = null, now = new Date() } = {}) {
   return { total, band: tr(band), criteria: crit, alerts, gapYears: tl.gapYears, normalized: n };
 }
 
-const langSummary = (langs, lrec) => langs.map((l) => `${l} ${lrec[l]?.level || '?'}${lrec[l]?.cert && lrec[l].cert !== 'None' ? ` (${lrec[l].cert})` : ''}`).join(', ');
+export const langSummary = (langs, lrec) => langs.map((l) => `${l} ${lrec[l]?.level || '?'}${lrec[l]?.cert && lrec[l].cert !== 'None' ? ` (${lrec[l].cert})` : ''}`).join(', ');
 
 /** The "Analyse with AI" prompt. texts = [{kind,name,text}] extracted documents (the dashboard passes []). */
 export function buildPrompt(profile, { texts = [], nImages = 0, now = new Date() } = {}) {
