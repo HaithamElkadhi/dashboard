@@ -105,6 +105,27 @@ export function recommend(data) {
 /** The degrees kept for the report. */
 export const selectedFields = (rec, excluded = new Set()) => [...rec.fields, ...rec.career].filter((x) => !excluded.has(x.field.id));
 
+const STUDY_REASON = {
+  70: { fr: (d) => `Lien direct avec : ${d}.`, en: (d) => `Direct link with ${d}.` },
+  50: { fr: (d) => `Domaine proche de : ${d}.`, en: (d) => `Close to ${d}.` },
+  30: { fr: (d) => `Lien partiel avec : ${d}. Prérequis à vérifier.`, en: (d) => `Partial link with ${d}: check the prerequisites.` },
+  0: { fr: () => 'Pas de lien direct avec les études.', en: () => 'No direct link with the studies.' },
+};
+/** Why a degree is recommended, from the rule that matched. */
+export const fieldReason = (x, lang = 'fr') => [STUDY_REASON[x.study][lang](x.diploma),
+  x.job ? { fr: 'En lien avec l’expérience professionnelle.', en: 'Linked to the work experience.' }[lang] : ''].filter(Boolean).join(' ');
+/** Label of a degree below 40, empty for the others. */
+export const weakLabel = (x, lang = 'fr') => (!x.weak ? '' : x.field.level === 'master'
+  ? { fr: 'Prérequis insuffisants', en: 'Insufficient prerequisites' }[lang]
+  : { fr: 'Lien faible avec les études précédentes', en: 'Weak link with the previous studies' }[lang]);
+/** "24 cours dans le catalogue JEEXPERT, dont 11 en anglais". Empty when the catalogue is not available. */
+export function countLabel(counts, code, lang = 'fr') {
+  if (!counts) return '';
+  const { total, english } = counts.get(code) || { total: 0, english: 0 };
+  if (lang === 'fr') return total ? `${total} cours dans le catalogue JEEXPERT, ${english ? `dont ${english}` : 'aucun'} en anglais` : 'Aucun cours dans le catalogue JEEXPERT';
+  return total ? `${total} course${total > 1 ? 's' : ''} in the JEEXPERT catalogue, ${english || 'none'} in English` : 'No course in the JEEXPERT catalogue';
+}
+
 /** The score of the file, with the best kept degree as "Cohérence du projet" and the alerts of the rules. */
 export function scoreWith(profile, rec, excluded = new Set(), now = new Date()) {
   const lang = profile.form?.rlang === 'fr' ? 'fr' : 'en';

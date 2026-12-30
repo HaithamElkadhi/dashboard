@@ -52,7 +52,7 @@ export function drawBrandHeader(doc, brand, { title, subtitle = '' }) {
   doc.setDrawColor(...PDF_BRAND.border); doc.setLineWidth(0.3); doc.line(18, 56, width - 18, 56);
   return 66;
 }
-function continuationHeader(doc) {
+export function continuationHeader(doc) {
   const width = doc.internal.pageSize.getWidth();
   // Reuse the embedded artwork, keeping the wordmark as an image.
   const { logo } = documentBrands.get(doc);

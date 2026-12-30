@@ -6,10 +6,15 @@ const yr = (v) => {
   return n > 1900 && n < 2100 ? n : null;
 };
 
-const gpaTxt = (x) => (x.gpa !== '' && x.gpa != null ? `Moyenne ${x.gpa}/${x.scale || '20'}` : '');
+const WORDS = {
+  fr: { avg: 'Moyenne', ongoing: 'en cours', diploma: 'Diplôme', work: 'Expérience' },
+  en: { avg: 'Average', ongoing: 'ongoing', diploma: 'Diploma', work: 'Work experience' },
+};
 
 /** Timeline rows since the baccalaureate (studies, work, gaps), as the artifact draws them. */
-export function timelineItems(normalized, now = new Date()) {
+export function timelineItems(normalized, now = new Date(), lang = 'fr') {
+  const w = WORDS[lang] || WORDS.fr;
+  const gpaTxt = (x) => (x.gpa !== '' && x.gpa != null ? `${w.avg} ${x.gpa}/${x.scale || '20'}` : '');
   const { d, dips, exps } = normalized;
   const NOW_Y = now.getFullYear();
   const intake = +d.intake, items = [];
@@ -22,18 +27,18 @@ export function timelineItems(normalized, now = new Date()) {
     const s = yr(x.start), e = yr(x.end);
     if (x.ongoing) {
       const y0 = s || cur;
-      items.push({ y0, y1: 'now', kind: 'study', t: x.title || 'Diplôme', s: [x.inst, 'en cours', gpaTxt(x)].filter(Boolean).join(' · ') });
+      items.push({ y0, y1: 'now', kind: 'study', t: x.title || w.diploma, s: [x.inst, w.ongoing, gpaTxt(x)].filter(Boolean).join(' · ') });
       for (let y = y0; y < intake; y++) cover.set(y, 'study');
       return;
     }
-    items.push({ y0: s || e, y1: e, kind: 'study', t: x.title || 'Diplôme', s: [x.inst, gpaTxt(x)].filter(Boolean).join(' · ') });
+    items.push({ y0: s || e, y1: e, kind: 'study', t: x.title || w.diploma, s: [x.inst, gpaTxt(x)].filter(Boolean).join(' · ') });
     if (s) for (let y = s; y < e; y++) cover.set(y, 'study');
   });
   exps.forEach((x) => {
     const f = yr(x.from);
     if (!f) return;
     const t = yr(x.to);
-    items.push({ y0: f, y1: t || 'now', kind: 'work', t: [x.role, x.org].filter(Boolean).join(' · ') || 'Expérience', s: '' });
+    items.push({ y0: f, y1: t || 'now', kind: 'work', t: [x.role, x.org].filter(Boolean).join(' · ') || w.work, s: '' });
     for (let y = f; y < (t || intake); y++) if (!cover.has(y)) cover.set(y, 'work');
   });
   const st = d.status;

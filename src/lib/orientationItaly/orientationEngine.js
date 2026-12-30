@@ -177,7 +177,7 @@ export function computeScore(profile, { ai = null, now = new Date() } = {}) {
   return { total, band: tr(band), criteria: crit, alerts, gapYears: tl.gapYears, normalized: n };
 }
 
-export const langSummary = (langs, lrec) => langs.map((l) => `${l} ${lrec[l]?.level || '?'}${lrec[l]?.cert && lrec[l].cert !== 'None' ? ` (${lrec[l].cert})` : ''}`).join(', ');
+const langSummary = (langs, lrec) => langs.map((l) => `${l} ${lrec[l]?.level || '?'}${lrec[l]?.cert && lrec[l].cert !== 'None' ? ` (${lrec[l].cert})` : ''}`).join(', ');
 
 /** The "Analyse with AI" prompt. texts = [{kind,name,text}] extracted documents (the dashboard passes []). */
 export function buildPrompt(profile, { texts = [], nImages = 0, now = new Date() } = {}) {

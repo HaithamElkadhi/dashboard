@@ -4,19 +4,8 @@ import { DOMAINS, DOMAIN_EN, FIELDS } from '../src/lib/orientationItaly/fieldRul
 import { courseCounts, englishWarning, recognizeDomains, recommend, scoreWith } from '../src/lib/orientationItaly/recommend.js';
 import { emptyOrientationData, toOrientationProfile } from '../src/lib/orientationItaly/orientationMapping.js';
 import { emptyProposalData } from '../src/lib/proposalItaly/initialData.js';
+import { NOW, file, licence } from './fixtures/orientation-file.mjs';
 
-const NOW = new Date('2026-12-30T10:00:00');
-const licence = (over = {}) => ({ diploma: 'Licence', name: 'Économie finance', institute: '', start: '2022', graduation: '2025', score: '11', maxScore: '20', desc: '', ...over });
-/** Page state of a student with an economics Licence who wants a Master in finance. */
-function file({ level = 'master', wish = 'Finance et comptabilité', second = '', acLevel = '', ...orientation } = {}) {
-  const base = emptyProposalData();
-  return {
-    ...base, studentName: 'Test Étudiant',
-    studentProfile: { ...base.studentProfile, academicLevel: acLevel },
-    studyPreferences: { ...base.studyPreferences, targetDegreeLevel: level, fieldOfStudyPrimary: wish, alternativeField: second },
-    orientation: { ...emptyOrientationData(), diplomas: [licence()], ...orientation },
-  };
-}
 const ids = (items) => items.map((x) => x.field.id);
 const titles = (rec) => rec.alerts.map((a) => a.title.en);
 const DEV = { role: 'Développeur web', org: 'Acme', from: '2025', to: '', desc: '' };
