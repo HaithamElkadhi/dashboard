@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DOMAINS, DOMAIN_EN, FIELDS } from '../src/lib/orientationItaly/fieldRules.js';
-import { recognizeDomains, recommend, scoreWith } from '../src/lib/orientationItaly/recommend.js';
+import { courseCounts, englishWarning, recognizeDomains, recommend, scoreWith } from '../src/lib/orientationItaly/recommend.js';
 import { emptyOrientationData, toOrientationProfile } from '../src/lib/orientationItaly/orientationMapping.js';
 import { emptyProposalData } from '../src/lib/proposalItaly/initialData.js';
 
@@ -148,4 +148,17 @@ test('alerts: contradictory diploma and entrance test', () => {
   const has = (excluded) => scoreWith(profile, rec, new Set(excluded), NOW).alerts.some((a) => a.title === 'Test d’entrée');
   assert.equal(has([]), true);
   assert.equal(has(['LM-4']), false);
+});
+
+test('catalogue counts per class, and English warning', () => {
+  const row = (code, language) => { const r = []; r[0] = 'rec'; r[6] = language; r[12] = code; return r; };
+  const counts = courseCounts([row('LM-16', 'EN'), row('LM-16', 'IT'), row('LM-56', 'mu'), [], null, undefined, 'x']);
+  assert.deepEqual(counts.get('LM-16'), { total: 2, english: 1 });
+  assert.deepEqual(counts.get('LM-56'), { total: 1, english: 0 });
+  assert.equal(counts.size, 2);
+  assert.equal(courseCounts(undefined).size, 0);
+  const rec = recommend(file());
+  assert.deepEqual(englishWarning(rec, counts, 'en'), ['LM-56', 'LM-77', 'LM-83']);
+  assert.deepEqual(englishWarning(rec, counts, 'it'), []);
+  assert.deepEqual(englishWarning(rec, null, 'en'), []);
 });

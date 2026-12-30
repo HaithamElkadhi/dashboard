@@ -1,6 +1,7 @@
 // JEEXPERT Orientation Italy: recommends Italian degrees from the student file, with fixed rules.
 // Same answers, same result. The table of degrees is fieldRules.js.
 import { DOMAINS, DOMAIN_EN, FIELDS, SYNONYMS } from './fieldRules.js';
+import { readCourse } from '../courses.js';
 import { computeScore, dipTitle } from './orientationEngine.js';
 
 /** Lowercase words only: no accents, no punctuation, one space between words. */
@@ -115,4 +116,24 @@ export function scoreWith(profile, rec, excluded = new Set(), now = new Date()) 
     : { level: 'medium', title: 'Entrance test', detail: `An entrance test is usual for: ${tests}. Check the date and the registration.` });
   const fieldFit = kept.length ? Math.max(...kept.map((x) => x.fit)) : undefined;
   return computeScore(profile, { ai: { fieldFit, alerts }, now });
+}
+
+/** Catalogue rows -> Map of degree class to { total, english }. "mu" (multilingual) is not counted as English. */
+export function courseCounts(rows) {
+  const counts = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const { code, language } = Array.isArray(row) ? readCourse(row) : {};
+    if (!code) continue;
+    const count = counts.get(code) || { total: 0, english: 0 };
+    count.total += 1;
+    if (language === 'EN') count.english += 1;
+    counts.set(code, count);
+  }
+  return counts;
+}
+
+/** Codes of the recommended degrees without any English course, for a student who wants English only. */
+export function englishWarning(rec, counts, tlang) {
+  if (!counts || tlang !== 'en') return [];
+  return [...new Set([...rec.fields, ...rec.career].map((x) => x.field.code))].filter((code) => !counts.get(code)?.english);
 }
