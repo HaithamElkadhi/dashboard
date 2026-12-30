@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import Modal from '../Modal.jsx';
 import LeadFields from './LeadFields.jsx';
+import CommissionFields from '../finance/CommissionFields.jsx';
+import { useBookingAgents } from '../../hooks/useBookingAgents.js';
+import { commissionError, commissionInput, defaultCommission } from '../../lib/finance/commission.js';
 import { Field, ErrorMessage, buttonClass, inputClass, primaryClass } from '../prospection/controls.jsx';
 import { createLeadProspect, createPaiement, fetchPaiementChoices, fetchPaiements, findProspectIdByEmail, updateProspect } from '../../lib/airtable.js';
 import { facebookLeadError, leadToStudent, normalizeFacebookInput, normalizeSource } from '../../lib/facebookAds.js';
@@ -23,6 +26,11 @@ export default function StudentFileModal({ lead, invoice, send, student, sameNam
   const known = key => (nameless && hasLetters(student[key]) ? student[key] : lead[key]);
   const [form, setForm] = useState({ source: lead.source, phone: lead.phone, lastName: known('lastName'), firstName: known('firstName'), email: lead.email || '', age: lead.age ?? '', city: lead.city || '' });
   const [bill, setBill] = useState({ amount: '', currency: 'EUR', purpose: [], purposeComment: '', dueDate: '' });
+  // The commission is decided here, except by a Commercial: theirs is « à décider » by an admin.
+  const team = useBookingAgents({ enabled: !!invoice });
+  const commercial = !!team.me?.isCommercial;
+  const [picked, setPicked] = useState(null);
+  const commission = picked || defaultCommission(team, lead.assignedToId);
   const [choices, setChoices] = useState({ currencies: CURRENCIES, purposes: PURPOSE_CHOICES });
   const [unpaid, setUnpaid] = useState(''); // invoices this person already has
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -46,7 +54,7 @@ export default function StudentFileModal({ lead, invoice, send, student, sameNam
   // Once the record is created, only the invoice is left to finish. The names are printed on an invoice only.
   const unnamed = invoice && (!hasLetters(draft.firstName) || !hasLetters(draft.lastName)) ? 'Indiquez le prénom et le nom.' : '';
   const identity = student ? (nameless ? unnamed : '') : saved.current.studentId ? '' : unnamed || facebookLeadError(draft) || problem(draft);
-  const invalid = identity || (invoice && !(amount > 0) ? 'Indiquez le montant de la facture.' : '');
+  const invalid = identity || (invoice && !(amount > 0) ? 'Indiquez le montant de la facture.' : invoice && !commercial ? commissionError(commission) : '');
   const setBillField = key => event => setBill(previous => ({ ...previous, [key]: event.target.value }));
   const togglePurpose = name => setBill(previous => ({ ...previous, purpose: previous.purpose.includes(name) ? previous.purpose.filter(item => item !== name) : [...previous.purpose, name] }));
 
@@ -75,7 +83,7 @@ export default function StudentFileModal({ lead, invoice, send, student, sameNam
       }
       if (!done.linked) { await onLinked(lead, done.studentId); done.linked = true; }
       if (invoice) {
-        if (!done.payment) done.payment = await createPaiement({ prospectRecordIds: [done.studentId], amount, currency: bill.currency, status: DUE_STATUS, purpose: bill.purpose, purposeComment: bill.purposeComment, dueDate: bill.dueDate || null });
+        if (!done.payment) done.payment = await createPaiement({ prospectRecordIds: [done.studentId], amount, currency: bill.currency, status: DUE_STATUS, purpose: bill.purpose, purposeComment: bill.purposeComment, dueDate: bill.dueDate || null, ...(commercial ? {} : commissionInput(commission)) });
         try { await updateProspect(done.studentId, { situations: ['Prospect'], dateProspect: tunisDay(new Date().toISOString()) }); }
         catch (err) { throw new Error(`La facture est créée, mais le passage en Prospect a échoué : ${err.message} Cliquez encore pour réessayer, la facture ne sera pas créée deux fois.`); }
       }
@@ -108,6 +116,7 @@ export default function StudentFileModal({ lead, invoice, send, student, sameNam
           <div className="flex flex-wrap gap-1.5">{choices.purposes.map(name => <button key={name} type="button" aria-pressed={bill.purpose.includes(name)} onClick={() => togglePurpose(name)}
             className={`rounded-full border px-2.5 py-1 text-xs font-medium ${bill.purpose.includes(name) ? 'border-brand bg-brand text-white' : 'border-border bg-canvas text-text-strong hover:border-border-strong'}`}>{name}</button>)}</div></div>
         <Field label="Précision du motif (affichée sur la facture)"><input className={inputClass} value={bill.purposeComment} onChange={setBillField('purposeComment')} /></Field>
+        {!commercial && <CommissionFields value={commission} onChange={setPicked} team={team} />}
         {unpaid && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{unpaid}</p>}
       </fieldset>}
       {student && sameNameOnly && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Même nom, mais le téléphone est différent ({lead.phone} dans le CRM). Vérifiez que c’est bien la même personne avant de continuer.</p>}

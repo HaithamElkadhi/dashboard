@@ -187,6 +187,60 @@ test('bookings: theirs in full, the others only as a taken time', async () => {
   assert.doesNotMatch(JSON.stringify(res.body), /Secret|private|meet|20000005/);
 });
 
+test('a booking given to a Commercial is theirs, online or not, even for somebody else’s lead', async () => {
+  const data = seed(), given = { [BK.assignedToId]: ME, [BK.assignedTo]: 'Amal', [BK.mode]: 'En présence', [BK.linkedProspect]: [id('STheirs')] };
+  for (const name of ['BTheirs', 'BOld']) Object.assign(data.bookings.find(item => item.id === id(name)).fields, given);
+  const writes = mock({ data });
+  const { body } = await call(proxy, 'GET', table('bookings'));
+  assert.deepEqual(body.records.map(record => [record.id, !!record.taken]).sort(), [[id('BMine'), false], [id('BOld'), false], [id('BTheirs'), false]]);
+  const patch = fields => call(proxy, 'PATCH', table('bookings', id('BTheirs')), { fields });
+  assert.equal((await patch({ [BK.bookingStatus]: 'Completed', [BK.linkedProspect]: [id('STheirs')] })).code, 200);
+  assert.equal((await patch({ [BK.linkedProspect]: [id('SClient')] })).code, 403);
+  // The booking only: neither the student file nor the lead.
+  assert.equal((await call(proxy, 'GET', table('prospects', id('STheirs')))).code, 403);
+  assert.equal(writes.length, 1);
+  mock();
+  forgetCommercialScopes();
+  assert.deepEqual((await call(proxy, 'GET', table('bookings'))).body.records.map(record => !!record.taken), [false, true]);
+});
+
+test('agents of the leads: a Commercial only gets their own', async () => {
+  mock();
+  const mine = (await call(crm, 'GET', '/api/facebook-ads?agents')).body.agents;
+  assert.ok(mine.length === 4 && mine.every(item => item.id === ME));
+  mock({ role: 'Editor' });
+  const all = (await call(crm, 'GET', '/api/facebook-ads?agents')).body.agents;
+  assert.deepEqual([all.length, all.filter(item => item.id === OTHER).length], [6, 2]);
+  assert.deepEqual(Object.keys(all[0]).sort(), ['id', 'name', 'phone', 'studentId']);
+});
+
+test('an Editor chooses the agent; the name comes from the account', async () => {
+  const writes = mock({ role: 'Editor' });
+  const patch = value => call(proxy, 'PATCH', table('bookings', id('BMine')), { fields: { [BK.assignedToId]: value, [BK.assignedTo]: 'Faux nom' } });
+  assert.equal((await patch(ME)).code, 200);
+  assert.equal((await patch('')).code, 200);
+  assert.equal((await patch('x"y')).code, 400);
+  assert.deepEqual(writes.map(({ body }) => (typeof body === 'string' ? JSON.parse(body) : body).fields[BK.assignedTo]), ['Amal', '']);
+});
+
+test('payments: a Commercial sees their commission, never the ones of Moez or of somebody else', async () => {
+  const data = seed(), secret = { [FIN.commissionMoez]: 40, [FIN.moezType]: '%', [FIN.moezValeur]: 20, [FIN.netARecevoir]: 777, [FIN.soldeConfirme]: true };
+  const pay = (name, owner, student) => ({ id: id(name), fields: { [FIN.prospects]: [id(student)], [FIN.amount]: '900', ...secret, [FIN.agentId]: owner, [FIN.agent]: 'Nom', [FIN.agentType]: '%', [FIN.agentValeur]: 15 } });
+  data.payments = [pay('PGiven', ME, 'STheirs'), pay('POther', OTHER, 'SMine'), pay('PHidden', OTHER, 'STheirs')];
+  mock({ data });
+  const { records } = (await call(proxy, 'GET', table('paiements'))).body;
+  assert.deepEqual(records.map(record => record.id), [id('PGiven'), id('POther')]);
+  assert.deepEqual(Object.keys(records[0].fields).sort(), [FIN.prospects, FIN.amount, FIN.netARecevoir, FIN.soldeConfirme, FIN.agentId, FIN.agent, FIN.agentType, FIN.agentValeur].sort());
+  assert.deepEqual(Object.keys(records[1].fields).sort(), [FIN.prospects, FIN.amount].sort());
+});
+
+test('payments: an admin chooses the Commercial; the name comes from the account', async () => {
+  const writes = mock({ role: 'Admin' });
+  const post = agent => call(proxy, 'POST', table('paiements'), { fields: { [FIN.amount]: '100', [FIN.agentId]: agent, [FIN.agent]: 'Faux' } });
+  assert.equal((await post(ME)).code, 200); assert.equal((await post('')).code, 200); assert.equal((await post('nope')).code, 400);
+  assert.deepEqual(writes.map(({ body }) => body.fields[FIN.agent]), ['Amal', '']);
+});
+
 test('invoices: only those of their leads, without the commissions', async () => {
   mock();
   const res = await call(proxy, 'GET', table('paiements'));
@@ -227,12 +281,17 @@ test('bookings and invoices: what may be written', async () => {
   assert.equal((await bill({ [FIN.prospects]: [id('SMine'), id('SClient')] })).code, 403);
   assert.equal((await bill({ [FIN.prospects]: [] })).code, 400);
   assert.equal((await bill({ [FIN.status]: 'Payé' })).code, 400);
-  assert.equal((await bill({ [FIN.moezValeur]: 5 })).code, 403);
+  for (const field of [FIN.moezValeur, FIN.agentValeur, FIN.agentId, FIN.soldeConfirme]) assert.equal((await bill({ [field]: 5 })).code, 403);
   assert.equal((await call(proxy, 'PATCH', table('paiements', id('PLinked')), { fields: { [FIN.amount]: '1' } })).code, 403);
   assert.equal(writes.length, 0);
+  assert.equal((await book({ [BK.assignedToId]: OTHER })).code, 403);
+  assert.equal((await call(proxy, 'PATCH', table('bookings', id('BMine')), { fields: { [BK.assignedToId]: '' } })).code, 403);
+  assert.equal(writes.length, 0);
   assert.equal((await book()).code, 200);
+  assert.deepEqual([writes[0].body.fields[BK.assignedToId], writes[0].body.fields[BK.assignedTo]], [ME, 'Amal']);
   assert.equal((await call(proxy, 'PATCH', table('bookings', id('BMine')), { fields: { [BK.bookingStatus]: 'Completed' } })).code, 200);
   assert.equal((await bill()).code, 200);
+  assert.deepEqual([FIN.agentId, FIN.agent, FIN.agentValeur].map(field => writes[2].body.fields[field]), [ME, 'Amal', 0]);
   assert.equal(writes.length, 3);
 });
 
@@ -254,6 +313,6 @@ test('an admin or an Editor keeps the whole proxy', async () => {
 });
 
 test('pages open to a Commercial', () => {
-  for (const path of ['/operations/crm', '/operations/proposal-italy', '/finance/paiements/rec1/document']) assert.equal(commercialPath(path), true);
-  for (const path of ['/', '/prospects', '/finance', '/bookings', '/operations', '/admin/users', '/finance/paiements/rec1/document/x']) assert.equal(commercialPath(path), false);
+  for (const path of ['/operations/crm', '/bookings', '/finance', '/operations/proposal-italy', '/finance/paiements/rec1/document']) assert.equal(commercialPath(path), true);
+  for (const path of ['/', '/prospects', '/finance/x', '/bookings/x', '/operations', '/admin/users', '/finance/paiements/rec1/document/x']) assert.equal(commercialPath(path), false);
 });

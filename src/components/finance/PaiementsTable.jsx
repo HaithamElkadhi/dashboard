@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import Badge from '../Badge.jsx';
 import Pagination from '../Pagination.jsx';
 import { formatMoney } from '../../lib/format.js';
-import { computeMoezAmount } from '../../lib/airtable.js';
+import { MOEZ, commissionAgents, commissionOf } from '../../lib/finance/commission.js';
 import { CURRENCIES, PAYMENT_STATUSES } from '../../lib/config.js';
 import { usePagination } from '../../hooks/usePagination.js';
 import { SkeletonRows } from '../states.jsx';
@@ -181,16 +181,16 @@ function purposeCell(p) {
   );
 }
 
-function moezCell(p) {
-  if (!p.moezType || p.moezType === 'Aucune') {
-    return <span className="text-xs text-text-muted">Non applicable</span>;
-  }
+function commissionCell(p) {
+  const commission = commissionOf(p);
+  if (!commission) return <span className="text-xs text-text-muted">—</span>;
+  if (commission.undecided) return <span className="text-xs font-medium text-amber-700">À décider</span>;
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
       <span className="font-medium tabular-nums text-text-strong">
-        {formatMoney(computeMoezAmount(p), p.currency)}
+        {formatMoney(commission.amount, p.currency)}
       </span>
-      <Badge label={p.moezType} bg="#F1EFE8" text="#5F5E5A" />
+      <Badge label={commission.type === '%' ? `${commission.value} %` : 'Fixe'} bg="#F1EFE8" text="#5F5E5A" />
       {!p.soldeConfirme && (
         <span className="text-xs font-medium text-text-muted">⏸ Suspendue</span>
       )}
@@ -259,13 +259,17 @@ export default function PaiementsTable({
   onDuplicate,
   onDelete,
   onToggleConfirmed,
+  commercial = false,
 }) {
   const [statusFilter, setStatusFilter] = useState([]);
   const [currencyFilter, setCurrencyFilter] = useState([]);
   const [purposeFilter, setPurposeFilter] = useState([]);
-  const [moezOnly, setMoezOnly] = useState(false);
-  // The Comm. Moez column only shows while the "Commission Moez" filter is on.
-  const columnCount = moezOnly ? 10 : 9;
+  // '' (every payment), 'moez' or the id of a Commercial.
+  const [person, setPerson] = useState('');
+  const agents = useMemo(() => commissionAgents(paiements), [paiements]);
+  // The commission column only shows while this filter is on. A Commercial always sees theirs, and not the net nor the tax.
+  const showCommission = commercial || !!person;
+  const columnCount = commercial ? 7 : showCommission ? 10 : 9;
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [sortKey, setSortKey] = useState('none');
@@ -309,7 +313,7 @@ export default function PaiementsTable({
     return paiements.filter((p) => {
       if (statusFilter.length > 0 && !statusFilter.includes(p.status)) return false;
       if (currencyFilter.length > 0 && !currencyFilter.includes(p.currency)) return false;
-      if (moezOnly && (!p.moezType || p.moezType === 'Aucune')) return false;
+      if (person && commissionOf(p)?.to !== person) return false;
       if (
         purposeFilter.length > 0 &&
         !purposeFilter.some((label) => (p.purpose || []).includes(label))
@@ -329,7 +333,7 @@ export default function PaiementsTable({
     paiements,
     statusFilter,
     currencyFilter,
-    moezOnly,
+    person,
     purposeFilter,
     debouncedQuery,
   ]);
@@ -341,12 +345,12 @@ export default function PaiementsTable({
 
   const resetKey = useMemo(
     () =>
-      `${statusFilter.join(',')}|${currencyFilter.join(',')}|${purposeFilter.join(',')}|${moezOnly}|${debouncedQuery}|${sortKey}|${sortDir}|${sorted.length}:${sorted[0]?.id ?? ''}`,
+      `${statusFilter.join(',')}|${currencyFilter.join(',')}|${purposeFilter.join(',')}|${person}|${debouncedQuery}|${sortKey}|${sortDir}|${sorted.length}:${sorted[0]?.id ?? ''}`,
     [
       statusFilter,
       currencyFilter,
       purposeFilter,
-      moezOnly,
+      person,
       debouncedQuery,
       sortKey,
       sortDir,
@@ -358,18 +362,6 @@ export default function PaiementsTable({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-border bg-surface px-3 py-1.5 text-sm font-medium text-text-strong transition hover:border-border-strong">
-          <input
-            type="checkbox"
-            checked={moezOnly}
-            onChange={(e) => setMoezOnly(e.target.checked)}
-            className="h-4 w-4 rounded border-border-strong accent-current"
-          />
-          Commission Moez
-        </label>
-      </div>
-
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative max-w-sm flex-1">
           <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-muted">
@@ -405,6 +397,23 @@ export default function PaiementsTable({
           onChange={setPurposeFilter}
         />
 
+        {!commercial && (
+          <select
+            aria-label="Commission"
+            value={person}
+            onChange={(e) => setPerson(e.target.value)}
+            className="rounded-xl border border-border bg-surface px-3 py-2.5 text-sm text-text-strong outline-none transition focus:border-border-strong"
+          >
+            <option value="">Commission : tous</option>
+            <option value={MOEZ}>Moez</option>
+            {agents.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        )}
+
         <div className="flex items-center gap-1.5">
           <label className="text-sm text-text-muted" htmlFor="paiements-sort">
             Trier par
@@ -415,7 +424,7 @@ export default function PaiementsTable({
             onChange={(e) => setSortKey(e.target.value)}
             className="rounded-xl border border-border bg-surface px-3 py-2.5 text-sm text-text-strong outline-none transition focus:border-border-strong"
           >
-            {SORT_OPTIONS.map((o) => (
+            {SORT_OPTIONS.filter((o) => !commercial || o.key !== 'netARecevoir').map((o) => (
               <option key={o.key} value={o.key}>
                 {o.label}
               </option>
@@ -443,11 +452,11 @@ export default function PaiementsTable({
                 <th className="px-4 py-2.5 font-medium">Étudiant</th>
                 <th className="px-4 py-2.5 font-medium">Purpose</th>
                 <th className="px-4 py-2.5 font-medium">Montant</th>
-                <th className="px-4 py-2.5 font-medium">Taxe %</th>
-                {moezOnly && <th className="px-4 py-2.5 font-medium">Comm. Moez</th>}
-                <th className="px-4 py-2.5 font-medium">Net</th>
+                {!commercial && <th className="px-4 py-2.5 font-medium">Taxe %</th>}
+                {showCommission && <th className="px-4 py-2.5 font-medium">{commercial ? 'Ma commission' : 'Commission'}</th>}
+                {!commercial && <th className="px-4 py-2.5 font-medium">Net</th>}
                 <th className="px-4 py-2.5 font-medium">Statut</th>
-                <th className="px-4 py-2.5 font-medium">Confirmé</th>
+                {!commercial && <th className="px-4 py-2.5 font-medium">Confirmé</th>}
                 <th className="px-4 py-2.5 font-medium">Actions</th>
               </tr>
             </thead>
@@ -481,22 +490,22 @@ export default function PaiementsTable({
                       <td className="px-4 py-3 tabular-nums">
                         {formatMoney(p.amount, p.currency)}
                       </td>
-                      <td className="px-4 py-3 tabular-nums">{p.taxe || 0}%</td>
-                      {moezOnly && <td className="px-4 py-3">{moezCell(p)}</td>}
-                      <td className="px-4 py-3 font-semibold tabular-nums">
+                      {!commercial && <td className="px-4 py-3 tabular-nums">{p.taxe || 0}%</td>}
+                      {showCommission && <td className="px-4 py-3">{commissionCell(p)}</td>}
+                      {!commercial && <td className="px-4 py-3 font-semibold tabular-nums">
                         {formatMoney(p.netARecevoir, p.currency)}
-                      </td>
+                      </td>}
                       <td className="px-4 py-3">
                         <Badge label={p.status || '—'} bg={color.bg} text={color.text} />
                       </td>
-                      <td className="px-4 py-3">
+                      {!commercial && <td className="px-4 py-3">
                         <input data-write=""
                           type="checkbox"
                           checked={p.soldeConfirme}
                           onChange={(e) => onToggleConfirmed(p, e.target.checked)}
                           className="h-4 w-4 rounded border-border-strong accent-current"
                         />
-                      </td>
+                      </td>}
                       <td className="px-4 py-3">
                         <div className="flex gap-1">
                           <ActionIcon
@@ -511,7 +520,7 @@ export default function PaiementsTable({
                           >
                             <ReceiptIcon size={15} />
                           </ActionIcon>
-                          <ActionIcon label="Éditer" onClick={() => onEdit(p)}>
+                          {!commercial && <><ActionIcon label="Éditer" onClick={() => onEdit(p)}>
                             <PencilIcon size={15} />
                           </ActionIcon>
                           <ActionIcon label="Dupliquer" onClick={() => onDuplicate(p)}>
@@ -519,7 +528,7 @@ export default function PaiementsTable({
                           </ActionIcon>
                           <ActionIcon label="Supprimer" danger onClick={() => onDelete(p)}>
                             <TrashIcon size={15} />
-                          </ActionIcon>
+                          </ActionIcon></>}
                         </div>
                       </td>
                     </tr>
@@ -537,19 +546,19 @@ export default function PaiementsTable({
                   <td className="px-4 py-2.5">
                     <TotalsCell rows={filtered} pick={(r) => r.amount} />
                   </td>
-                  <td className="px-4 py-2.5" />
-                  {moezOnly && (
+                  {!commercial && <td className="px-4 py-2.5" />}
+                  {showCommission && (
                     <td className="px-4 py-2.5">
                       <TotalsCell
-                        rows={filtered.filter((r) => r.soldeConfirme)}
-                        pick={(r) => r.commissionMoez}
+                        rows={filtered.filter((r) => r.soldeConfirme && commissionOf(r))}
+                        pick={(r) => commissionOf(r).amount}
                       />
                     </td>
                   )}
-                  <td className="px-4 py-2.5">
+                  {!commercial && <td className="px-4 py-2.5">
                     <TotalsCell rows={filtered} pick={(r) => r.netARecevoir} />
-                  </td>
-                  <td className="px-4 py-2.5" colSpan={3} />
+                  </td>}
+                  <td className="px-4 py-2.5" colSpan={commercial ? 2 : 3} />
                 </tr>
               </tfoot>
             )}

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useBookingsData } from '../hooks/useBookingsData.js';
+import { useBookingAgents } from '../hooks/useBookingAgents.js';
 import { usePageRefreshRegistration } from '../contexts/PageRefreshContext.jsx';
 import { ErrorState } from '../components/states.jsx';
 import Toast from '../components/Toast.jsx';
@@ -28,9 +29,13 @@ export default function BookingsPage() {
     update,
     remove,
   } = useBookingsData();
+  const team = useBookingAgents();
+  const { reload: reloadAgents } = team;
+  // Stable: the page header keeps it and starts it again every hour.
+  const refreshAll = useCallback(() => { refresh(); reloadAgents().catch(() => {}); }, [refresh, reloadAgents]);
   usePageRefreshRegistration({
     lastUpdated,
-    refresh,
+    refresh: refreshAll,
     loading: status === 'loading',
   });
 
@@ -136,13 +141,15 @@ export default function BookingsPage() {
         <div>
           <h1 className="text-lg font-semibold text-text-strong">Booking</h1>
           <p className="text-sm text-text-muted">
-            Consultations planifiées synchronisées avec Airtable
+            {team.me?.isCommercial
+              ? 'Les bookings de vos étudiants et ceux qui vous sont assignés, online et en présence'
+              : 'Consultations planifiées synchronisées avec Airtable'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={refresh}
+            onClick={refreshAll}
             disabled={loading}
             className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium text-text-strong transition hover:border-border-strong disabled:opacity-50"
           >
@@ -175,6 +182,7 @@ export default function BookingsPage() {
         <BookingsTable
           bookings={bookings}
           loading={loading && bookings.length === 0}
+          team={team}
           statuses={statuses}
           meetingTypes={meetingTypes}
           onOpen={(b) => setPanel({ booking: b, editMode: false })}
@@ -206,6 +214,7 @@ export default function BookingsPage() {
           statuses={statuses}
           meetingTypes={meetingTypes}
           editMode={panel.editMode}
+          team={team}
           onClose={closePanel}
           onSave={(payload) => handleUpdate(panelBooking.id, payload)}
           onCancelBooking={(b) => setCancelTarget(b)}

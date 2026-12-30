@@ -1,6 +1,6 @@
-// Smart Prospection: admin campaigns that split a CRM source between agents,
+// Smart Prospection: tasks ("campaigns") giving chosen CRM leads to agents,
 // and the per-agent call queue. Shared by the API and the CRM page.
-import { qualification } from './facebookAds.js';
+import { LEAD_SOURCES, qualification } from './facebookAds.js';
 
 export const CAMPAIGNS_TABLE = 'tbl1e0SdWPVcQDGRx';
 export const CAMPAIGN_FIELDS = Object.freeze({
@@ -18,9 +18,9 @@ export const CAMPAIGN_FIELDS = Object.freeze({
 });
 export const CAMPAIGN_STATUSES = Object.freeze(['Active', 'En pause', 'Terminée']);
 
-/** A task can take several CRM sources, stored in its source field as "FB01, FB02". */
+// A task holds the leads carrying its id, whatever their source: two tasks can use the same source.
+/** The sources its leads come from, for display only, stored as "FB01, FB02". */
 export const campaignSources = campaign => String(campaign?.source || '').split(',').map(item => item.trim()).filter(Boolean);
-export const hasSource = (campaign, source) => campaignSources(campaign).includes(source);
 
 export const TASK_STATUSES = Object.freeze({ planned: 'Programmé', running: 'En cours', done: 'Fait' });
 /** What people see: Airtable keeps Active / En pause / Terminée, and the dates count too. */
@@ -35,13 +35,17 @@ export function statusChange(campaign, status, today = tunisDay(new Date().toISO
   if (status !== 'running') return { status: status === 'done' ? 'Terminée' : 'En pause' };
   return { status: 'Active', start: campaign.start && campaign.start > today ? today : campaign.start, end: campaign.end && campaign.end < today ? '' : campaign.end };
 }
-/** The other task already dealing out one of these sources, with that source; or null. */
-export function sourceConflict(campaign, campaigns, today = tunisDay(new Date().toISOString())) {
-  for (const source of campaignSources(campaign)) {
-    const other = campaigns.find(item => item.id !== campaign.id && item.status === 'Active' && taskStatus(item, today) !== 'done' && hasSource(item, source));
-    if (other) return { source, name: other.name || source };
-  }
-  return null;
+const NAMED_STATUSES = { 'Intéressé': 'Intéressés', 'Hésite': 'Hésitants', 'Facturé': 'Facturés', 'Payé': 'Payés' };
+/** Name written from what was chosen: "FB01 · Intéressés · Amel · 30/12". `taken`: names of the other tasks. */
+export function taskName({ leads, statusOf = lead => lead.status, agents, start, taken = [] }) {
+  const short = (items, word) => (items.length > 2 ? `${items.length} ${word}` : items.join(' + '));
+  const sources = [...new Set(leads.map(lead => lead.source))].map(source => LEAD_SOURCES[source] || source);
+  const same = read => (leads.length && leads.every(lead => read(lead) === read(leads[0])) ? read(leads[0]) : null);
+  const kind = NAMED_STATUSES[same(statusOf)] || (same(lead => !!lead.history?.length) === false ? 'Jamais appelés' : same(qualification) === 'qualified' ? 'Qualifiés' : '');
+  const base = [short(sources, 'sources'), kind, short(agents.map(agent => agent.name.trim().split(/\s+/)[0]), 'agents'), start && dayMonth(start)].filter(Boolean).join(' · ').slice(0, 90);
+  let name = base;
+  for (let count = 2; name && taken.includes(name); count += 1) name = `${base} (${count})`;
+  return name;
 }
 
 const TZ = 'Africa/Tunis';
@@ -82,10 +86,9 @@ export function campaignFromRecord(record) {
   };
 }
 /** '' when the campaign can be saved; otherwise the message to show. */
-export function campaignError(campaign, { campaigns = [] } = {}) {
-  const { name, source, agents, goalCalls, goalInterested = 0, status } = campaign || {};
+export function campaignError(campaign) {
+  const { name, agents, goalCalls, goalInterested = 0, status } = campaign || {};
   if (!String(name || '').trim()) return 'Donnez un nom à la task.';
-  if (!String(source || '').trim()) return 'Choisissez une source.';
   if (!Array.isArray(agents) || !agents.length) return 'Choisissez au moins un agent.';
   if (!Number.isInteger(goalCalls) || goalCalls < 1) return 'L’objectif d’appels doit être un nombre entier ≥ 1.';
   if (!Number.isInteger(goalInterested) || goalInterested < 0) return 'L’objectif d’intéressés doit être un nombre entier ≥ 0.';
@@ -95,8 +98,6 @@ export function campaignError(campaign, { campaigns = [] } = {}) {
     if (agent.goalBooked !== undefined && (!Number.isInteger(agent.goalBooked) || agent.goalBooked < 0)) return `Objectif de bookings de ${agent.name} : un nombre entier ≥ 0.`;
   }
   if (!CAMPAIGN_STATUSES.includes(status)) return 'Statut de task invalide.';
-  const conflict = status === 'Active' && sourceConflict(campaign, campaigns);
-  if (conflict) return `La source ${conflict.source} est déjà utilisée par la task « ${conflict.name} ». Mettez-la sur « Fait » ou choisissez une autre source.`;
   return '';
 }
 
@@ -202,17 +203,6 @@ function queueItems(leads, { agent, now, nowMs, booked = new Set(), agentNames, 
 export const isRunning = (campaign, today = tunisDay(new Date().toISOString())) =>
   campaign.status === 'Active' && (!campaign.start || campaign.start <= today) && (!campaign.end || today <= campaign.end);
 
-/** Manual assignment: '' when every lead's source has a running campaign with this agent (null agent = unassign). */
-export function assignError(leads, agentId, campaigns, today = tunisDay(new Date().toISOString())) {
-  if (!agentId) return '';
-  for (const lead of leads) {
-    const campaign = campaigns.find(item => isRunning(item, today) && hasSource(item, lead.source));
-    if (!campaign) return `Aucune task en cours pour la source ${lead.source}.`;
-    if (!campaign.agents.some(agent => agent.id === agentId)) return `Cet agent ne fait pas partie de la task « ${campaign.name || campaign.source} ».`;
-  }
-  return '';
-}
-
 /** Daily goals of one agent: their own, or the campaign's default. */
 export function agentGoal(campaign, agentId) {
   const agent = campaign.agents.find(item => item.id === agentId) || {};
@@ -223,22 +213,24 @@ export function agentGoal(campaign, agentId) {
 export function agentProgress(campaign, agentId, leads, booked) {
   const mine = leads.filter(lead => lead.campaignId === campaign.id && lead.assignedToId === agentId);
   const goal = agentGoal(campaign, agentId), since = campaign.start || '';
+  const called = mine.filter(lead => (lead.history || []).some(call => call.at && tunisDay(call.at) >= since));
   const progress = {
-    called: mine.filter(lead => (lead.history || []).some(call => call.at && tunisDay(call.at) >= since)).length,
-    interested: mine.filter(lead => lead.status === 'Intéressé' || lead.convertedStudentId).length,
+    called: called.length,
+    // Only after a call of this task: many chosen leads were already interested before it.
+    interested: called.filter(lead => lead.status === 'Intéressé' || lead.convertedStudentId).length,
     booked: mine.filter(lead => booked.has(lead.id)).length,
   };
   const targets = { called: mine.length, interested: goal.interested || 0, booked: goal.booked || 0 };
   return { total: mine.length, progress, targets, reached: mine.length > 0 && Object.keys(targets).every(key => progress[key] >= targets[key]) };
 }
 
-/** Leads to look at for one agent of a task. Those given to them through another task (a finished one) stay out; other people's leads are kept for the recalls handed over. */
-export const taskLeads = (campaign, agentId, leads) => leads.filter(lead => hasSource(campaign, lead.source) && (lead.campaignId === campaign.id || lead.assignedToId !== agentId));
+/** The leads of a task. Those of its other agents are kept for the recalls handed over. */
+export const taskLeads = (campaign, leads) => leads.filter(lead => lead.campaignId === campaign.id);
 
 const DUE_REASON = { recall: item => `Rappel à ${item.recallAt.slice(11)}`, followup: () => 'Relance', retry: item => `Relance n°${item.attempt}`, new: () => 'Premier appel' };
 /** One task as its agent sees it: every client given to them (to call first, in call order), why, and their goals. */
 export function agentTask(campaign, agent, leads, { booked, now, nowMs }) {
-  const { due, later, closed } = queueOverview(taskLeads(campaign, agent.id, leads), {
+  const { due, later, closed } = queueOverview(taskLeads(campaign, leads), {
     agent, now, nowMs, booked, agentNames: new Set(campaign.agents.map(item => item.name)), includeRecalls: campaign.includeRecalls,
   });
   return {
@@ -249,54 +241,15 @@ export function agentTask(campaign, agent, leads, { booked, now, nowMs }) {
   };
 }
 
-const BUCKETS = [
-  ['new', 'Nouveaux (jamais appelés)'], ['recall', 'Rappel prévu'], ['interested', 'Intéressé'],
-  ['hesitant', 'Hésite'], ['unreachable', 'Injoignable'], ['other', 'Appelés, sans statut'],
-];
-function bucketOf(lead) {
-  if (!lead.history?.length) return 'new';
-  if (pendingRecall(lead)) return 'recall';
-  if (lead.status === 'Intéressé') return 'interested';
-  if (lead.status === 'Hésite') return 'hesitant';
-  if (lead.history[0].reachable === 'Injoignable') return 'unreachable';
-  return 'other';
-}
-/** The open leads of `source` (one or several), in sub-lists by status (each newest first); empty sub-lists are left out. */
-export function leadBuckets(leads, source) {
-  const wanted = new Set(campaignSources({ source }));
-  const groups = new Map(BUCKETS.map(([key]) => [key, []]));
-  for (const lead of leads) if (wanted.has(lead.source) && isOpenLead(lead)) groups.get(bucketOf(lead)).push(lead);
-  return BUCKETS.map(([key, label]) => ({ key, label, leads: groups.get(key).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')) }))
-    .filter(bucket => bucket.leads.length);
-}
-
-/** In order: the first N leads go to the first agent, the next M to the second…; the rest waits (null). */
-export function allocate(leadIds, counts) {
-  const result = new Map(); let index = 0;
-  for (const [agentId, count] of counts) for (let n = 0; n < count && index < leadIds.length; n += 1) result.set(leadIds[index++], agentId);
-  for (; index < leadIds.length; index += 1) result.set(leadIds[index], null);
-  return result;
-}
-
 /** `total` shared as evenly as possible, earlier agents get the remainder. */
 export function evenSplit(total, agentIds) {
   return Object.fromEntries(agentIds.map((id, index) => [id, Math.floor(total / agentIds.length) + (index < total % agentIds.length ? 1 : 0)]));
 }
 
-/** Chosen leads (lead id → agent id, or null for « en attente ») as groups for sendGroups. */
-export function choiceGroups(choice) {
-  const byAgent = new Map();
-  for (const [leadId, agentId] of choice) { if (!byAgent.has(agentId)) byAgent.set(agentId, []); byAgent.get(agentId).push(leadId); }
-  return [...byAgent].map(([agentId, leadIds]) => ({ agentId, leadIds }));
-}
-
-/** Gives each lead to the agent with the fewest leads so far (counts are updated in place). */
-export function spreadEvenly(leadIds, agentIds, counts = new Map()) {
-  const result = new Map();
-  if (!agentIds.length) { for (const id of leadIds) result.set(id, null); return result; }
-  for (const id of leadIds) {
-    const agentId = agentIds.reduce((best, next) => ((counts.get(next) || 0) < (counts.get(best) || 0) ? next : best));
-    result.set(id, agentId); counts.set(agentId, (counts.get(agentId) || 0) + 1);
-  }
+/** One lead each in turn, up to each agent's number: nobody gets only the newest ones. Returns lead id → agent id. */
+export function deal(leadIds, counts) {
+  const left = new Map(counts), result = new Map(), ids = [...leadIds];
+  while (ids.length && [...left.values()].some(count => count > 0))
+    for (const [agentId, count] of left) if (count > 0 && ids.length) { result.set(ids.shift(), agentId); left.set(agentId, count - 1); }
   return result;
 }

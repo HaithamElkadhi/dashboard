@@ -553,6 +553,7 @@ export async function fetchPeopleForPicker() {
     fetchAllByName(TABLES.prospects, [
       PICKER.prospectFullName,
       PICKER.prospectId,
+      PICKER.prospectPhone,
     ]),
     fetchAllByName(TABLES.leads, [PICKER.leadFullName]),
   ]);
@@ -564,6 +565,7 @@ export async function fetchPeopleForPicker() {
       recordId: r.id,
       fullName: f[PICKER.prospectFullName] || '',
       badgeId: f[PICKER.prospectId] || '',
+      phone: f[PICKER.prospectPhone] || '',
       source: 'Prospect',
     };
   });
@@ -659,20 +661,13 @@ function normalizePaiement(record) {
     moezType: f[FIN.moezType] || null,
     moezValeur: f[FIN.moezValeur] ?? 0,
     commissionMoez: toNumber(f[FIN.commissionMoez]),
+    agentId: f[FIN.agentId] || '',
+    agentName: f[FIN.agent] || '',
+    agentType: f[FIN.agentType] || null,
+    agentValeur: f[FIN.agentValeur] ?? 0,
     invoice: f[FIN.invoice] || [],
     proofOfPayment: f[FIN.proofOfPayment] || [],
   };
-}
-
-// The Airtable `commissionMoez` formula is 0 while soldeConfirme is false (the
-// commission isn't payable yet), so the field can't show what it *would* be.
-// This mirrors that same formula without the soldeConfirme gate, so the UI
-// can display the pending amount next to a "Suspendue" label.
-export function computeMoezAmount(p) {
-  if (!p.moezType || p.moezType === 'Aucune') return 0;
-  if (p.moezType === '%') return (p.netARecevoir * (p.moezValeur || 0)) / 100;
-  if (p.moezType === 'Fixe') return p.moezValeur || 0;
-  return 0;
 }
 
 /** Fields safe to send on create/update — formula/lookup fields are never included. */
@@ -713,6 +708,11 @@ function toPaiementFields(input) {
   if (input.moezValeur !== undefined) {
     fields[FIN.moezValeur] = Number(input.moezValeur) || 0;
   }
+  if (input.agentId !== undefined) fields[FIN.agentId] = input.agentId || '';
+  if (input.agentType !== undefined) fields[FIN.agentType] = input.agentType || null;
+  if (input.agentValeur !== undefined) {
+    fields[FIN.agentValeur] = Number(input.agentValeur) || 0;
+  }
   return fields;
 }
 
@@ -744,7 +744,6 @@ export async function fetchPaiementChoices() {
     statuses: choicesOf(FIN.status),
     currencies: names(FIN.currency),
     purposes: names(FIN.purpose),
-    moezTypes: names(FIN.moezType),
   };
 }
 
@@ -1097,6 +1096,9 @@ function normalizeBooking(record) {
     mode: f[BK.mode] || '',
     motif: f[BK.motif] || '',
     noTime: Boolean(f[BK.noTime]),
+    assignedTo: f[BK.assignedTo] || '',
+    assignedToId: f[BK.assignedToId] || '',
+    taken: record.taken === true, // somebody else's booking, sent to a Commercial as a taken time only
   };
 }
 
@@ -1126,6 +1128,7 @@ function toBookingFields(input) {
   if (input.mode !== undefined) fields[BK.mode] = input.mode || null;
   if (input.motif !== undefined) fields[BK.motif] = input.motif || null;
   if (input.noTime !== undefined) fields[BK.noTime] = Boolean(input.noTime);
+  if (input.assignedToId !== undefined) fields[BK.assignedToId] = input.assignedToId || '';
   return fields;
 }
 

@@ -3,7 +3,7 @@ import {
   FACEBOOK_ADS_BASE, FACEBOOK_ADS_TABLE, FACEBOOK_ADS_FIELDS as F, FACEBOOK_CALLS_TABLE,
   facebookLeadFromRecord, callFromRecord, normalizeSource, splitHistory,
 } from '../../src/lib/facebookAds.js';
-import { CAMPAIGNS_TABLE, CAMPAIGN_FIELDS as K, campaignFromRecord, campaignError, isOpenLead, distribute, assignError, isRunning, campaignSources, hasSource } from '../../src/lib/smartProspection.js';
+import { CAMPAIGNS_TABLE, CAMPAIGN_FIELDS as K, campaignFromRecord, campaignError, isOpenLead, distribute, campaignSources } from '../../src/lib/smartProspection.js';
 
 const recordId = value => /^rec[A-Za-z0-9]{14}$/.test(value || '');
 const cleanAgents = agents => (Array.isArray(agents) ? agents : [])
@@ -103,7 +103,7 @@ export default async function smartProspection(req, res, env = process.env) {
     };
 
     const body = req.body || {};
-    if (!['create', 'update', 'reassign', 'assign', 'delete', 'attach', 'give'].includes(body.action)) throw authError(400, 'Action inconnue.');
+    if (!['create', 'update', 'reassign', 'delete', 'attach', 'give'].includes(body.action)) throw authError(400, 'Action inconnue.');
     const existing = await campaigns();
     // Give: chosen leads go to one person, with or without a task (userId null = to nobody).
     // A lead stays in its task only when that person works on it.
@@ -128,7 +128,8 @@ export default async function smartProspection(req, res, env = process.env) {
       for (const [id, leadIds] of kept) assigned += await assign(new Map(leadIds.map(leadId => [leadId, person])), { id });
       return res.json({ assigned });
     }
-    // Attach: chosen leads of the campaign's source join it, each with an agent or waiting (agentId null).
+    // Attach: chosen leads join the task, each with an agent or waiting (agentId null).
+    // A lead somebody else received in the meantime is left to them.
     if (body.action === 'attach') {
       const campaign = existing.find(item => item.id === body.id);
       if (!campaign) throw authError(404, 'Task introuvable.');
@@ -139,14 +140,17 @@ export default async function smartProspection(req, res, env = process.env) {
       const wanted = new Set(ids);
       const leads = (await listRecords(FACEBOOK_ADS_TABLE)).map(facebookLeadFromRecord).filter(lead => wanted.has(lead.id));
       if (leads.length !== ids.length) throw authError(404, 'Certains leads sont introuvables.');
-      if (leads.some(lead => !hasSource(campaign, lead.source))) throw authError(400, `Tous les leads doivent venir de la source ${campaign.source}.`);
+      const taken = new Set(leads.filter(lead => lead.assignedToId && lead.campaignId !== campaign.id).map(lead => lead.id));
       const assignments = new Map();
       for (const group of groups) {
         const agent = group.agentId ? campaign.agents.find(item => item.id === group.agentId) : WAITING;
-        for (const id of group.ids) assignments.set(id, agent);
+        for (const id of group.ids) if (!taken.has(id)) assignments.set(id, agent);
       }
       const attached = await assign(assignments, campaign);
-      return res.json({ attached, assigned: [...assignments.values()].filter(agent => agent !== WAITING).length });
+      // The sources shown on the task follow its leads.
+      const sources = [...new Set([...campaignSources(campaign), ...leads.filter(lead => assignments.has(lead.id)).map(lead => lead.source)])].join(', ');
+      if (sources !== campaign.source) await request(CAMPAIGNS_TABLE, 'PATCH', { typecast: false, records: [{ id: campaign.id, fields: { [K.source]: sources } }] });
+      return res.json({ attached, assigned: [...assignments.values()].filter(agent => agent !== WAITING).length, skipped: taken.size });
     }
     // Delete: every lead of the campaign goes back to "unassigned" (calls are kept), then the record is removed.
     if (body.action === 'delete') {
@@ -156,39 +160,6 @@ export default async function smartProspection(req, res, env = process.env) {
       const unassigned = await assign(new Map(leads.map(lead => [lead.id, null])), campaign);
       await request(`${CAMPAIGNS_TABLE}/${campaign.id}`, 'DELETE');
       return res.json({ unassigned });
-    }
-    // Manual assignment of chosen leads (agentId null = unassign).
-    if (body.action === 'assign') {
-      const ids = Array.isArray(body.leadIds) ? [...new Set(body.leadIds)].filter(recordId) : [];
-      if (!ids.length || ids.length > 500) throw authError(400, 'Sélectionnez entre 1 et 500 leads.');
-      const wanted = new Set(ids);
-      const leads = (await listRecords(FACEBOOK_ADS_TABLE)).map(facebookLeadFromRecord).filter(lead => wanted.has(lead.id));
-      if (leads.length !== ids.length) throw authError(404, 'Certains leads sont introuvables.');
-      const agentId = body.agentId || null;
-      const spread = agentId === '*'; // share the chosen leads evenly between the campaign's agents
-      const invalid = spread ? leads.map(lead => existing.some(item => isRunning(item) && hasSource(item, lead.source)) ? '' : `Aucune task en cours pour la source ${lead.source}.`).find(Boolean) || ''
-        : assignError(leads, agentId, existing);
-      if (invalid) throw authError(400, invalid);
-      if (!agentId) return res.json({ assigned: await assign(new Map(leads.map(lead => [lead.id, null])), {}) });
-      // Grouped by campaign so the writes go out in batches of 10.
-      const groups = new Map();
-      for (const lead of leads) {
-        const campaign = existing.find(item => isRunning(item) && hasSource(item, lead.source));
-        if (!groups.has(campaign.id)) groups.set(campaign.id, { campaign, ids: [] });
-        groups.get(campaign.id).ids.push(lead.id);
-      }
-      const everyLead = spread ? (await listRecords(FACEBOOK_ADS_TABLE)).map(facebookLeadFromRecord) : [];
-      let assigned = 0;
-      for (const { campaign, ids: groupIds } of groups.values()) {
-        if (spread) {
-          const load = new Map(campaign.agents.map(agent => [agent.id, everyLead.filter(lead => lead.campaignId === campaign.id && lead.assignedToId === agent.id && !groupIds.includes(lead.id)).length]));
-          assigned += await assign(distribute(groupIds, campaign.agents, load), campaign);
-        } else {
-          const agent = campaign.agents.find(item => item.id === agentId);
-          assigned += await assign(new Map(groupIds.map(id => [id, agent])), campaign);
-        }
-      }
-      return res.json({ assigned });
     }
     if (body.action === 'reassign') {
       const campaign = existing.find(item => item.id === body.id);
@@ -202,8 +173,10 @@ export default async function smartProspection(req, res, env = process.env) {
     }
 
     const input = campaignInput(body.campaign);
-    if (body.action === 'update' && !existing.some(item => item.id === body.id)) throw authError(404, 'Task introuvable.');
-    const invalid = campaignError({ ...input, id: body.action === 'update' ? body.id : undefined }, { campaigns: existing });
+    const saving = body.action === 'update' ? existing.find(item => item.id === body.id) : null;
+    if (body.action === 'update' && !saving) throw authError(404, 'Task introuvable.');
+    if (saving) input.source = saving.source;
+    const invalid = campaignError(input);
     if (invalid) throw authError(400, invalid);
     const saved = body.action === 'create'
       ? await request(CAMPAIGNS_TABLE, 'POST', { typecast: false, returnFieldsByFieldId: true, records: [{ fields: { ...campaignFields(input), [K.createdBy]: user.displayName } }] })

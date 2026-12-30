@@ -12,7 +12,6 @@ import {
   PAYMENT_STATUSES,
   PAYMENT_STATUS_COLORS,
   CURRENCIES,
-  MOEZ_TYPES,
 } from '../lib/config.js';
 import { softChipStyle } from '../lib/colors.js';
 
@@ -21,7 +20,6 @@ const FALLBACK_CHOICES = {
   statuses: PAYMENT_STATUSES.map((name) => ({ name, color: null })),
   currencies: CURRENCIES,
   purposes: PURPOSE_CHOICES,
-  moezTypes: MOEZ_TYPES,
 };
 
 // Per-list fallback: an empty list from the schema (field missing/renamed)
@@ -142,7 +140,6 @@ export function useFinanceData() {
     statusChoices,
     statusColors,
     currencyChoices: choices.currencies,
-    moezTypeChoices: choices.moezTypes,
     status,
     error,
     lastUpdated,

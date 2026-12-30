@@ -13,6 +13,7 @@ import {
   SearchIcon,
   XIcon,
 } from '../icons.jsx';
+import { agentMatches } from '../../lib/bookings/agents.js';
 import BookingEmailButton from './BookingEmailButton.jsx';
 
 function MultiSelectDropdown({
@@ -233,6 +234,7 @@ export default function BookingsTable({
   bookings,
   loading,
   statuses,
+  team,
   onOpen,
   onEdit,
   onCancel,
@@ -242,6 +244,16 @@ export default function BookingsTable({
   const [statusFilter, setStatusFilter] = useState([]);
   const [modeFilter, setModeFilter] = useState('all');
   const [whenFilter, setWhenFilter] = useState('all');
+  const [agentFilter, setAgentFilter] = useState('');
+  const commercial = !!team.me?.isCommercial;
+  const { agentOf } = team;
+  // Everybody who has a booking, or could have one.
+  const agents = useMemo(() => {
+    const names = new Map(team.users.map((user) => [user.id, user.displayName]));
+    for (const booking of bookings) { const agent = agentOf(booking); if (agent && !names.has(agent.id)) names.set(agent.id, agent.name); }
+    names.delete(team.me?.id);
+    return [...names].sort((a, b) => a[1].localeCompare(b[1], 'fr'));
+  }, [bookings, team.users, team.me, agentOf]);
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [sortKey, setSortKey] = useState('dateTime');
@@ -266,6 +278,7 @@ export default function BookingsTable({
         return false;
       }
       if (!matchesWhenFilter(b.dateTime, whenFilter)) return false;
+      if (!agentMatches(agentOf(b), agentFilter)) return false;
       if (
         q &&
         !(b.studentName || '').toLowerCase().includes(q) &&
@@ -275,7 +288,7 @@ export default function BookingsTable({
       }
       return true;
     });
-  }, [bookings, statusFilter, modeFilter, whenFilter, debouncedQuery]);
+  }, [bookings, statusFilter, modeFilter, whenFilter, agentFilter, agentOf, debouncedQuery]);
 
   const sorted = useMemo(
     () => sortRows(filtered, sortKey, sortDir),
@@ -284,11 +297,12 @@ export default function BookingsTable({
 
   const resetKey = useMemo(
     () =>
-      `${statusFilter.join(',')}|${modeFilter}|${whenFilter}|${debouncedQuery}|${sortKey}|${sortDir}|${sorted.length}:${sorted[0]?.id ?? ''}`,
+      `${statusFilter.join(',')}|${modeFilter}|${whenFilter}|${agentFilter}|${debouncedQuery}|${sortKey}|${sortDir}|${sorted.length}:${sorted[0]?.id ?? ''}`,
     [
       statusFilter,
       modeFilter,
       whenFilter,
+      agentFilter,
       debouncedQuery,
       sortKey,
       sortDir,
@@ -322,6 +336,20 @@ export default function BookingsTable({
           colorFor={bookingStatusColor}
           allLabel="Tous"
         />
+
+        {!commercial && (
+          <select
+            aria-label="Filtrer par agent"
+            value={agentFilter}
+            onChange={(e) => setAgentFilter(e.target.value)}
+            className={`rounded-xl border bg-surface px-3 py-2.5 text-sm font-medium text-text-strong outline-none transition ${agentFilter ? 'border-brand' : 'border-border hover:border-border-strong'}`}
+          >
+            <option value="">Assigné à : tous</option>
+            {team.me?.id && <option value={team.me.id}>Mes bookings</option>}
+            <option value="none">Non assignés</option>
+            {agents.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>
+        )}
 
         <div className="flex items-center gap-1 rounded-xl border border-border bg-surface p-1">
           {MODE_OPTIONS.map((opt) => (
@@ -394,17 +422,18 @@ export default function BookingsTable({
                 <th className="px-4 py-2.5 font-medium">Date & heure</th>
                 <th className="px-4 py-2.5 font-medium">Type</th>
                 <th className="px-4 py-2.5 font-medium">Statut</th>
+                <th className="px-4 py-2.5 font-medium">Assigné à</th>
                 <th className="px-4 py-2.5 font-medium">Lien</th>
                 <th className="px-4 py-2.5 font-medium">Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <SkeletonRows rows={8} cols={7} />
+                <SkeletonRows rows={8} cols={8} />
               ) : sorted.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={8}
                     className="px-4 py-10 text-center text-sm text-text-muted"
                   >
                     Aucun booking trouvé
@@ -413,6 +442,7 @@ export default function BookingsTable({
               ) : (
                 visible.map((b) => {
                   const color = bookingStatusColor(b.bookingStatus);
+                  const agent = agentOf(b);
                   return (
                     <tr
                       key={b.id}
@@ -449,6 +479,9 @@ export default function BookingsTable({
                           bg={color.bg}
                           text={color.text}
                         />
+                      </td>
+                      <td className="px-4 py-3">
+                        {agent ? agent.name : team.status === 'loading' ? '…' : <span className="text-text-muted">{team.status === 'error' ? 'Non chargé' : 'Non assigné'}</span>}
                       </td>
                       <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                         {b.meetingLink ? (
@@ -489,6 +522,7 @@ export default function BookingsTable({
                               Annuler
                             </button>
                           )}
+                          {!commercial && (
                           <button data-write=""
                             type="button"
                             onClick={() => onDelete(b)}
@@ -497,6 +531,7 @@ export default function BookingsTable({
                           >
                             <TrashIcon size={12} />
                           </button>
+                          )}
                         </div>
                       </td>
                     </tr>

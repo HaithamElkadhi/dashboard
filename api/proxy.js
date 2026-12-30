@@ -9,9 +9,11 @@
 
 import { requireUser, checkOrigin, sendAuthError, airtable, USERS_TABLE, authError } from './_lib/auth.js';
 import { commercialProxy } from './_lib/commercial.js';
-import { BASE_ID, EXPENSES_BASE_ID, TABLES } from '../src/lib/config.js';
+import { BASE_ID, BK, FIN, EXPENSES_BASE_ID, TABLES } from '../src/lib/config.js';
 const AIRTABLE_API = 'https://api.airtable.com/v0';
 const AIRTABLE_CONTENT = 'https://content.airtable.com/v0';
+// Tables with an assigned user: the field with the user ID, and the one with the name.
+const ASSIGNED = { [TABLES.tasks]: ['Assigned User ID', 'Assigned User Name'], [TABLES.bookings]: [BK.assignedToId, BK.assignedTo], [TABLES.paiements]: [FIN.agentId, FIN.agent] };
 const ALLOWED = new Set(['GET', 'POST', 'PATCH', 'DELETE']);
 
 export default async function handler(req, res, env = process.env) {
@@ -63,20 +65,21 @@ export default async function handler(req, res, env = process.env) {
   if (method === 'POST' || method === 'PATCH') {
     headers['Content-Type'] = 'application/json';
     let body = req.body;
-    if (parts[0] === BASE_ID && parts[1] === TABLES.tasks && body) {
+    if (parts[0] === BASE_ID && ASSIGNED[parts[1]] && body) {
+      const [idField, nameField] = ASSIGNED[parts[1]];
       try {
         body = typeof body === 'string' ? JSON.parse(body) : body;
         // Resolve the display name on the server; the browser only chooses a user ID.
         const records = body.records || [body];
         for (const record of records) {
           const fields = record.fields;
-          if (!fields || !Object.hasOwn(fields, 'Assigned User ID')) continue;
-          const id = fields['Assigned User ID'];
-          if (!id) { fields['Assigned User Name'] = ''; continue; }
+          if (!fields || !Object.hasOwn(fields, idField)) continue;
+          const id = fields[idField];
+          if (!id) { fields[nameField] = ''; continue; }
           if (typeof id !== 'string' || !/^rec[A-Za-z0-9]+$/.test(id)) throw authError(400, 'Choisissez un utilisateur du dashboard.');
           const assignee = await airtable(`${USERS_TABLE}/${id}`, { env });
           if (assignee.fields?.is_active !== true) throw authError(400, 'Cet utilisateur est inactif. Choisissez un utilisateur actif.');
-          fields['Assigned User Name'] = assignee.fields.display_name || assignee.fields.username;
+          fields[nameField] = assignee.fields.display_name || assignee.fields.username;
         }
       } catch (error) { return sendAuthError(res, error); }
     }

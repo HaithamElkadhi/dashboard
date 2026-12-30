@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
+import { useAuth } from '../contexts/AuthContext.jsx';
 import { useFinanceData } from '../hooks/useFinanceData.js';
 import PaiementDeleteDialog from '../components/finance/PaiementDeleteDialog.jsx';
 import { usePageRefreshRegistration } from '../contexts/PageRefreshContext.jsx';
@@ -17,6 +18,10 @@ const TABS = [
   { id: 'overview', label: 'Vue générale' },
   { id: 'paiements', label: 'Paiements' },
   { id: 'commissions', label: 'Commissions' },
+];
+const COMMERCIAL_TABS = [
+  { id: 'paiements', label: 'Paiements' },
+  { id: 'commissions', label: 'Mes commissions' },
 ];
 
 function Toast({ message, onClose }) {
@@ -167,6 +172,8 @@ function OverviewTab({ paiements, statusColors }) {
 }
 
 export default function FinancePage() {
+  const { user } = useAuth();
+  const commercial = !!user?.isCommercial;
   const {
     paiements,
     people,
@@ -174,7 +181,6 @@ export default function FinancePage() {
     statusChoices,
     statusColors,
     currencyChoices,
-    moezTypeChoices,
     status,
     error,
     lastUpdated,
@@ -188,7 +194,7 @@ export default function FinancePage() {
   // The document page links back with { tab: 'paiements' } so the user lands
   // where they left.
   const location = useLocation();
-  const [tab, setTab] = useState(location.state?.tab || 'overview');
+  const [tab, setTab] = useState(location.state?.tab || (commercial ? 'paiements' : 'overview'));
   const [toast, setToast] = useState('');
   const [modal, setModal] = useState(null); // { mode: 'create' | 'edit', paiement? }
   const [toDelete, setToDelete] = useState(null);
@@ -208,9 +214,14 @@ export default function FinancePage() {
     }
   };
 
-  const handleUpdateMoez = async (id, payload) => {
-    await update(id, payload);
-    showToast('Commission Moez mise à jour');
+  const handleUpdateCommission = async (id, payload) => {
+    try {
+      await update(id, payload);
+    } catch (err) {
+      showToast(err.message || 'Mise à jour impossible');
+      throw err;
+    }
+    showToast('Commission mise à jour');
   };
 
   const handleDelete = async () => {
@@ -245,6 +256,9 @@ export default function FinancePage() {
         commCommercial: paiement.commCommercial,
         moezType: paiement.moezType,
         moezValeur: paiement.moezValeur,
+        agentId: paiement.agentId,
+        agentType: paiement.agentType,
+        agentValeur: paiement.agentValeur,
         // A duplicate starts unconfirmed regardless of the source — confirming
         // a payment means money was actually received, which isn't true yet
         // for the copy.
@@ -263,7 +277,7 @@ export default function FinancePage() {
       <div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex gap-1 rounded-xl border border-border bg-surface p-1">
-            {TABS.map((t) => (
+            {(commercial ? COMMERCIAL_TABS : TABS).map((t) => (
               <button
                 key={t.id}
                 type="button"
@@ -300,6 +314,7 @@ export default function FinancePage() {
           {tab === 'paiements' && (
             <PaiementsTable
               paiements={paiements}
+              commercial={commercial}
               loading={loading && paiements.length === 0}
               purposeChoices={purposeChoices}
               statusChoices={statusChoices}
@@ -314,8 +329,8 @@ export default function FinancePage() {
           {tab === 'commissions' && (
             <CommissionsView
               paiements={paiements}
-              onUpdateMoez={handleUpdateMoez}
-              moezTypeChoices={moezTypeChoices}
+              onUpdate={handleUpdateCommission}
+              me={commercial ? user : null}
             />
           )}
         </div>
@@ -330,7 +345,6 @@ export default function FinancePage() {
           purposeChoices={purposeChoices}
           statusChoices={statusChoices}
           currencyChoices={currencyChoices}
-          moezTypeChoices={moezTypeChoices}
           onClose={() => setModal(null)}
           onSubmit={async (payload) => {
             if (modal.mode === 'create') {

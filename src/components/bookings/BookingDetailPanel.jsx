@@ -16,6 +16,7 @@ import {
   fromDatetimeLocalValue,
 } from '../../lib/format.js';
 import { ExternalLinkIcon } from '../icons.jsx';
+import AgentSelect from './AgentSelect.jsx';
 import BookingEmailButton from './BookingEmailButton.jsx';
 
 const inputClass =
@@ -47,6 +48,7 @@ export default function BookingDetailPanel({
   statuses,
   meetingTypes,
   editMode,
+  team,
   onClose,
   onSave,
   onCancelBooking,
@@ -86,6 +88,8 @@ export default function BookingDetailPanel({
 
   const color = bookingStatusColor(booking.bookingStatus);
   const inPerson = isInPerson(booking);
+  const commercial = !!team.me?.isCommercial;
+  const agent = team.agentOf(booking);
 
   const prospectId = booking.prospectRecordIds?.[0];
   const linkedPerson = people.find((p) => p.recordId === prospectId);
@@ -112,6 +116,7 @@ export default function BookingDetailPanel({
           ? { motif: form.motif || null }
           : { meetingType: form.meetingType, meetingLink: form.meetingLink }),
         bookingStatus: form.bookingStatus,
+        ...(form.assignedToId !== (booking.assignedToId || '') ? { assignedToId: form.assignedToId } : {}),
         notes: form.notes,
         prospectRecordIds: form.prospect
           ? [form.prospect.recordId]
@@ -150,6 +155,21 @@ export default function BookingDetailPanel({
     }
   };
 
+  const handleAgentChange = async (assignedToId) => {
+    setForm((f) => ({ ...f, assignedToId }));
+    try {
+      setError(null);
+      await onSave({ assignedToId });
+    } catch (err) {
+      setError(err.message || 'Agent non mis à jour');
+      setForm((f) => ({ ...f, assignedToId: booking.assignedToId || '' }));
+    }
+  };
+  const agentSelect = (onChange) => (
+    <AgentSelect className={inputClass} users={team.users} me={team.me} lead={team.leadAgentOf(booking)}
+      value={form.assignedToId} saved={booking.assignedTo} onChange={onChange} />
+  );
+
   return (
     <Drawer
       title={booking.studentName || booking.name || 'Booking'}
@@ -172,6 +192,7 @@ export default function BookingDetailPanel({
                 Annuler
               </button>
             )}
+            {!commercial && (
             <button data-write=""
               type="button"
               onClick={() => onDelete(booking)}
@@ -179,6 +200,7 @@ export default function BookingDetailPanel({
             >
               Supprimer
             </button>
+            )}
           </div>
           <div className="flex gap-2">
             {editing ? (
@@ -323,6 +345,11 @@ export default function BookingDetailPanel({
                   ))}
                 </select>
               </Field>
+              {!commercial && (
+                <Field label="Assigné à">
+                  {agentSelect((assignedToId) => setForm((f) => ({ ...f, assignedToId })))}
+                </Field>
+              )}
             </div>
             {!inPerson && (
               <Field label="Lien meeting">
@@ -391,10 +418,15 @@ export default function BookingDetailPanel({
                   />
                 </div>
               </ReadRow>
+              <ReadRow label="Assigné à">
+                {commercial ? agent?.name || '—' : agentSelect(handleAgentChange)}
+              </ReadRow>
             </div>
 
             <ReadRow label="Prospect lié">
-              {prospectId ? (
+              {prospectId && commercial ? (
+                linkedPerson?.fullName || 'Lié à sa fiche Students'
+              ) : prospectId ? (
                 <Link
                   to={`/prospects?open=${prospectId}`}
                   className="font-medium text-brand underline-offset-2 hover:underline"
@@ -467,6 +499,7 @@ function formFromBooking(booking, people = []) {
     bookingStatus: booking.bookingStatus || '',
     meetingLink: booking.meetingLink || '',
     notes: booking.notes || '',
+    assignedToId: booking.assignedToId || '',
     ...splitBookingDateTime(booking.dateTime, booking.noTime),
     motif: booking.motif || '',
     prospect: linked

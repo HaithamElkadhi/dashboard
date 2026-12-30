@@ -20,7 +20,7 @@ async function activeUsers(env) {
     const query = new URLSearchParams({ pageSize: '100', filterByFormula: '{is_active}' });
     if (offset) query.set('offset', offset);
     const page = await airtable(`${USERS_TABLE}?${query}`, { env });
-    users.push(...page.records.map(({ id, fields }) => ({ id, displayName: fields.display_name || fields.username })));
+    users.push(...page.records.map(({ id, fields }) => ({ id, displayName: fields.display_name || fields.username, ...(fields.role === 'Commercial' && { commercial: true }) })));
     offset = page.offset;
   } while (offset);
   return users.sort((a, b) => a.displayName.localeCompare(b.displayName, 'fr'));
@@ -85,6 +85,8 @@ export default async function facebookAds(req, res, env = process.env) {
       if (new URL(req.url, 'http://internal').searchParams.has('users')) return res.json({ users: user.isCommercial ? [{ id: user.id, displayName: user.displayName }] : await activeUsers(env) });
       if (new URL(req.url, 'http://internal').searchParams.has('senders')) return res.json({ senders: Object.entries(senders).filter(([, address]) => address).map(([key, address]) => ({ key, address })) });
       if (new URL(req.url, 'http://internal').searchParams.has('sources')) return res.json({ sources: Object.fromEntries((await list()).filter(lead => lead.convertedStudentId && seen(lead)).map(lead => [lead.convertedStudentId, lead.source])) });
+      // For the bookings: the leads that have an agent.
+      if (new URL(req.url, 'http://internal').searchParams.has('agents')) return res.json({ agents: (await list()).filter(lead => lead.assignedToId && seen(lead)).map(lead => ({ phone: phoneMatchKey(lead.phone), studentId: lead.convertedStudentId, id: lead.assignedToId, name: lead.assignedTo })) });
       const [leads, calls] = await Promise.all([list(), listRecords(FACEBOOK_CALLS_TABLE)]);
       const entries = splitHistory(calls.map(callFromRecord));
       return res.json({ leads: leads.filter(seen).map(lead => ({ ...lead, history: [], activities: [], ...entries.get(lead.id) }))
@@ -239,11 +241,7 @@ export default async function facebookAds(req, res, env = process.env) {
       };
       if (body.action === 'create' || body.lead?.source !== undefined) fields[F.source] = normalizeSource(body.lead?.source);
       if (body.action === 'update') {
-        // A lead moved to another source leaves its task. Only an admin puts leads in a task.
-        const previous = existing.find(item => item.id === body.id);
-        if (fields[F.source] && fields[F.source] !== previous.source)
-          // A Commercial keeps the lead: correcting its source must not make it disappear.
-          Object.assign(fields, user.isCommercial ? { [F.campaignId]: null } : { [F.assignedToId]: null, [F.assignedTo]: null, [F.campaignId]: null });
+        // Correcting the source keeps the agent and the task: a task holds chosen leads, not a source.
         Object.assign(fields, { [F.diplomas]: extras.diplomas, [F.studyFields]: extras.studyFields, [F.note]: extras.note, [F.status]: extras.status || null });
         const result = await request(FACEBOOK_ADS_TABLE, 'PATCH', { records: [{ id: body.id, fields }], typecast: false, returnFieldsByFieldId: true });
         return res.json({ lead: facebookLeadFromRecord(result.records[0]) });

@@ -19,6 +19,8 @@ import AssignToMe from '../../components/facebookAds/AssignToMe.jsx';
 import AssignModal from '../../components/facebookAds/AssignModal.jsx';
 import ActivityForm from '../../components/facebookAds/ActivityForm.jsx';
 import LeadFields from '../../components/facebookAds/LeadFields.jsx';
+import FilterSelect from '../../components/facebookAds/FilterSelect.jsx';
+import { NO_STATUS, filterLeads, lastActivityAt } from '../../lib/crmFilters.js';
 import { fetchBookings, fetchPaiements, fetchStudentsForMatching, updateBooking } from '../../lib/airtable.js';
 import { indexStudents, findExistingStudent, bookingsForLead, mainBooking, bookingStage } from '../../lib/facebookAdsMatching.js';
 import { formatBookingWhen, isInPerson } from '../../lib/bookings/mode.js';
@@ -31,7 +33,7 @@ import ImportModal from '../../components/facebookAds/ImportModal.jsx';
 import EmailModal from '../../components/prospection/EmailModal.jsx';
 import CampaignsPanel, { smartProspectionApi } from '../../components/smartProspection/CampaignsPanel.jsx';
 import MyTasks, { TaskHeader } from '../../components/smartProspection/MyTasks.jsx';
-import { tunisDay, tunisNow, isRunning, agentTask, campaignSources, hasSource, pendingRecalls } from '../../lib/smartProspection.js';
+import { tunisDay, tunisNow, isRunning, agentTask, pendingRecalls } from '../../lib/smartProspection.js';
 import { formatMoney } from '../../lib/format.js';
 import { pageCache } from '../../lib/pageCache.js';
 import { NEED_LABELS } from '../../lib/orientationItaly/orientationSteps.js';
@@ -54,7 +56,6 @@ const facebookAdsApi = body => changed(async () => {
 const REFRESH_MS = 10 * 60e3; // while the page is on screen
 const UPDATING = 'Mise à jour en cours, réessayez dans quelques secondes';
 
-const NO_STATUS = '__none__';
 // The Orientation file is kept on the Students record. It opens in its own tab, so the CRM keeps its filters.
 const orientationUrl = studentId => `/operations/proposal-italy?prospect=${encodeURIComponent(studentId)}&from=crm`;
 // Status strip above the table: dot, colors of the open tab, and the heading of the list.
@@ -69,17 +70,6 @@ const TAB_STYLES = {
   [NO_STATUS]: { dot: 'bg-[#AAB7CC]', open: 'bg-[#EDF1F6] text-[#23384C] shadow-[inset_0_-4px_0_#8397A9]', title: ['lead sans statut', 'leads sans statut'] },
 };
 const share = (count, total) => (total ? Math.round((count / total) * 100) : 0);
-
-// Compact filter, as wide as its current choice where the browser allows it.
-function FilterSelect({ label, value, onChange, children }) {
-  return <span className="relative flex min-w-0 grow basis-[45%] sm:grow-0 sm:basis-auto">
-    <select aria-label={label} value={value} onChange={event => onChange(event.target.value)}
-      className={`h-11 w-full min-w-0 cursor-pointer appearance-none truncate rounded-lg border bg-surface pl-3 pr-8 text-[13px] text-text-strong outline-none [field-sizing:content] focus:border-brand focus:ring-2 focus:ring-brand/15 ${['all', 'created'].includes(value) ? 'border-border-strong' : 'border-brand font-semibold'}`}>
-      {children}
-    </select>
-    <ChevronDownIcon size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-text-muted" />
-  </span>;
-}
 
 function Gauge({ label, count, total }) {
   return <div className="flex items-center gap-2.5 whitespace-nowrap text-sm text-text-strong">
@@ -205,16 +195,6 @@ function LastContact({ lead, late, onOpen }) {
       {history.length > 1 ? `Historique (${history.length})` : 'Détails'}
     </button>
   </div>;
-}
-
-// Latest call or activity of a lead (ISO string), or '' if never contacted.
-const lastActivityAt = lead => leadTimeline(lead)[0]?.at || lead.lastContactAt || '';
-// Start of today / this week (Monday) / this month, in local time.
-function rangeStart(range) {
-  const start = new Date(); start.setHours(0, 0, 0, 0);
-  if (range === 'week') start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
-  if (range === 'month') start.setDate(1);
-  return start;
 }
 
 const displayDate = value => value ? new Date(value).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '—';
@@ -460,7 +440,7 @@ export default function FacebookAdsPage() {
         { key: 'cancel', label: cancelled ? 'Annulé' : 'Annuler le booking', icon: XIcon, tone: 'text-red-700', current: cancelled, onSelect: () => { if (!cancelled) setCancelling({ lead, item }); } },
       ],
       [
-        ...(commercial ? [] : [{ key: 'open', label: 'Ouvrir le booking', hint: formatBookingWhen(item), icon: ExternalLinkIcon, tone: 'text-sky-700', href: `/bookings?booking=${item.id}` }]),
+        { key: 'open', label: 'Ouvrir le booking', hint: formatBookingWhen(item), icon: ExternalLinkIcon, tone: 'text-sky-700', href: `/bookings?booking=${item.id}` },
         { key: 'new', label: 'Nouveau booking', icon: PlusIcon, tone: 'text-violet-700', onSelect: () => openBooking(lead) },
       ],
     ];
@@ -575,21 +555,8 @@ export default function FacebookAdsPage() {
   const waitingIds = useMemo(() => new Set(leads.filter(lead => !invoiceBlocked(lead)).map(lead => lead.id)), [leads, matchOf, students, bookingsLoaded, studentsLoaded]);
   const tabLeads = useMemo(() => bySource.filter(lead => statusTab === 'all' || shownStatus(lead) === (statusTab === NO_STATUS ? '' : statusTab)), [bySource, statusTab, flags]); // eslint-disable-line react-hooks/exhaustive-deps
   const matching = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    // Phone matching ignores spaces and separators: "88888 8888", "888888888" and "88-888-8888" all match.
-    const stripPhone = value => String(value || '').replace(/[\s().-]/g, '');
-    const qPhone = /\d/.test(q) ? stripPhone(q) : '';
-    const keep = (filter, value) => filter === 'all' || (filter === 'yes') === !!value;
-    const since = activityRange === 'all' || activityRange === 'none' ? null : rangeStart(activityRange);
-    const inRange = lead => {
-      const at = lastActivityAt(lead);
-      if (activityRange === 'none') return !at;
-      return !since || (!!at && new Date(at) >= since);
-    };
     const assignedOk = lead => assignedFilter === 'all' || (assignedFilter === 'none' ? !lead.assignedToId : lead.assignedToId === assignedFilter);
-    const rows = tabLeads.filter(lead => assignedOk(lead) && (qualificationFilter === 'all' || qualification(lead) === qualificationFilter) && keep(bookedFilter, flags.get(lead.id)?.booked) && keep(convertedFilter, flags.get(lead.id)?.converted) && inRange(lead)
-      && (`${lead.source} ${lead.phone} ${lead.email} ${lead.lastName} ${lead.firstName} ${lead.city}`.toLowerCase().includes(q)
-        || (qPhone && stripPhone(lead.phone).includes(qPhone))));
+    const rows = filterLeads(tabLeads.filter(assignedOk), { query, qualification: qualificationFilter, booked: bookedFilter, converted: convertedFilter, activity: activityRange }, flags);
     // In a task, `rows` already starts with the students to call, in call order.
     if (sortBy === 'created' && task) rows.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
     // Most recent activity first; leads never contacted go last, newest added first.
@@ -646,25 +613,29 @@ export default function FacebookAdsPage() {
   const pagination = usePagination(filtered, { resetKey: `${task ? openTaskId : ''}|${mineOnly}|${quick}|${sourceFilter}|${statusTab}|${query}|${bookedFilter}|${convertedFilter}|${sortBy}|${activityRange}|${assignedFilter}|${qualificationFilter}` });
   // Agents seen on leads, for the "Assigné à" filter.
   const assignees = useMemo(() => [...new Map(leads.filter(lead => lead.assignedToId).map(lead => [lead.assignedToId, lead.assignedTo || lead.assignedToId]))].sort((a, b) => a[1].localeCompare(b[1], 'fr')), [leads]);
-  // Assignment targets: agents of the running campaign of the selected source.
-  // Running campaigns of the selected leads' sources: one campaign = its agents can be chosen.
-  const selectionCampaigns = useMemo(() => {
-    const sources = new Set(leads.filter(lead => selected.has(lead.id)).map(lead => lead.source));
-    return campaigns.filter(campaign => isRunning(campaign) && campaignSources(campaign).some(source => sources.has(source)));
-  }, [leads, selected, campaigns]);
-  const selectionUncovered = useMemo(() => leads.some(lead => selected.has(lead.id) && !campaigns.some(campaign => isRunning(campaign) && hasSource(campaign, lead.source))), [leads, selected, campaigns]);
-  const selectionCampaign = selectionCampaigns.length === 1 && !selectionUncovered ? selectionCampaigns[0] : null;
   const visibleIds = filtered.map(lead => lead.id);
   const allSelected = visibleIds.length > 0 && visibleIds.every(id => selected.has(id));
   const toggleSelected = id => setSelected(previous => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next; });
-  async function assignSelected(agentId) {
+  // Who the ticked leads can be given to, read at the first tick.
+  const [team, setTeam] = useState([]);
+  const choosing = !!user?.isAdmin && selected.size > 0 && !team.length;
+  useEffect(() => {
+    if (!choosing) return;
+    fetch('/api/facebook-ads?users').then(async response => {
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Impossible de charger l’équipe.');
+      setTeam(result.users);
+    }).catch(err => setError(err.message));
+  }, [choosing]);
+  async function assignSelected(userId) {
     if (assigning || !selected.size) return;
     setAssigning(true); setError(''); setNotice('');
     try {
-      const { assigned } = await smartProspectionApi({ action: 'assign', leadIds: [...selected], agentId });
-      const agent = agentId && selectionCampaign?.agents.find(item => item.id === agentId);
-      setNotice(agentId === '*' ? `${assigned} client(s) répartis entre les agents.` : agent ? `${assigned} client(s) assigné(s) à ${agent.name}.` : `${assigned} client(s) désassigné(s).`);
-      setSelected(new Set());
+      const ids = [...selected], person = team.find(item => item.id === userId);
+      for (let index = 0; index < ids.length; index += 200) await smartProspectionApi({ action: 'give', leadIds: ids.slice(index, index + 200), userId });
+      const many = ids.length > 1 ? 's' : '';
+      setNotice(person ? `${ids.length} lead${many} assigné${many} à ${person.displayName}.` : `${ids.length} lead${many} : plus assigné${many} à personne.`);
+      setSelected(new Set()); setAssignTo('');
       refresh();
     } catch (err) { setError(err.message); } finally { setAssigning(false); }
   }
@@ -704,7 +675,7 @@ export default function FacebookAdsPage() {
     </div>
 
     {view === 'session' && !task && myTasks.length ? <MyTasks tasks={myTasks} onOpen={openTask} />
-    : view === 'campaigns' && user?.isAdmin ? <CampaignsPanel campaigns={campaigns} leads={callLeads} sources={sources} booked={bookedIds}
+    : view === 'campaigns' && user?.isAdmin ? <CampaignsPanel campaigns={campaigns} leads={callLeads} flags={flags} booked={bookedIds}
       onChanged={() => { loadCampaigns(); refresh(); }} /> : <>
     {task && <TaskHeader task={task} onBack={() => openTask('')} />}
 
@@ -753,23 +724,19 @@ export default function FacebookAdsPage() {
     <ErrorMessage>{error}</ErrorMessage>
     {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
     {doneNotice}
-    {booked && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Booking créé pour {booked.studentName || 'ce lead'}. {!commercial && <Link to={`/bookings?booking=${booked.id}`} className="font-medium underline">Voir le booking</Link>}</p>}
+    {booked && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Booking créé pour {booked.studentName || 'ce lead'}. <Link to={`/bookings?booking=${booked.id}`} className="font-medium underline">Voir le booking</Link></p>}
     <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-2">
       <h2 className="text-xl font-semibold text-[#06284A]">{filtered.length} {quick === 'recall' ? `${filtered.length > 1 ? 'rappels' : 'rappel'} à faire${filteredLate ? `, dont ${filteredLate} en retard` : ''}` : quickStage ? `${filtered.length > 1 ? 'leads' : 'lead'} · booking ${quickStage[2]}` : quick ? (filtered.length > 1 ? 'leads à facturer' : 'lead à facturer') : TAB_STYLES[statusTab].title[filtered.length > 1 ? 1 : 0]}{loading && <span className="ml-3 text-sm font-normal text-text-muted">{leads.length ? 'Mise à jour…' : 'Chargement…'}</span>}</h2>
       <dl className="flex flex-wrap gap-x-8 gap-y-1"><Gauge label="Bookés" count={listed.booked} total={filtered.length} /><Gauge label="Facturés" count={listed.converted} total={filtered.length} /></dl>
     </div>
     {user?.isAdmin && selected.size > 0 && <div role="region" aria-label="Assignation" className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-brand/30 bg-brand/5 p-3">
       <span className="text-sm font-semibold text-text-strong">{selected.size} sélectionné(s)</span>
-      {selectionCampaign ? <>
-        <span className="text-sm text-text-muted">→ task « {selectionCampaign.name} »</span>
-        <select aria-label="Agent" value={assignTo} onChange={event => setAssignTo(event.target.value)} className={`${inputClass} sm:w-48`}>
-          <option value="">Choisir un agent…</option>
-          {selectionCampaign.agents.map(agent => <option key={agent.id} value={agent.id}>{agent.name} ({leads.filter(lead => lead.campaignId === selectionCampaign.id && lead.assignedToId === agent.id).length})</option>)}
-        </select>
-        <button type="button" className={primaryClass} disabled={!assignTo || assigning} onClick={() => assignSelected(assignTo)}>{assigning ? 'Assignation…' : 'Assigner'}</button>
-        <button type="button" className={buttonClass} disabled={assigning} onClick={() => assignSelected('*')}>Répartir équitablement</button>
-      </> : <span className="text-sm text-text-muted">{selectionCampaigns.length > 1 ? 'Ces clients sont dans plusieurs tasks : assignez-les depuis l’onglet Tasks.' : 'Aucune task en cours pour ces clients : créez-en une dans l’onglet Tasks.'}</span>}
-      <button type="button" className={buttonClass} disabled={assigning} onClick={() => assignSelected(null)}>Retirer de la task</button>
+      <select aria-label="Assigner à" value={assignTo} onChange={event => setAssignTo(event.target.value)} className={`${inputClass} sm:!w-56`}>
+        <option value="">{team.length ? 'Assigner à…' : 'Chargement…'}</option>
+        {team.map(person => <option key={person.id} value={person.id}>{person.displayName}{person.id === user?.id ? ' (moi)' : ''}</option>)}
+      </select>
+      <button type="button" className={primaryClass} disabled={!assignTo || assigning} onClick={() => assignSelected(assignTo)}>{assigning ? 'Assignation…' : 'Assigner'}</button>
+      <button type="button" className={buttonClass} disabled={assigning} onClick={() => assignSelected(null)}>Ne plus assigner</button>
       <button type="button" className={`${buttonClass} ml-auto`} onClick={() => setSelected(new Set())}>Désélectionner</button>
     </div>}
     {!loading && !filtered.length ? <p className="rounded-xl border border-border bg-surface p-8 text-center text-text-muted">{task && !scope.length ? 'Aucun étudiant de cette task ne vous est encore attribué. L’admin peut en ajouter dans l’onglet Tasks.' : !leads.length && !commercial ? 'Aucun lead pour l’instant.' : mine && !myLeads.length ? 'Aucun lead ne vous est assigné pour l’instant.' : quick === 'recall' && !listRecalls.length ? 'Aucun rappel à faire.' : quickStage && !listStage(quick) ? `Aucun booking ${quickStage[2]}.` : quick === 'invoice' && !listWaiting ? 'Aucun lead à facturer : il faut être booké, qualifié et intéressé.' : query.trim() || qualificationFilter !== 'all' || bookedFilter !== 'all' || convertedFilter !== 'all' || activityRange !== 'all' ? 'Aucun lead ne correspond à la recherche ou aux filtres.' : 'Aucun lead dans cet onglet.'}</p> :

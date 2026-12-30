@@ -1,9 +1,11 @@
 import { useState } from 'react';
+import CommissionFields from './CommissionFields.jsx';
+import { useBookingAgents } from '../../hooks/useBookingAgents.js';
+import { commissionError, commissionForm, commissionInput, defaultCommission } from '../../lib/finance/commission.js';
 import ProspectPicker from '../tasks/ProspectPicker.jsx';
 import {
   CURRENCIES,
   PAYMENT_STATUSES,
-  MOEZ_TYPES,
   DUE_STATUS,
 } from '../../lib/config.js';
 
@@ -36,9 +38,6 @@ function emptyForm() {
     status: DUE_STATUS,
     paymentMethod: '',
     taxe: '',
-    commCommercial: '',
-    moezType: 'Aucune',
-    moezValeur: '',
     dueDate: '',
     paymentDate: '',
     purpose: [],
@@ -58,7 +57,6 @@ export default function PaiementModal({
   purposeChoices,
   statusChoices = PAYMENT_STATUSES,
   currencyChoices = CURRENCIES,
-  moezTypeChoices = MOEZ_TYPES,
   onClose,
   onSubmit,
 }) {
@@ -71,9 +69,6 @@ export default function PaiementModal({
       status: paiement.status || DUE_STATUS,
       paymentMethod: paiement.paymentMethod || '',
       taxe: String(paiement.taxe ?? ''),
-      commCommercial: String(paiement.commCommercial ?? ''),
-      moezType: paiement.moezType || 'Aucune',
-      moezValeur: String(paiement.moezValeur ?? ''),
       dueDate: paiement.dueDate || '',
       paymentDate: paiement.paymentDate || '',
       purpose: paiement.purpose || [],
@@ -86,6 +81,13 @@ export default function PaiementModal({
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+
+  // A Commercial only creates an invoice to pay; the rest, commission included, is for the admins.
+  const team = useBookingAgents();
+  const commercial = !!team.me?.isCommercial;
+  const [picked, setPicked] = useState(null); // null: not touched
+  const leadAgent = form.prospect && team.leadAgentOf({ phone: form.prospect.phone, prospectRecordIds: [form.prospect.recordId] });
+  const commission = picked || (mode === 'edit' ? commissionForm(paiement) : defaultCommission(team, leadAgent?.id));
 
   if (!open) return null;
 
@@ -110,18 +112,28 @@ export default function PaiementModal({
       setError('Montant invalide.');
       return;
     }
+    if (!commercial && commissionError(commission)) {
+      setError(commissionError(commission));
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      const payload = {
+      const payload = commercial ? {
+        amount: Number(form.amount),
+        currency: form.currency,
+        status: DUE_STATUS,
+        dueDate: form.dueDate || null,
+        purpose: form.purpose,
+        purposeComment: form.purposeComment,
+      } : {
         amount: Number(form.amount),
         currency: form.currency,
         status: form.status,
         paymentMethod: form.paymentMethod,
         taxe: Number(form.taxe) || 0,
-        commCommercial: Number(form.commCommercial) || 0,
-        moezType: form.moezType,
-        moezValeur: Number(form.moezValeur) || 0,
+        // Left alone when not touched: an old payment may be for a closed account.
+        ...(mode === 'create' || picked ? commissionInput(commission) : {}),
         dueDate: form.dueDate || null,
         paymentDate: form.paymentDate || null,
         purpose: form.purpose,
@@ -209,7 +221,7 @@ export default function PaiementModal({
                 ))}
               </select>
             </Field>
-            <Field label="Statut">
+            {!commercial && <><Field label="Statut">
               <select data-write="" className={inputClass} value={form.status} onChange={set('status')}>
                 {withCurrent(statusChoices, form.status).map((s) => (
                   <option key={s} value={s}>
@@ -236,36 +248,7 @@ export default function PaiementModal({
                 placeholder="0"
               />
             </Field>
-            <Field label="Commission Commercial">
-              <input data-write=""
-                type="number"
-                step="0.01"
-                className={inputClass}
-                value={form.commCommercial}
-                onChange={set('commCommercial')}
-                placeholder="0"
-              />
-            </Field>
-            <Field label="Commission Moez — Type">
-              <select data-write="" className={inputClass} value={form.moezType} onChange={set('moezType')}>
-                {withCurrent(moezTypeChoices, form.moezType).map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Commission Moez — Valeur">
-              <input data-write=""
-                type="number"
-                step="0.01"
-                className={inputClass}
-                value={form.moezValeur}
-                onChange={set('moezValeur')}
-                placeholder="0"
-                disabled={form.moezType === 'Aucune'}
-              />
-            </Field>
+            </>}
             <Field label="Date d'échéance">
               <input data-write=""
                 type="date"
@@ -274,15 +257,21 @@ export default function PaiementModal({
                 onChange={set('dueDate')}
               />
             </Field>
-            <Field label="Date de paiement">
+            {!commercial && <Field label="Date de paiement">
               <input data-write=""
                 type="date"
                 className={inputClass}
                 value={form.paymentDate || ''}
                 onChange={set('paymentDate')}
               />
-            </Field>
+            </Field>}
           </div>
+
+          {!commercial && (
+            <div className="rounded-xl border border-border bg-canvas p-3">
+              <CommissionFields value={commission} onChange={setPicked} team={team} saved={paiement?.agentId ? { id: paiement.agentId, name: paiement.agentName || 'Commercial' } : null} />
+            </div>
+          )}
 
           <Field label="Purpose">
             <div className="flex flex-wrap gap-1.5 rounded-xl border border-border bg-canvas px-2.5 py-2">
@@ -315,7 +304,7 @@ export default function PaiementModal({
             />
           </Field>
 
-          {form.status === 'Exonéré' && (
+          {!commercial && <>{form.status === 'Exonéré' && (
             <Field label="Raison d'exonération">
               <textarea data-write=""
                 rows={2}
@@ -354,7 +343,7 @@ export default function PaiementModal({
             <span className="text-sm text-text-strong">
               Solde confirmé — paiement validé et encaissé définitivement
             </span>
-          </label>
+          </label></>}
 
           {error && (
             <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">

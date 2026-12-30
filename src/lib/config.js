@@ -200,6 +200,11 @@ export const FIN = {
   moezType: 'fldO83OakpBMtXe1C', // singleSelect: % | Fixe | Aucune
   moezValeur: 'fldcCDGBy8YWHlunt', // number
   commissionMoez: 'fldYB0p5eYj2nTSbd', // formula — read-only
+  // Commission of a Commercial, instead of Moez (same rule, see lib/finance/commission.js)
+  agent: 'fldzubLu2vKgxfRqI', // singleLineText — name, written by the server
+  agentId: 'fldMg3DJKQCsjdtWe', // singleLineText — dashboard account
+  agentType: 'fld2HthS9J3Ki5CER', // singleSelect: % | Fixe | Aucune
+  agentValeur: 'fldZY4Q7LvEYPrciZ', // number
   invoice: 'fldy0JFBVkYmOmZTT', // multipleAttachments
   proofOfPayment: 'fldLG0u4INznvhroy', // multipleAttachments
 };
@@ -211,8 +216,6 @@ export const FIN = {
 export const CURRENCIES = ['EUR', 'USD', 'TND', 'GBP'];
 
 export const PAYMENT_STATUSES = ['À payer', 'Payé', 'Exonéré', 'En retard'];
-
-export const MOEZ_TYPES = ['%', 'Fixe', 'Aucune'];
 
 // Fallback only — useFinanceData fetches the live list from the Airtable
 // schema (fetchPurposeChoices) so new/renamed Purpose options need no code
@@ -282,6 +285,7 @@ export const TF = {
 export const PICKER = {
   prospectFullName: 'Full Name Native',
   prospectId: 'Prospect ID',
+  prospectPhone: 'Phone',
   leadFullName: 'Full Name',
 };
 
@@ -398,6 +402,8 @@ export const BK = {
   mode: 'fldFqbUIdodigKxlU',
   motif: 'fld8Le7QQhnXKUkrA',
   noTime: 'fldwkC62q4j0Ad5TO',
+  assignedTo: 'fldgRelsGJLDVzHjS', // agent's name, written by the server
+  assignedToId: 'fldrXm9Lka4H7s9nq', // agent's dashboard account
 };
 
 // Booking mode (Airtable "Mode" single select) and in-person reasons ("Motif").

@@ -1,4 +1,5 @@
-// "Commercial" access: this person only reaches the CRM leads given to them, and the student files, bookings and invoices of these leads. Everything is
+// "Commercial" access: this person only reaches the CRM leads given to them, the student files, bookings and invoices of these leads,
+// and the bookings and commissions given to them. Everything is
 // checked here, on the server: hiding a button in the browser protects nothing.
 import { authError } from './auth.js';
 import { BASE_ID, TABLES, PF, BK, FIN, DUE_STATUS } from '../../src/lib/config.js';
@@ -55,7 +56,7 @@ async function readScope(user, env) {
     ...everyLead.filter(lead => !ownsLead(lead, user)).map(lead => phoneMatchKey(lead.phone)),
     ...students.filter(record => !mine.has(record.id)).flatMap(studentPhones),
   ].filter(key => key && !phones.has(key)));
-  return { leads, phones, students, mine, otherPhones };
+  return { userId: user.id, leads, phones, students, mine, otherPhones };
 }
 /** `fresh`: read again now, before refusing or writing something. */
 export function commercialScope(user, env, { fresh = false } = {}) {
@@ -80,6 +81,7 @@ export const requireOwnStudent = (user, env, id) => scopeWhere(user, env, scope 
 // ── Bookings ──
 const bookingView = fields => ({ phone: fields[BK.phone] || '', studentName: fields[BK.studentName] || '', name: fields[BK.name] || '', prospectRecordIds: list(fields[BK.linkedProspect]) });
 function ownBooking(fields, scope) {
+  if (scope.userId && fields[BK.assignedToId] === scope.userId) return true;
   const booking = bookingView(fields), key = phoneMatchKey(booking.phone);
   if (booking.prospectRecordIds.some(id => scope.mine.has(id)) || (key && scope.phones.has(key))) return true;
   // Same name only: refused when the booking clearly belongs to somebody else.
@@ -88,14 +90,19 @@ function ownBooking(fields, scope) {
 }
 // Other people's bookings are only a taken time, so that a slot is never booked twice.
 const SLOT_FIELDS = [BK.dateTime, BK.duration, BK.noTime, BK.bookingStatus];
-const takenSlot = record => ({ id: record.id, createdTime: record.createdTime, fields: {
+const takenSlot = record => ({ id: record.id, createdTime: record.createdTime, taken: true, fields: {
   ...Object.fromEntries(SLOT_FIELDS.filter(id => record.fields?.[id] !== undefined).map(id => [id, record.fields[id]])), [BK.studentName]: 'Créneau occupé' } });
 const isUpcoming = record => record.fields?.[BK.bookingStatus] === 'Scheduled' && Date.parse(record.fields?.[BK.dateTime]) > Date.now() - 86400000;
 
 // ── Invoices ──
-// Commissions stay between the admins.
-const HIDDEN_PAYMENT = [FIN.commCommercial, FIN.soldeConfirme, FIN.netARecevoir, FIN.moezType, FIN.moezValeur, FIN.commissionMoez];
-const shownPayment = record => ({ ...record, fields: Object.fromEntries(Object.entries(record.fields || {}).filter(([id]) => !HIDDEN_PAYMENT.includes(id))) });
+// The commissions of Moez and of the other Commercials stay between the admins. Their own: with what it is calculated on.
+const HIDDEN_PAYMENT = [FIN.commCommercial, FIN.moezType, FIN.moezValeur, FIN.commissionMoez];
+const OWN_COMMISSION = [FIN.agent, FIN.agentId, FIN.agentType, FIN.agentValeur, FIN.soldeConfirme, FIN.netARecevoir];
+const earns = (record, userId) => !!userId && record.fields?.[FIN.agentId] === userId;
+const shownPayment = (record, userId) => {
+  const hidden = earns(record, userId) ? HIDDEN_PAYMENT : [...HIDDEN_PAYMENT, ...OWN_COMMISSION];
+  return { ...record, fields: Object.fromEntries(Object.entries(record.fields || {}).filter(([id]) => !hidden.includes(id))) };
+};
 
 // ── What may be written ──
 const LEAD_FILE = ['name', 'surname', 'situation', 'email', 'phone', 'whatsappNumber', 'dateLead', 'dateProspect', 'interestLevel', 'source', 'heardAbout',
@@ -105,7 +112,8 @@ const LEAD_FILE = ['name', 'surname', 'situation', 'email', 'phone', 'whatsappNu
   'abroadSupportDetails', 'availableBudget', 'selectedServices', 'servicesNote', 'proposalDate', 'validUntil', 'academicRecordDescription', 'languageRecordDescription'];
 const WRITABLE = {
   [TABLES.prospects]: new Set([...LEAD_FILE.map(key => PF[key]), ...Object.values(OF)]),
-  [TABLES.bookings]: new Set(Object.values(BK)),
+  // Who a booking is for is decided by the admins.
+  [TABLES.bookings]: new Set(Object.values(BK).filter(id => id !== BK.assignedTo && id !== BK.assignedToId)),
   [TABLES.paiements]: new Set([FIN.prospects, FIN.amount, FIN.currency, FIN.status, FIN.purpose, FIN.purposeComment, FIN.dueDate]),
 };
 function writtenFields(table, body) {
@@ -162,7 +170,7 @@ export async function commercialProxy({ method, path, content, query, body }, us
     }
     if (table === TABLES.paiements) {
       const [scope, records] = await Promise.all([commercialScope(user, env), listAll(BASE_ID, table, Object.values(FIN).filter(field => !HIDDEN_PAYMENT.includes(field)), token)]);
-      return { records: records.filter(record => list(record.fields?.[FIN.prospects]).some(student => scope.mine.has(student))).map(shownPayment) };
+      return { records: records.filter(record => earns(record, user.id) || list(record.fields?.[FIN.prospects]).some(student => scope.mine.has(student))).map(record => shownPayment(record, user.id)) };
     }
     if (table === TABLES.prospects) {
       const { mine } = await commercialScope(user, env);
@@ -195,10 +203,15 @@ export async function commercialProxy({ method, path, content, query, body }, us
     }
     if (table === TABLES.bookings) {
       const linkedMine = scope => list(fields[BK.linkedProspect]).every(student => scope.mine.has(student));
-      if (method === 'POST') await scopeWhere(user, env, scope => linkedMine(scope) && ownBooking(fields, scope), 'Ce booking doit être pour un de vos leads (même téléphone).');
+      if (method === 'POST') {
+        await scopeWhere(user, env, scope => linkedMine(scope) && ownBooking(fields, scope), 'Ce booking doit être pour un de vos leads (même téléphone).');
+        fields[BK.assignedToId] = user.id; fields[BK.assignedTo] = user.displayName || user.username;
+      }
       else {
         const current = await airtableJson(`${target}?returnFieldsByFieldId=true`, token);
-        await scopeWhere(user, env, scope => linkedMine(scope) && ownBooking(current.fields || {}, scope), 'Ce booking n’est pas celui d’un de vos leads.');
+        const before = list(current.fields?.[BK.linkedProspect]);
+        // The link it already has may stay: a booking given to them can be for somebody else's lead.
+        await scopeWhere(user, env, scope => ownBooking(current.fields || {}, scope) && list(fields[BK.linkedProspect]).every(student => before.includes(student) || scope.mine.has(student)), 'Ce booking n’est pas celui d’un de vos leads.');
       }
       return await send(target, method, fields);
     }
@@ -207,6 +220,8 @@ export async function commercialProxy({ method, path, content, query, body }, us
     const people = list(fields[FIN.prospects]);
     if (!people.length || fields[FIN.status] !== DUE_STATUS) throw authError(400, 'La facture doit être « À payer », pour un de vos leads.');
     await scopeWhere(user, env, scope => people.every(student => scope.mine.has(student)), NOT_YOURS);
-    return shownPayment(await send(target, method, fields));
+    // The commission of their own invoice is for them; an admin decides how much.
+    Object.assign(fields, { [FIN.agentId]: user.id, [FIN.agent]: user.displayName || user.username, [FIN.agentType]: '%', [FIN.agentValeur]: 0 });
+    return shownPayment(await send(target, method, fields), user.id);
   } finally { scopes.delete(user.id); }
 }

@@ -108,9 +108,7 @@ test('campaignError', () => {
   assert.match(campaignError({ ...ok, agents: [] }, { campaigns: [] }), /agent/i);
   assert.match(campaignError({ ...ok, goalCalls: 0 }, { campaigns: [] }), /objectif/i);
   assert.match(campaignError({ ...ok, name: ' ' }, { campaigns: [] }), /nom/i);
-  assert.match(campaignError(ok, { campaigns: [{ ...ok, id: 'recOther' }] }), /déjà utilisée/);
-  assert.equal(campaignError({ ...ok, id: 'recSame' }, { campaigns: [{ ...ok, id: 'recSame' }] }), '');
-  assert.equal(campaignError({ ...ok, status: 'En pause' }, { campaigns: [{ ...ok, id: 'recOther' }] }), '');
+  assert.equal(campaignError({ ...ok, source: '' }), '');
 });
 
 test('calls carry caller id and campaign', () => {
@@ -169,16 +167,6 @@ test('without recalls, a lead with a pending recall leaves the queue', () => {
   assert.deepEqual(queue.map(item => item.lead.id), ['recNew']);
 });
 
-test('assignError checks the agent belongs to the running campaign of each lead source', async () => {
-  const { assignError } = await import('../src/lib/smartProspection.js');
-  const campaigns = [{ id: 'recCamp', source: 'FB01', status: 'Active', agents: [AMEL], start: '', end: '' }];
-  const leads = [{ id: 'recA', source: 'FB01' }, { id: 'recB', source: 'LOST2026' }];
-  assert.equal(assignError([leads[0]], AMEL.id, campaigns, '2026-12-21'), '');
-  assert.match(assignError([leads[0]], BILEL.id, campaigns, '2026-12-21'), /agent/i);
-  assert.match(assignError(leads, AMEL.id, campaigns, '2026-12-21'), /LOST2026/);
-  assert.equal(assignError(leads, null, campaigns, '2026-12-21'), '');
-});
-
 test('agents keep their own goals, others fall back to the campaign goal', async () => {
   const { agentGoal } = await import('../src/lib/smartProspection.js');
   const campaign = campaignFromRecord({ id: 'recCamp', fields: { [K.agents]: JSON.stringify([{ ...AMEL, goalCalls: 60, goalInterested: 8 }, BILEL]), [K.goalCalls]: 40, [K.goalInterested]: 5 } });
@@ -193,47 +181,12 @@ test('campaignError refuses a bad agent goal', () => {
   assert.equal(campaignError({ ...ok, agents: [{ ...AMEL, goalCalls: 30, goalInterested: 0 }] }, { campaigns: [] }), '');
 });
 
-test('leadBuckets groups the open leads of a source by status, newest first', async () => {
-  const { leadBuckets } = await import('../src/lib/smartProspection.js');
-  const leads = [
-    lead('new1', { source: 'FB01', createdAt: '2026-12-01T00:00:00.000Z' }),
-    lead('new2', { source: 'FB01', createdAt: '2026-12-05T00:00:00.000Z' }),
-    lead('int', { source: 'FB01', status: 'Intéressé', history: [call()] }),
-    lead('hes', { source: 'FB01', status: 'Hésite', history: [call()] }),
-    lead('rec', { source: 'FB01', status: 'Intéressé', history: [call({ detail: 'Rappeler', recallDate: '2026-12-22' })] }),
-    lead('unr', { source: 'FB01', history: [call({ reachable: 'Injoignable', detail: 'Sonne' })] }),
-    lead('oth', { source: 'FB01', history: [call()] }),
-    lead('no', { source: 'FB01', status: 'Non intéressé', history: [call()] }),
-    lead('fb2', { source: 'FB02' }),
-  ];
-  const buckets = leadBuckets(leads, 'FB01');
-  assert.deepEqual(buckets.map(bucket => [bucket.key, bucket.leads.map(item => item.id)]), [
-    ['new', ['new2', 'new1']], ['recall', ['rec']], ['interested', ['int']], ['hesitant', ['hes']], ['unreachable', ['unr']], ['other', ['oth']],
-  ]);
-  assert.ok(buckets.every(bucket => bucket.label));
-});
-
-test('allocate gives the first N leads to each agent and the rest waits', async () => {
-  const { allocate } = await import('../src/lib/smartProspection.js');
-  const result = allocate(['a', 'b', 'c', 'd', 'e'], [[AMEL.id, 2], [BILEL.id, 1]]);
-  assert.deepEqual([...result], [['a', AMEL.id], ['b', AMEL.id], ['c', BILEL.id], ['d', null], ['e', null]]);
-  assert.deepEqual([...allocate(['a'], [[AMEL.id, 5], [BILEL.id, 5]])], [['a', AMEL.id]]);
-});
-
 test('evenSplit shares a total between agents', async () => {
   const { evenSplit } = await import('../src/lib/smartProspection.js');
   assert.deepEqual(evenSplit(5, [AMEL.id, BILEL.id]), { [AMEL.id]: 3, [BILEL.id]: 2 });
   assert.deepEqual(evenSplit(0, [AMEL.id]), { [AMEL.id]: 0 });
 });
 
-
-test('picked prospects: even spread to the least loaded agent, grouped for sending', async () => {
-  const { spreadEvenly, choiceGroups } = await import('../src/lib/smartProspection.js');
-  const spread = spreadEvenly(['a', 'b', 'c'], ['u1', 'u2'], new Map([['u1', 2]]));
-  assert.deepEqual([...spread], [['a', 'u2'], ['b', 'u2'], ['c', 'u1']]);
-  assert.deepEqual([...spreadEvenly(['a'], [])], [['a', null]]);
-  assert.deepEqual(choiceGroups(new Map([['a', 'u1'], ['b', null], ['c', 'u1']])), [{ agentId: 'u1', leadIds: ['a', 'c'] }, { agentId: null, leadIds: ['b'] }]);
-});
 
 test('a reached lead with no status comes back the next day, and laterQueue says when each held lead returns', async () => {
   const { buildQueue, laterQueue } = await import('../src/lib/smartProspection.js');

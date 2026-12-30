@@ -3,8 +3,9 @@ import Modal from '../Modal.jsx';
 import ActionsMenu from '../ActionsMenu.jsx';
 import { CheckCircleIcon, ClockIcon, PencilIcon, PhoneIcon, TrashIcon } from '../icons.jsx';
 import { Field, ErrorMessage, inputClass, buttonClass, primaryClass } from '../prospection/controls.jsx';
-import ClientPicker, { sendGroups } from './ClientPicker.jsx';
-import { campaignError, buildQueue, isOpenLead, tunisNow, agentProgress, leadBuckets, campaignSources, hasSource, sourceConflict, taskStatus, statusChange, taskLeads, TASK_STATUSES } from '../../lib/smartProspection.js';
+import LeadPicker from './LeadPicker.jsx';
+import { NO_FILTERS } from '../../lib/crmFilters.js';
+import { campaignError, buildQueue, isOpenLead, tunisNow, agentProgress, campaignSources, deal, evenSplit, taskName, taskStatus, statusChange, taskLeads, TASK_STATUSES } from '../../lib/smartProspection.js';
 
 export async function smartProspectionApi(body) {
   const response = await fetch('/api/smart-prospection', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -19,74 +20,81 @@ const STATUS_LOOK = {
   done: { icon: CheckCircleIcon, tone: 'text-text-muted', badge: 'border-border bg-canvas text-text-muted' },
 };
 const dangerClass = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-red-700 bg-red-700 px-3 py-2 text-sm font-medium text-white transition hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50';
-const emptyForm = source => ({ name: '', source: source || '', agents: [], goalCalls: 40, goalInterested: 5, start: new Date().toLocaleDateString('sv-SE'), end: '', status: 'Active', includeRecalls: true });
+const emptyForm = () => ({ name: '', source: '', agents: [], goalCalls: 40, goalInterested: 5, start: new Date().toLocaleDateString('sv-SE'), end: '', status: 'Active', includeRecalls: true });
 const frDate = value => value ? new Date(`${value}T12:00:00`).toLocaleDateString('fr-FR', { dateStyle: 'medium' }) : '';
 
 const Help = ({ children }) => <p className="text-xs text-text-muted">{children}</p>;
 
 
-const STEPS = ['Nom', 'Agents', 'Dates', 'Sources', 'Clients', 'Objectifs'];
+const STEPS = ['Leads', 'Agents', 'Objectifs'];
 // Suggested goals for n clients to call: about 30 % interested, 10 % booked (at least 1 each).
 const suggested = { interested: n => (n ? Math.min(n, Math.max(1, Math.round(n * 0.3))) : 0), booked: n => (n ? Math.min(n, Math.max(1, Math.round(n * 0.1))) : 0) };
+const plural = (count, word) => `${count} ${word}${count > 1 ? 's' : ''}`;
 
-// Five-step campaign set-up: name, agents, dates, source, clients. Status, auto-add and recalls keep their defaults.
-function CampaignForm({ initial, campaigns, sources, users, leads, booked, onClose, onSaved }) {
-  const [form, setForm] = useState(initial);
-  const [groups, setGroups] = useState([]);
-  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+/** Sends the chosen leads to the task, in requests of at most 200 leads. */
+async function sendLeads(campaignId, dealt) {
+  const items = [...dealt], total = { attached: 0, skipped: 0 };
+  for (let index = 0; index < items.length; index += 200) {
+    const groups = new Map();
+    for (const [id, agentId] of items.slice(index, index + 200)) groups.set(agentId, [...(groups.get(agentId) || []), id]);
+    const result = await smartProspectionApi({ action: 'attach', id: campaignId, groups: [...groups].map(([agentId, leadIds]) => ({ agentId, leadIds })) });
+    total.attached += result.attached; total.skipped += result.skipped || 0;
+  }
+  return total;
+}
+
+// Three steps: which leads (free ones only), who calls them, the goals. The name is written by itself.
+function CampaignForm({ initial, campaigns, users, leads, flags, booked, onClose, onSaved }) {
   const creating = !initial.id;
+  const [form, setForm] = useState(initial);
+  const [name, setName] = useState(creating ? null : initial.name); // null: the automatic one
+  const [filters, setFilters] = useState({ ...NO_FILTERS, booked: 'no' }), [selected, setSelected] = useState(() => new Set());
+  const [shares, setShares] = useState(null); // agent id → number of leads; null: split evenly
+  const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [step, setStep] = useState(0), [reached, setReached] = useState(creating ? 0 : STEPS.length - 1);
   const set = key => event => setForm(previous => ({ ...previous, [key]: event.target.value }));
-  const toggleAgent = user => setForm(previous => ({ ...previous, agents: previous.agents.some(agent => agent.id === user.id)
+  const toggleAgent = user => { setShares(null); setForm(previous => ({ ...previous, agents: previous.agents.some(agent => agent.id === user.id)
     ? previous.agents.filter(agent => agent.id !== user.id)
-    : [...previous.agents, { id: user.id, name: user.displayName }] }));
-  // When editing, leave out the clients an agent of this campaign already holds.
-  const agentIds = useMemo(() => new Set(form.agents.map(agent => agent.id)), [form.agents]);
-  const buckets = useMemo(() => (!form.source ? [] : creating ? leadBuckets(leads, form.source)
-    : leadBuckets(leads.filter(lead => !(lead.campaignId === initial.id && agentIds.has(lead.assignedToId))), form.source)), [creating, form.source, leads, initial.id, agentIds]);
-  const current = useMemo(() => new Map(form.agents.map(agent => [agent.id,
-    creating ? 0 : leads.filter(lead => isOpenLead(lead) && lead.campaignId === initial.id && lead.assignedToId === agent.id).length])), [creating, form.agents, leads, initial.id]);
-  const picked = groups.reduce((sum, group) => sum + group.leadIds.length, 0);
-  const chosen = campaignSources(form);
-  const usedBy = source => sourceConflict({ id: initial.id, source }, campaigns)?.name;
-  // A source stays while the task holds clients of it: without it they would leave their agent's list.
-  const heldFrom = useMemo(() => { const held = new Map(); if (initial.id) for (const lead of leads) if (lead.campaignId === initial.id) held.set(lead.source, (held.get(lead.source) || 0) + 1); return held; }, [leads, initial.id]);
-  const sourceChoices = [...sources, ...chosen.filter(id => !sources.some(([source]) => source === id)).map(id => [id, 0])];
-  const toggleSource = id => {
-    const next = chosen.includes(id) ? chosen.filter(source => source !== id) : [...chosen, id];
-    setForm(previous => ({ ...previous, source: next.join(', ') })); setGroups([]); setError('');
-  };
+    : [...previous.agents, { id: user.id, name: user.displayName }] })); };
+  const select = next => { setShares(null); setSelected(next); };
 
-  // Daily goal = the clients the agent holds after this save (already held + picked now).
-  // Clients each agent will call: already held + picked at step 5. That is their daily call goal.
-  const clientsOf = id => (current.get(id) || 0) + groups.filter(group => group.agentId === id).reduce((sum, group) => sum + group.leadIds.length, 0);
+  const free = useMemo(() => leads.filter(lead => !lead.assignedToId), [leads]);
+  const available = useMemo(() => free.filter(isOpenLead).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')), [free]);
+  // Somebody may have taken a ticked lead since.
+  const chosen = useMemo(() => available.filter(lead => selected.has(lead.id)), [available, selected]);
+  const ticked = useMemo(() => new Set(chosen.map(lead => lead.id)), [chosen]);
+  // Leads each agent already has in this task.
+  const current = useMemo(() => new Map(form.agents.map(agent => [agent.id, creating ? 0 : leads.filter(lead => isOpenLead(lead) && lead.campaignId === initial.id && lead.assignedToId === agent.id).length])), [creating, form.agents, leads, initial.id]);
+  const inTask = creating ? 0 : leads.filter(lead => lead.campaignId === initial.id && lead.assignedToId).length;
+  const split = shares || evenSplit(chosen.length, form.agents.map(agent => agent.id));
+  const setShare = (id, value) => setShares({ ...split, [id]: Math.max(0, Math.floor(Number(value) || 0)) });
+  const left = chosen.length - form.agents.reduce((sum, agent) => sum + (split[agent.id] || 0), 0);
+  const automatic = taskName({ leads: chosen, statusOf: lead => flags.get(lead.id)?.status || '', agents: form.agents, start: form.start, taken: campaigns.filter(item => item.id !== initial.id).map(item => item.name) });
+  const finalName = name === null ? automatic : name;
+
+  // Leads each agent will call: already held + chosen now. That is their call goal.
+  const clientsOf = id => (current.get(id) || 0) + (split[id] || 0);
   const [targets, setTargets] = useState(() => Object.fromEntries(initial.agents.map(agent => [agent.id, { interested: agent.goalInterested, booked: agent.goalBooked }])));
   const target = (id, key) => { const n = clientsOf(id), value = targets[id]?.[key]; return value === undefined || value === '' ? suggested[key](n) : Math.min(n, Number(value)); };
   const setTarget = (id, key, value) => setTargets(previous => ({ ...previous, [id]: { ...previous[id], [key]: value === '' ? '' : Math.max(0, Math.floor(Number(value) || 0)) } }));
   const toCampaign = () => {
     const goals = form.agents.map(agent => clientsOf(agent.id)), top = Math.max(1, ...goals);
     return {
-      ...form, goalCalls: top, goalInterested: Math.min(Number(form.goalInterested || 0), top),
+      ...form, name: finalName, goalCalls: top, goalInterested: Math.min(Number(form.goalInterested || 0), top),
       agents: form.agents.map((agent, index) => ({ id: agent.id, name: agent.name, goalCalls: goals[index] || undefined,
         goalInterested: goals[index] ? target(agent.id, 'interested') : undefined, goalBooked: goals[index] ? target(agent.id, 'booked') : undefined })),
     };
   };
   // What blocks leaving a step, or ''.
   function stepError(index) {
-    if (index === 0) return form.name.trim() ? '' : 'Donnez un nom à la task.';
+    if (index === 0) return creating && !chosen.length ? 'Cochez au moins un lead.' : '';
     if (index === 1) {
-      return form.agents.length ? '' : 'Choisissez au moins un agent.';
+      if (!form.agents.length) return 'Choisissez au moins un agent.';
+      return left > 0 ? `Il reste ${plural(left, 'lead')} à répartir.` : left < 0 ? `${plural(-left, 'lead')} en trop : vous en avez choisi ${chosen.length}.` : '';
     }
-    if (index === 2) {
-      if (!form.start) return 'Choisissez la date de début.';
-      return form.end && form.end < form.start ? 'La date de fin doit suivre la date de début.' : '';
-    }
-    if (index === 3) {
-      if (!form.source) return 'Choisissez au moins une source.';
-      const conflict = form.status === 'Active' && sourceConflict({ id: initial.id, source: form.source }, campaigns);
-      return conflict ? `La source ${conflict.source} est déjà utilisée par « ${conflict.name} ».` : '';
-    }
-    return '';
+    if (!form.start) return 'Choisissez la date de début.';
+    if (form.end && form.end < form.start) return 'La date de fin doit suivre la date de début.';
+    return finalName.trim() ? '' : 'Donnez un nom à la task.';
   }
   function goTo(index) {
     if (busy) return;
@@ -96,26 +104,26 @@ function CampaignForm({ initial, campaigns, sources, users, leads, booked, onClo
   async function save() {
     if (busy) return;
     for (let i = 0; i < STEPS.length; i += 1) { const problem = stepError(i); if (problem) { setStep(i); setError(problem); return; } }
-    const campaign = toCampaign();
-    const invalid = campaignError({ ...campaign, id: initial.id }, { campaigns });
+    const campaign = toCampaign(), invalid = campaignError(campaign);
     if (invalid) { setError(invalid); return; }
+    const dealt = deal(chosen.map(lead => lead.id), form.agents.map(agent => [agent.id, split[agent.id] || 0]));
     setBusy(true); setError('');
     let saved;
     try {
       saved = await smartProspectionApi(creating ? { action: 'create', campaign } : { action: 'update', id: initial.id, campaign });
     } catch (err) { setError(err.message); setBusy(false); return; }
-    let added = { attached: 0, assigned: 0 }, warning = '';
-    if (picked) {
-      try { added = await sendGroups(smartProspectionApi, saved.campaign.id, groups); }
-      catch (err) { warning = `Task ${creating ? 'créée' : 'enregistrée'}, mais l’ajout des clients s’est arrêté : ${err.message} Reprenez avec Actions → Modifier, étape Clients.`; }
+    let added = { attached: 0, skipped: 0 }, warning = '';
+    if (dealt.size) {
+      try { added = await sendLeads(saved.campaign.id, dealt); }
+      catch (err) { warning = `Task ${creating ? 'créée' : 'enregistrée'}, mais l’ajout des leads s’est arrêté : ${err.message} Ouvrez la task avec Modifier et cochez les leads restants.`; }
+      if (added.skipped) warning = `${plural(added.skipped, 'lead')} non ajouté${added.skipped > 1 ? 's' : ''} : quelqu’un vient de les recevoir.`;
     }
     setBusy(false);
-    onSaved({ campaign: saved.campaign, ...added, warning });
+    onSaved({ campaign: saved.campaign, attached: added.attached, warning });
   }
   const last = step === STEPS.length - 1;
-  const summary = [form.name, form.agents.length && `${form.agents.length} agent(s)`, form.start && `du ${frDate(form.start)}${form.end ? ` au ${frDate(form.end)}` : ''}`, form.source].filter(Boolean).join(' · ');
 
-  return <Modal title={creating ? 'Nouvelle task' : 'Modifier la task'} subtitle={summary || undefined} size="xl" onClose={() => { if (!busy) onClose(); }}>
+  return <Modal title={creating ? 'Nouvelle task' : 'Modifier la task'} subtitle={chosen.length || !creating ? finalName : 'Son nom s’écrit tout seul.'} size="xl" onClose={() => { if (!busy) onClose(); }}>
     <form onSubmit={event => { event.preventDefault(); if (last) save(); else goTo(step + 1); }} className="space-y-5" noValidate>
       <ol className="flex items-start" aria-label="Étapes">
         {STEPS.map((label, index) => { const done = index < step, on = index === step, open = index <= reached;
@@ -131,8 +139,9 @@ function CampaignForm({ initial, campaigns, sources, users, leads, booked, onClo
 
       <section className="min-h-56 space-y-3">
         {step === 0 && <>
-          <h3 className="text-lg font-semibold text-text-strong">Comment s’appelle la task ?</h3>
-          <input className={inputClass} value={form.name} onChange={set('name')} placeholder="FB01 – Janvier" autoFocus maxLength={120} aria-label="Nom de la task" />
+          <h3 className="text-lg font-semibold text-text-strong">{creating ? 'Quels leads appeler ?' : 'Ajouter des leads ?'}</h3>
+          <Help>Seulement les leads qui ne sont assignés à personne.{inTask > 0 && ` Les ${inTask} leads déjà dans la task y restent.`}</Help>
+          <LeadPicker leads={available} hidden={free.length - available.length} flags={flags} booked={booked} filters={filters} onFilters={setFilters} selected={ticked} onSelect={select} />
         </>}
 
         {step === 1 && <>
@@ -144,44 +153,27 @@ function CampaignForm({ initial, campaigns, sources, users, leads, booked, onClo
               <input type="checkbox" checked={on} onChange={() => toggleAgent(user)} />{user.displayName}
             </label>; })}
           </div>
-          <Help>Chaque agent devra appeler les clients que vous lui attribuez à la dernière étape.</Help>
+          {form.agents.length > 0 && chosen.length > 0 && <div className="space-y-2 rounded-lg border border-border p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold text-text-strong">{plural(chosen.length, 'lead')} à répartir</p>
+              {shares && <button type="button" className="text-sm font-medium text-brand hover:underline" onClick={() => setShares(null)}>Répartir équitablement</button>}</div>
+            {form.agents.map(agent => <label key={agent.id} className="flex items-center justify-between gap-3 text-sm">
+              <span className="min-w-0 truncate text-text-strong">{agent.name}{current.get(agent.id) > 0 && <span className="text-text-muted"> · {current.get(agent.id)} déjà</span>}</span>
+              <input type="number" min="0" max={chosen.length} aria-label={`Leads pour ${agent.name}`} disabled={form.agents.length === 1} value={split[agent.id] ?? 0} onChange={event => setShare(agent.id, event.target.value)} className={`${inputClass} !w-24 text-right`} />
+            </label>)}
+            {left !== 0 && <p className="text-sm font-medium text-amber-800">{stepError(1)}</p>}
+          </div>}
         </>}
 
         {step === 2 && <>
-          <h3 className="text-lg font-semibold text-text-strong">Quand ?</h3>
+          <h3 className="text-lg font-semibold text-text-strong">Quand, et quels objectifs ?</h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Date de début"><input className={inputClass} type="date" value={form.start} onChange={set('start')} /></Field>
             <Field label="Date de fin (facultatif)"><input className={inputClass} type="date" value={form.end} min={form.start || undefined} onChange={set('end')} /></Field>
           </div>
-          <Help>Les agents ne voient la task qu’entre ces dates.</Help>
-        </>}
-
-        {step === 3 && <>
-          <h3 className="text-lg font-semibold text-text-strong">Quelles sources de leads ?</h3>
-          <Help>Vous pouvez en cocher plusieurs.</Help>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            {sourceChoices.map(([id, count]) => { const on = chosen.includes(id), other = usedBy(id), held = heldFrom.get(id), locked = on && held > 0; return <label key={id}
-              className={`flex min-h-14 items-center gap-3 rounded-lg border px-3 py-2 text-sm ${on ? 'border-brand bg-brand/5' : 'border-border'} ${locked ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
-              <input type="checkbox" value={id} checked={on} disabled={locked} onChange={() => toggleSource(id)} />
-              <span><span className="block font-semibold text-text-strong">{id}</span>
-                <span className="block text-xs text-text-muted">{count} leads{locked ? ` · ${held} déjà dans cette task` : other ? ` · déjà dans « ${other} »` : ''}</span></span>
-            </label>; })}
-          </div>
-        </>}
-
-        <div hidden={step !== 4} className="space-y-3">
-          <h3 className="text-lg font-semibold text-text-strong">Quels clients appeler ?</h3>
-          <Help>{creating ? 'Cochez les statuts à inclure et répartissez-les entre les agents.' : 'Clients de ces sources pas encore tenus par un agent de cette task. Les clients déjà attribués restent où ils sont.'}</Help>
-          <ClientPicker key={form.source} buckets={buckets} agents={form.agents} current={creating ? undefined : current} booked={booked} showSource={chosen.length > 1} onChange={setGroups} />
-        </div>
-
-        {step === 5 && <>
-          <h3 className="text-lg font-semibold text-text-strong">Quels objectifs ?</h3>
-          <Help>Chaque agent appelle ses clients. Fixez combien d’intéressés et de bookings vous attendez sur ce total.</Help>
-          {form.agents.some(agent => clientsOf(agent.id)) ? <div className="overflow-x-auto rounded-lg border border-border">
+          {form.agents.some(agent => clientsOf(agent.id)) && <div className="overflow-x-auto rounded-lg border border-border">
             <table className="w-full text-sm">
               <thead className="bg-canvas text-xs uppercase text-text-muted"><tr>
-                <th className="px-3 py-2 text-left">Agent</th><th className="px-3 py-2 text-right">Clients à appeler</th><th className="px-3 py-2 text-right">Intéressés visés</th><th className="px-3 py-2 text-right">Bookings visés</th>
+                <th className="px-3 py-2 text-left">Agent</th><th className="px-3 py-2 text-right">Leads à appeler</th><th className="px-3 py-2 text-right">Intéressés visés</th><th className="px-3 py-2 text-right">Bookings visés</th>
               </tr></thead>
               <tbody>{form.agents.map(agent => { const n = clientsOf(agent.id);
                 return <tr key={agent.id} className="border-t border-border">
@@ -193,20 +185,16 @@ function CampaignForm({ initial, campaigns, sources, users, leads, booked, onClo
                   </td>)}
                 </tr>; })}
               </tbody>
-              <tfoot><tr className="border-t border-border bg-canvas/50 font-semibold">
-                <td className="px-3 py-2">Total</td>
-                <td className="px-3 py-2 text-right">{form.agents.reduce((sum, agent) => sum + clientsOf(agent.id), 0)}</td>
-                <td className="px-3 py-2 text-right">{form.agents.reduce((sum, agent) => sum + (clientsOf(agent.id) ? target(agent.id, 'interested') : 0), 0)}</td>
-                <td className="px-3 py-2 text-right">{form.agents.reduce((sum, agent) => sum + (clientsOf(agent.id) ? target(agent.id, 'booked') : 0), 0)}</td>
-              </tr></tfoot>
             </table>
-          </div> : <p className="text-sm text-text-muted">Aucun client attribué à un agent : revenez à l’étape 5 pour en choisir.</p>}
+          </div>}
+          <Field label="Nom de la task"><input className={inputClass} value={finalName} maxLength={100} onChange={event => setName(event.target.value)} /></Field>
+          {creating && name !== null && name !== automatic && <button type="button" className="text-sm font-medium text-brand hover:underline" onClick={() => setName(null)}>Remettre le nom automatique</button>}
         </>}
       </section>
 
       <ErrorMessage>{error}</ErrorMessage>
       <div className="flex items-center gap-2 border-t border-border pt-4">
-        {last && picked > 0 && <span className="text-sm text-text-muted">{picked} client(s) entreront dans la task.</span>}
+        {chosen.length > 0 && <span className="text-sm text-text-muted">{plural(chosen.length, 'lead')} choisi{chosen.length > 1 ? 's' : ''}</span>}
         <span className="ml-auto" />
         {step > 0 ? <button type="button" className={buttonClass} disabled={busy} onClick={() => goTo(step - 1)}>← Retour</button>
           : <button type="button" className={buttonClass} disabled={busy} onClick={onClose}>Annuler</button>}
@@ -234,7 +222,7 @@ function DeleteModal({ campaign, clients, onClose, onDone }) {
   </Modal>;
 }
 
-export default function CampaignsPanel({ campaigns, leads, sources, booked, onChanged }) {
+export default function CampaignsPanel({ campaigns, leads, flags, booked, onChanged }) {
   const [users, setUsers] = useState([]);
   const [editing, setEditing] = useState(null), [deleting, setDeleting] = useState(null);
   const [notice, setNotice] = useState(''), [error, setError] = useState(''), [savingId, setSavingId] = useState(null);
@@ -249,16 +237,16 @@ export default function CampaignsPanel({ campaigns, leads, sources, booked, onCh
   const summary = useMemo(() => {
     const result = new Map(), now = tunisNow(), nowMs = Date.now();
     for (const campaign of campaigns) {
-      const open = leads.filter(lead => hasSource(campaign, lead.source) && isOpenLead(lead));
+      const open = leads.filter(lead => lead.campaignId === campaign.id && isOpenLead(lead));
       const agentIds = new Set(campaign.agents.map(agent => agent.id));
       const agentNames = new Set(campaign.agents.map(agent => agent.name));
       const agents = campaign.agents.map(agent => {
         return { ...agent, ...agentProgress(campaign, agent.id, leads, booked),
-          remaining: buildQueue(taskLeads(campaign, agent.id, open), { agent, now, nowMs, booked, agentNames, includeRecalls: campaign.includeRecalls }).length };
+          remaining: buildQueue(taskLeads(campaign, open), { agent, now, nowMs, booked, agentNames, includeRecalls: campaign.includeRecalls }).length };
       });
       result.set(campaign.id, {
         agents, reached: agents.length > 0 && agents.every(agent => agent.reached),
-        waiting: open.filter(lead => lead.campaignId === campaign.id && !agentIds.has(lead.assignedToId)).length,
+        waiting: open.filter(lead => !agentIds.has(lead.assignedToId)).length,
         clients: leads.filter(lead => lead.campaignId === campaign.id).length,
       });
     }
@@ -270,7 +258,7 @@ export default function CampaignsPanel({ campaigns, leads, sources, booked, onCh
     setSavingId(campaign.id); setError(''); setNotice('');
     try {
       const change = statusChange(campaign, status), next = { ...campaign, ...change };
-      const invalid = campaignError(next, { campaigns });
+      const invalid = campaignError(next);
       if (invalid) throw new Error(invalid);
       await smartProspectionApi({ action: 'update', id: campaign.id, campaign: next });
       const dates = [next.start !== campaign.start && 'elle commence aujourd’hui', next.end !== campaign.end && 'sa date de fin est retirée'].filter(Boolean).join(' et ');
@@ -288,14 +276,14 @@ export default function CampaignsPanel({ campaigns, leads, sources, booked, onCh
   return <section className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div><h2 className="text-lg font-semibold text-text-strong">Tasks</h2>
-        <p className="text-sm text-text-muted">Une task = des clients d’une ou plusieurs sources, des agents et leurs objectifs.</p></div>
+        <p className="text-sm text-text-muted">Une task = les leads que vous choisissez, les agents qui les appellent et leurs objectifs.</p></div>
       <button type="button" className={primaryClass} onClick={() => { setNotice(''); setEditing(emptyForm()); }}>+ Nouvelle task</button>
     </div>
     {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
     <ErrorMessage>{error}</ErrorMessage>
     {!campaigns.length && <div className="rounded-xl border border-dashed border-border bg-surface p-8 text-center">
       <p className="font-medium text-text-strong">Aucune task pour l’instant.</p>
-      <p className="mt-1 text-sm text-text-muted">Créez-en une : choisissez les sources, vos agents et l’objectif d’appels par jour.</p>
+      <p className="mt-1 text-sm text-text-muted">Créez-en une : cochez des leads, puis choisissez vos agents.</p>
     </div>}
     {campaigns.length > 0 && <div className="overflow-x-auto rounded-xl border border-border bg-surface">
       <table className="w-full min-w-[960px] text-left text-sm">
@@ -330,8 +318,8 @@ export default function CampaignsPanel({ campaigns, leads, sources, booked, onCh
         </tbody>
       </table>
     </div>}
-    {editing && <CampaignForm initial={editing} campaigns={campaigns} sources={sources} users={users} leads={leads} booked={booked} onClose={() => setEditing(null)}
-      onSaved={({ campaign, attached, assigned, warning }) => { done(`Task « ${campaign.name} » enregistrée${attached ? ` · ${attached} client(s) ajoutés (${assigned} attribués, ${attached - assigned} en attente)` : ''}.`); if (warning) setError(warning); }} />}
+    {editing && <CampaignForm initial={editing} campaigns={campaigns} users={users} leads={leads} flags={flags} booked={booked} onClose={() => setEditing(null)}
+      onSaved={({ campaign, attached, warning }) => { done(`Task « ${campaign.name} » enregistrée${attached ? ` · ${plural(attached, 'lead')} ajouté${attached > 1 ? 's' : ''}` : ''}.`); if (warning) setError(warning); }} />}
     {deleting && <DeleteModal campaign={deleting} clients={summary.get(deleting.id)?.clients || 0} onClose={() => setDeleting(null)} onDone={done} />}
   </section>;
 }

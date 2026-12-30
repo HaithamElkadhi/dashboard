@@ -10,6 +10,8 @@ import {
   BOOKING_MOTIFS,
 } from '../../lib/config.js';
 import { joinBookingDateTime } from '../../lib/bookings/mode.js';
+import { useBookingAgents } from '../../hooks/useBookingAgents.js';
+import AgentSelect from './AgentSelect.jsx';
 import BookingConfirmStep from './BookingConfirmStep.jsx';
 
 const inputClass =
@@ -100,6 +102,10 @@ export default function BookingFormModal({
   const [picking, setPicking] = useState(() => !initial?.selected);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  // Until somebody is chosen: the agent of the CRM lead, else the person creating the booking.
+  const team = useBookingAgents();
+  const [agentId, setAgentId] = useState(null);
+  const forWhom = { phone: form.phone, prospectRecordIds: form.prospect ? [form.prospect.recordId] : [] };
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
@@ -138,6 +144,10 @@ export default function BookingFormModal({
     setSaving(true);
     setError(null);
     try {
+      // For a Commercial the server gives the booking to them.
+      const assignedToId = team.me?.isCommercial ? undefined : agentId ?? await team.resolveDefault(forWhom).catch(() => {
+        throw new Error('L’agent n’a pas pu être vérifié. Choisissez « Assigné à » puis réessayez.');
+      });
       const saved = await onSubmit({
         name: form.studentName.trim(),
         studentName: form.studentName.trim(),
@@ -151,7 +161,8 @@ export default function BookingFormModal({
         bookingStatus: form.bookingStatus || null,
         meetingLink: inPerson ? '' : form.meetingLink.trim(),
         notes: form.notes,
-        prospectRecordIds: form.prospect ? [form.prospect.recordId] : [],
+        prospectRecordIds: forWhom.prospectRecordIds,
+        assignedToId,
       });
       if (saved?.id && (confirmBy.email || confirmBy.whatsapp)) setCreated(saved);
       else onClose(saved);
@@ -338,6 +349,13 @@ export default function BookingFormModal({
                 ))}
               </select>
             </Field>
+            {!team.me?.isCommercial && (
+              <Field label="Assigné à">
+                {team.status === 'loading' && agentId === null ? <span className={`${inputClass} block text-text-muted`}>Chargement…</span>
+                  : <AgentSelect className={inputClass} users={team.users} me={team.me} lead={team.leadAgentOf(forWhom)}
+                    value={agentId ?? (team.status === 'ready' ? team.defaultFor(forWhom) : '')} onChange={setAgentId} />}
+              </Field>
+            )}
           </div>
 
           {!inPerson && (

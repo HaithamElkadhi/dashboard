@@ -44,7 +44,7 @@ export function useBookingsData() {
         ? choices.meetingTypes
         : MEETING_TYPES;
       const now = new Date();
-      setBookings(nextBookings);
+      setBookings(nextBookings.filter((booking) => !booking.taken));
       setPeople(nextPeople);
       setStatuses(nextStatuses);
       setMeetingTypes(nextTypes);

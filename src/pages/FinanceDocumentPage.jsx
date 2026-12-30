@@ -173,12 +173,12 @@ export default function FinanceDocumentPage() {
 
   const backLink = (
     <Link
-      to={user?.isCommercial ? '/operations/crm' : '/finance'}
+      to="/finance"
       state={{ tab: 'paiements' }}
       className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-text-muted transition hover:text-text-strong"
     >
       <ArrowLeftIcon size={14} />
-      {user?.isCommercial ? 'CRM' : 'Paiements'}
+      Paiements
     </Link>
   );
 

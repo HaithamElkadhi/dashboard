@@ -16,7 +16,7 @@ const leads = [
   lead('bilel', { assignedToId: BILEL.id }),
   lead('bilel-recall-for-amel', { assignedToId: BILEL.id, history: [call({ detail: 'Rappeler', recallDate: '2026-12-21', recallTime: '09:00', recallAssignee: 'Amel' })] }),
   lead('nobody', { assignedToId: '', campaignId: '' }),
-  lead('other-source', { source: 'FB02' }),
+  lead('other-task', { campaignId: 'recElse' }),
 ];
 const booked = new Map([['booked', { bookingStatus: 'Scheduled' }]]);
 
@@ -38,6 +38,12 @@ test('goals count only the agent’s students of this task, and calls since it s
   assert.deepEqual(progress, { called: 3, interested: 1, booked: 1 });
   assert.deepEqual(targets, { called: 5, interested: 1, booked: 1 });
   assert.equal(reached, false);
+});
+
+test('a lead already interested before the task counts only once called again', () => {
+  const before = lead('x', { status: 'Intéressé', history: [call({ at: '2026-12-02T09:00:00.000Z' })] });
+  assert.equal(agentProgress(campaign, AMEL.id, [before], new Map()).progress.interested, 0);
+  assert.equal(agentProgress(campaign, AMEL.id, [{ ...before, history: [call(), ...before.history] }], new Map()).progress.interested, 1);
 });
 
 test('a task without students has nothing to call and is not reached', () => {
