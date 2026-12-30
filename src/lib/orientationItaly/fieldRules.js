@@ -9,9 +9,9 @@ const DOMAIN_ROWS = [
   ['Génie informatique', 'Computer engineering', 'genie logiciel', 'software engineering', 'ingenierie informatique', 'ingenieur informatique', 'reseaux informatiques', 'genie des telecommunications et reseaux'],
   ['Génie mécanique', 'Mechanical engineering', 'mecanique', 'electromecanique', 'construction mecanique', 'fabrication mecanique', 'mecatronique', 'automotive engineering', 'maintenance industrielle'],
   ['Génie civil', 'Civil engineering', 'batiment', 'travaux publics', 'btp', 'ponts et chaussees', 'topographie'],
-  ['Génie électrique et électronique', 'Electrical and electronic engineering', 'genie electrique', 'electrical engineering', 'electronic engineering', 'electronique', 'electronics', 'electricite', 'electrotechnique', 'automatique', 'automatisme', 'telecommunications', 'telecom', 'systemes embarques'],
-  ['Génie industriel et management', 'Industrial and management engineering', 'genie industriel', 'industrial engineering', 'management engineering', 'qualite', 'gestion de production'],
-  ['Informatique', 'Computer science', 'sciences de l informatique', 'sciences informatiques', 'computer sciences', 'informatics', 'information technology', 'developpement web', 'web development', 'programmation', 'cybersecurite', 'cybersecurity', 'systemes d information'],
+  ['Génie électrique et électronique', 'Electrical and electronic engineering', 'genie electrique', 'electrical engineering', 'electronic engineering', 'electronique', 'electronics', 'electricite', 'electrotechnique', 'automatique', 'automatisme', 'systemes de communication', 'communication systems', 'telecommunications', 'telecom', 'systemes embarques'],
+  ['Génie industriel et management', 'Industrial and management engineering', 'genie industriel', 'industrial engineering', 'management engineering', 'qualite', 'gestion de production', 'assurance qualite', 'quality assurance'],
+  ['Informatique', 'Computer science', 'sciences de l informatique', 'sciences informatiques', 'computer sciences', 'informatics', 'information technology', 'technologies de l information', 'technologies de l information et de la communication', 'technologies de l information et de la telecommunication', 'information and communication technology', 'information and communication technologies', 'tic', 'ict', 'computer architecture', 'software architecture', 'architecture logicielle', 'architecture des ordinateurs', 'architecture des systemes informatiques', 'architecture des systemes d information', 'developpement web', 'web development', 'programmation', 'cybersecurite', 'cybersecurity', 'systemes d information'],
   ['Data science et intelligence artificielle', 'Data science and artificial intelligence', 'data science', 'data', 'big data', 'science des donnees', 'sciences des donnees', 'intelligence artificielle', 'artificial intelligence', 'machine learning', 'ia', 'statistique', 'statistiques', 'statistics', 'business intelligence'],
   ['Mathématiques', 'Mathematics', 'mathematique', 'mathematiques appliquees', 'applied mathematics', 'math', 'maths'],
   ['Physique', 'Physics', 'sciences physiques'],
@@ -20,27 +20,30 @@ const DOMAIN_ROWS = [
   ['Sciences de l’environnement', 'Environmental sciences', 'environnement', 'environmental science', 'environmental engineering', 'ecologie', 'geologie', 'geology', 'sciences de la terre', 'energies renouvelables', 'renewable energy', 'traitement des eaux'],
   ['Agronomie et agroalimentaire', 'Agronomy and food science', 'agronomie', 'agronomy', 'agriculture', 'agroalimentaire', 'food science', 'industries alimentaires', 'nutrition', 'sciences agronomiques'],
   ['Médecine', 'Medicine', 'medecine generale', 'medicine and surgery', 'sciences medicales'],
-  ['Dentisterie', 'Dentistry', 'medecine dentaire', 'chirurgie dentaire', 'odontologie', 'prothese dentaire'],
+  ['Dentisterie', 'Dentistry', 'medecine dentaire', 'chirurgie dentaire', 'odontologie', 'art dentaire', 'prothese dentaire'],
   ['Pharmacie', 'Pharmacy', 'sciences pharmaceutiques', 'pharmaceutical sciences', 'industrie pharmaceutique'],
   ['Soins infirmiers et santé', 'Nursing and health', 'soins infirmiers', 'sciences infirmieres', 'infirmier', 'infirmiere', 'nursing', 'kinesitherapie', 'physiotherapy', 'physiotherapie', 'sage femme', 'midwifery', 'radiologie', 'imagerie medicale', 'sciences de la sante', 'health sciences', 'orthophonie', 'anesthesie'],
   ['Médecine vétérinaire', 'Veterinary medicine', 'veterinaire', 'veterinary', 'sciences veterinaires', 'production animale', 'zootechnie'],
   ['Psychologie', 'Psychology', 'sciences psychologiques'],
   ['Économie', 'Economics', 'economique', 'economiques', 'sciences economiques', 'economy'],
-  ['Gestion et management', 'Business and management', 'gestion', 'management', 'administration des affaires', 'business administration', 'business', 'gestion des entreprises', 'ressources humaines', 'human resources', 'entrepreneuriat', 'commerce', 'commerce international', 'international business', 'logistique', 'supply chain'],
-  ['Finance et comptabilité', 'Finance and accounting', 'finance', 'finances', 'comptabilite', 'comptable', 'accounting', 'banque', 'banking', 'audit', 'fiscalite', 'assurance'],
+  ['Gestion et management', 'Business and management', 'gestion', 'management', 'administration des affaires', 'business administration', 'business', 'gestion des entreprises', 'ressources humaines', 'human resources', 'entrepreneuriat', 'commerce', 'commerce electronique', 'e commerce', 'commerce international', 'international business', 'logistique', 'supply chain'],
+  ['Finance et comptabilité', 'Finance and accounting', 'finance', 'finances', 'comptabilite', 'comptable', 'accounting', 'banque', 'banking', 'audit', 'fiscalite', 'assurance', 'ingenierie financiere', 'financial engineering'],
   ['Marketing', 'Marketing studies', 'marketing digital', 'digital marketing', 'publicite', 'techniques de commercialisation'],
   ['Relations internationales et sciences politiques', 'International relations and political science', 'relations internationales', 'international relations', 'sciences politiques', 'science politique', 'political science', 'political sciences', 'administration publique', 'public administration'],
   ['Droit', 'Law', 'sciences juridiques', 'droit prive', 'droit public', 'droit des affaires', 'legal studies'],
   ['Communication et médias', 'Communication and media', 'communication', 'medias', 'media', 'journalisme', 'journalism', 'multimedia'],
   ['Langues et littérature', 'Languages and literature', 'langue', 'langues', 'languages', 'litterature', 'literature', 'lettres', 'traduction', 'translation', 'linguistique', 'linguistics', 'anglais', 'italien', 'english studies', 'litterature et civilisation anglaises'],
   ['Éducation', 'Education', 'sciences de l education', 'enseignement', 'teaching', 'pedagogie', 'education sciences', 'animation socio educative', 'petite enfance'],
-  ['Tourisme et hôtellerie', 'Tourism and hospitality', 'tourisme', 'tourism', 'hotellerie', 'hospitality', 'restauration', 'patrimoine'],
+  ['Tourisme et hôtellerie', 'Tourism and hospitality', 'tourisme', 'tourism', 'hotellerie', 'hospitality', 'arts culinaires', 'culinary arts', 'restauration', 'patrimoine'],
   ['Architecture', 'Architecture studies', 'architecte', 'urbanisme', 'architecture d interieur', 'interior architecture'],
   ['Design', 'Design studies', 'design graphique', 'graphic design', 'design produit', 'design d interieur', 'interior design', 'infographie'],
   ['Mode', 'Fashion', 'stylisme', 'modelisme', 'textile', 'fashion design', 'design de mode', 'habillement'],
   ['Arts et musique', 'Arts and music', 'art', 'arts', 'beaux arts', 'fine arts', 'musique', 'music', 'musicologie', 'theatre', 'cinema', 'audiovisuel', 'arts plastiques'],
-  ['Sciences du sport', 'Sport sciences', 'sport', 'sports', 'education physique', 'staps', 'sport science'],
+  ['Sciences du sport', 'Sport sciences', 'sport', 'sports', 'education physique', 'preparation physique', 'staps', 'sport science'],
 ];
+// Words that look like a domain but name a school, a level or a way of studying: the counsellor is asked.
+export const NO_DOMAIN = ['enseignement general', 'enseignement secondaire', 'enseignement superieur', 'enseignement technique', 'enseignement professionnel', 'enseignement a distance',
+  'education nationale', 'secondary education', 'higher education', 'general education', 'arts et metiers', 'mode alternance', 'mode distanciel', 'mode presentiel', 'mode hybride'];
 export const DOMAINS = DOMAIN_ROWS.map(([fr]) => fr);
 export const DOMAIN_EN = Object.fromEntries(DOMAIN_ROWS.map(([fr, en]) => [fr, en]));
 export const SYNONYMS = Object.fromEntries(DOMAIN_ROWS.map(([fr, , ...words]) => [fr, words]));
@@ -80,13 +83,16 @@ const JOBS = {
   [COM]: ['charge de communication', 'chargee de communication', 'communication officer', 'journaliste', 'journalist', 'community manager', 'redacteur', 'redactrice'],
   [LANG]: ['traducteur', 'traductrice', 'translator', 'interprete', 'interpreter', 'professeur d anglais', 'enseignante d anglais', 'enseignant d anglais', 'english teacher'],
   [EDU]: ['enseignant', 'enseignante', 'teacher', 'professeur', 'educateur', 'educatrice', 'instituteur', 'institutrice', 'animateur', 'animatrice'],
-  [TOUR]: ['receptionniste', 'receptionist', 'guide touristique', 'tour guide', 'agent de voyage', 'travel agent', 'serveur', 'serveuse', 'waiter', 'waitress', 'cuisinier', 'hotel'],
+  [TOUR]: ['receptionniste', 'receptionist', 'guide touristique', 'tour guide', 'agent de voyage', 'travel agent', 'serveur', 'serveuse', 'waiter', 'waitress', 'cuisinier'],
   [ARCHI]: ['architecte', 'architect', 'dessinateur en batiment', 'dessinatrice en batiment'],
   [DESIGN]: ['designer', 'graphiste', 'graphic designer', 'infographiste'],
   [MODE]: ['styliste', 'modeliste', 'fashion designer', 'couturier', 'couturiere'],
   [ARTS]: ['musicien', 'musicienne', 'musician', 'artiste', 'artist', 'acteur', 'actrice', 'photographe', 'photographer', 'monteur video'],
   [SPORT]: ['entraineur', 'entraineuse', 'coach sportif', 'coach sportive', 'sports coach', 'fitness coach', 'professeur de sport', 'maitre nageur'],
 };
+
+// Too common in a description ("serveur web", "centre commercial"): they count only in the job title.
+export const TITLE_JOBS = ['manager', 'commercial', 'commerciale', 'sales', 'serveur', 'serveuse'];
 
 const field = (level) => ([code, fr, en, italian, direct, close, partial, topicFr, topicEn, extra = {}]) => ({
   id: extra.id || code, code, level, name: { fr, en }, italian, direct, close, partial,

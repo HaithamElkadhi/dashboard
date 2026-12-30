@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DOMAINS, DOMAIN_EN, FIELDS } from '../src/lib/orientationItaly/fieldRules.js';
-import { courseCounts, englishWarning, fieldReason, loadCourseCounts, recognizeDomains, recommend, reportKey, scoreWith } from '../src/lib/orientationItaly/recommend.js';
+import { courseCounts, englishWarning, fieldReason, loadCourseCounts, recognizeDomains, recommend, keptIds, reportCode, reportStale, scoreWith } from '../src/lib/orientationItaly/recommend.js';
 import { emptyOrientationData, toOrientationProfile } from '../src/lib/orientationItaly/orientationMapping.js';
 import { emptyProposalData } from '../src/lib/proposalItaly/initialData.js';
+import { reportFilename } from '../src/lib/orientationItaly/reportPdf.js';
 import { NOW, file, licence } from './fixtures/orientation-file.mjs';
 
 const ids = (items) => items.map((x) => x.field.id);
@@ -166,13 +167,32 @@ test('the catalogue never blocks the report', async () => {
   clearTimeout(alive);
 });
 
-test('the report state changes with the answers and the selection only', () => {
-  const key = (data, excluded = []) => reportKey(toOrientationProfile(data, NOW), recommend(data), new Set(excluded));
-  assert.equal(key(file()), key(file()));
-  assert.equal(key(file(), ['LM-16', 'LM-56']), key(file(), ['LM-56', 'LM-16']));
-  assert.notEqual(key(file()), key(file(), ['LM-16']));
-  assert.notEqual(key(file()), key(file({ reportLanguage: 'French' })));
-  assert.notEqual(key(file()), key(file({ diplomas: [licence({ domains: ['Droit'] })] })));
+test('a PDF is out of date when the answers or the kept degrees change, also on a later visit', () => {
+  const code = (data, now = NOW) => reportCode(toOrientationProfile(data, now), recommend(data));
+  const before = file({ student: { languageRecords: [{ language: 'English', level: 'B2', certificate: 'None' }] } }), rec = recommend(before);
+  const sent = { id: 'a', filename: reportFilename('Zoé Ben Ali', code(before)) };
+  const kept = keptIds(rec, new Set());
+  assert.match(sent.filename, /^JEEXPERT_Orientation_Zoe_Ben_Ali-[0-9a-z]{7}\.pdf$/);
+  // Later visit: only the file name tells what the PDF was made from.
+  assert.equal(reportStale({ latest: sent, made: null, code: code(before), kept }), false);
+  const better = file({ diplomas: [licence({ score: '14' })] });
+  assert.equal(reportStale({ latest: sent, made: null, code: code(better), kept }), true);
+  assert.notEqual(code(file({ diplomas: [licence({ domains: ['Droit'] })] })), code(file()));
+  assert.notEqual(code(file({ reportLanguage: 'French' })), code(file()));
+  // What the PDF does not say, and what Airtable writes differently, changes nothing.
+  const same = file({ otherInterests: 'Football', student: { note: 'Rappeler lundi', languageRecords: [{ language: 'English', level: 'B2', certificate: '' }] } });
+  same.studentName = ' Test Étudiant ';
+  assert.equal(code(same), code(before));
+  const born = file({ birthday: '2000-01-15' });
+  assert.equal(code(born), code(born, new Date('2027-02-01T10:00:00')), 'a birthday');
+  // Same visit: the degrees unticked since are known too.
+  const made = { id: 'a', code: code(before), kept };
+  assert.equal(reportStale({ latest: sent, made, code: code(before), kept: keptIds(rec, new Set([rec.fields[0].field.id])) }), true);
+  // An imported PDF: compared with the answers seen when it was added or opened.
+  const imported = { id: 'b', filename: 'rapport.pdf' };
+  assert.equal(reportStale({ latest: imported, made, code: code(better), kept }), false);
+  assert.equal(reportStale({ latest: imported, made: { id: 'b', code: code(before), kept: null }, code: code(better), kept }), true);
+  assert.equal(reportStale({ latest: undefined, made: null, code: code(before), kept }), false);
 });
 
 test('the reason names the chosen domain when the diploma text is unclear', () => {
@@ -180,4 +200,46 @@ test('the reason names the chosen domain when the diploma text is unclear', () =
   assert.equal(fieldReason(best, 'fr'), 'Lien direct avec : Licence, Économie.');
   assert.equal(fieldReason(best, 'en'), 'Direct link with Licence, Economics.');
   assert.equal(fieldReason(recommend(file()).fields[0], 'fr'), 'Lien direct avec : Licence, Économie finance.');
+});
+
+test('common diploma names are not read as another domain', () => {
+  const cases = {
+    'Technologies de l’information et de la communication': ['Informatique'],
+    TIC: ['Informatique'],
+    'Systèmes de communication': ['Génie électrique et électronique'],
+    'Ingénierie financière': ['Finance et comptabilité'],
+    'Baccalauréat de l’enseignement secondaire': [],
+    'Enseignement général': [],
+    'Computer architecture': ['Informatique'],
+    'Architecture des systèmes informatiques': ['Informatique'],
+    'Commerce électronique': ['Gestion et management'],
+    'Arts et métiers': [],
+    'Arts culinaires': ['Tourisme et hôtellerie'],
+    'Art dentaire': ['Dentisterie'],
+    'Assurance qualité': ['Génie industriel et management'],
+    'Préparation physique': ['Sciences du sport'],
+    'Formation en mode alternance': [],
+    'Génie informatique, école de génie informatique': ['Génie informatique'],
+  };
+  for (const [text, expected] of Object.entries(cases)) assert.deepEqual(recognizeDomains(text), expected, text);
+});
+
+test('a word in the tasks does not invent a career change', () => {
+  const career = (over) => ids(recommend(file({ experiences: [{ ...DEV, ...over }] })).career);
+  const dev = career({});
+  for (const desc of ['Configuration d’un serveur web', 'Site d’un centre commercial', 'Assister le manager']) assert.deepEqual(career({ desc }), dev, desc);
+  assert.deepEqual(career({ role: 'Comptabilité d’un hôtel' }), []);
+  assert.deepEqual(career({ role: 'Serveur' }), ['LM-49']);
+  const community = { role: 'Community manager', desc: 'Community manager pour une marque' };
+  assert.deepEqual(career(community), career({ role: 'Community manager' }));
+});
+
+test('without years, the highest diploma is the latest one', () => {
+  const data = file({ diplomas: [{ diploma: 'Bac', name: 'Math', graduation: '2019', score: '12', maxScore: '20' }, licence({ start: '', graduation: '', score: '14' })] });
+  assert.match(scoreWith(toOrientationProfile(data, NOW), recommend(data), new Set(), NOW).criteria[0].n, /^14 \/ 20/);
+});
+
+test('an unreadable number is empty', () => {
+  const p = toOrientationProfile(file({ diplomas: [licence({ score: '.', start: '09/2020', graduation: 'présent' })], experiences: [{ role: 'Stage', from: 'x', to: '.' }] }), NOW);
+  assert.deepEqual([p.diplomas[0].gpa, p.diplomas[0].start, p.diplomas[0].end, p.experiences[0].from, p.experiences[0].to], ['', '', '', '', '']);
 });

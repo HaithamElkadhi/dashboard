@@ -33,6 +33,13 @@ const yr = (v) => {
 const s = (v) => String(v ?? '').trim();
 export const dipTitle = (d) => [d.type ? DIP_LONG[d.type] || d.type : '', d.name].filter(Boolean).join(', ') || d.title || '';
 
+/** Diplomas from the oldest to the latest. One without a year comes just after the lower diplomas. */
+export function chronological(dips) {
+  const rank = (x) => DIP_TYPES.indexOf(x.type), known = (x) => (x.ongoing ? 9999 : yr(x.end));
+  const year = (x) => known(x) ?? Math.max(0, ...dips.filter((o) => !o.ongoing && rank(o) < rank(x)).map((o) => known(o) || 0));
+  return [...dips].sort((a, b) => year(a) - year(b) || rank(a) - rank(b));
+}
+
 /** Normalises a profile: sorted diplomas and languages, texts trimmed. */
 export function normalizeProfile(p = {}, now = new Date()) {
   const f = p.form || {};
@@ -116,8 +123,7 @@ export function computeScore(profile, { rules = null, now = new Date() } = {}) {
   const tl = timeline(n);
   const crit = [], alerts = [];
   const A = (lvl, t, dt) => alerts.push({ level: lvl, title: tr(t), detail: tr(dt) });
-  const g = dips.filter((x) => x.gpa !== '' && x.gpa != null && !isNaN(+x.gpa))
-    .sort((a, b) => (b.ongoing ? 9999 : yr(b.end) || 0) - (a.ongoing ? 9999 : yr(a.end) || 0))[0];
+  const g = chronological(dips).filter((x) => x.gpa !== '' && x.gpa != null && !isNaN(+x.gpa)).at(-1);
   const gpa = g ? +g.gpa : null, scale = g ? String(g.scale || '20') : '20';
 
   let ac = 0, acN;

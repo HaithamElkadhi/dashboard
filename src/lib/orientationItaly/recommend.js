@@ -1,6 +1,6 @@
 // JEEXPERT Orientation Italy: recommends Italian degrees from the student file, with fixed rules.
 // Same answers, same result. The table of degrees is fieldRules.js.
-import { DOMAINS, DOMAIN_EN, FIELDS, SYNONYMS } from './fieldRules.js';
+import { DOMAINS, DOMAIN_EN, FIELDS, NO_DOMAIN, SYNONYMS, TITLE_JOBS } from './fieldRules.js';
 import { readCourse } from '../courses.js';
 import { computeScore, dipTitle } from './orientationEngine.js';
 
@@ -10,19 +10,22 @@ export const plain = (text) => String(text ?? '').normalize('NFD').replace(/[\u0
 
 const byLength = (a, b) => b.phrase.length - a.phrase.length;
 // Longest phrases first, so that "génie informatique" is not also read as "informatique".
-const DOMAIN_PHRASES = DOMAINS.flatMap((domain) => [domain, DOMAIN_EN[domain], ...SYNONYMS[domain]].map((x) => ({ value: domain, phrase: ` ${plain(x)} ` }))).sort(byLength);
+const DOMAIN_PHRASES = [...DOMAINS.flatMap((domain) => [domain, DOMAIN_EN[domain], ...SYNONYMS[domain]].map((x) => ({ value: domain, phrase: ` ${plain(x)} ` }))),
+  ...NO_DOMAIN.map((x) => ({ value: null, phrase: ` ${x} ` }))].sort(byLength);
 const JOB_PHRASES = [...new Set(FIELDS.flatMap((f) => f.jobs))].map((job) => ({ value: job, phrase: ` ${plain(job)} ` })).sort(byLength);
+const TASK_PHRASES = JOB_PHRASES.filter((x) => !TITLE_JOBS.includes(x.value));
 
-/** Values of the phrases found in a text, in its order. A word is read once, in the longest phrase. */
+/** Values of the phrases found in a text, in its order. A word is read once, in the longest phrase; a phrase without a value only hides its words. */
 function findPhrases(text, phrases) {
   let rest = ` ${plain(text)} `;
   const found = [];
   for (const { value, phrase } of phrases) {
-    const at = rest.indexOf(phrase);
-    if (at < 0) continue;
-    if (!found.some((x) => x.value === value)) found.push({ value, at });
-    // Blanked, not removed: positions stay right and the words around keep their spaces.
-    rest = `${rest.slice(0, at)} ${'#'.repeat(phrase.length - 2)} ${rest.slice(at + phrase.length)}`;
+    for (let at = rest.indexOf(phrase); at >= 0; at = rest.indexOf(phrase)) {
+      const same = found.find((x) => x.value === value);
+      if (same) same.at = Math.min(same.at, at); else if (value) found.push({ value, at });
+      // Blanked, not removed: positions stay right and the words around keep their spaces.
+      rest = `${rest.slice(0, at)} ${'#'.repeat(phrase.length - 2)} ${rest.slice(at + phrase.length)}`;
+    }
   }
   return found.sort((a, b) => a.at - b.at).map((x) => x.value);
 }
@@ -76,7 +79,7 @@ export function recommend(data) {
   if (!wish.length) result.needs.push('wish');
   if (result.needs.includes('diploma')) return result;
 
-  const jobs = new Set(counted.flatMap((x) => findPhrases(`${x.role ?? ''} ${x.desc ?? ''}`, JOB_PHRASES)));
+  const jobs = new Set(counted.flatMap((x) => [...findPhrases(x.role, JOB_PHRASES), ...findPhrases(x.desc, TASK_PHRASES)]));
   const linked = (list, domains) => domains.some((d) => list.includes(d));
   const items = FIELDS.filter((f) => f.level === level).map((f) => {
     let study = 0, domain = null, diploma = null;
@@ -173,5 +176,27 @@ export async function loadCourseCounts(request = fetch, timeout = 12000) {
   }
 }
 
-/** Identifies what a report says: it changes when the answers or the kept degrees change. */
-export const reportKey = (profile, rec, excluded) => JSON.stringify([profile, rec.diplomas.map((d) => d.domains), selectedFields(rec, excluded).map((x) => x.field.id)]);
+/** Ids of the degrees kept for the report. */
+export const keptIds = (rec, excluded) => selectedFields(rec, excluded).map((x) => x.field.id);
+
+/** Short code of the answers a report is made from. It goes in the name of the PDF, so an old PDF is recognised on a later visit. */
+export function reportCode(profile, rec) {
+  // Left out: what the PDF does not say, and the age, which changes by itself.
+  const { form: { age, fieldDesc, ...form }, diplomas, experiences, languages, openToCareerChange } = profile;
+  const text = JSON.stringify([form, diplomas, experiences, languages.map((l) => ({ ...l, cert: l.cert === 'None' ? '' : l.cert })), openToCareerChange, rec.diplomas.map((d) => d.domains)],
+    (key, v) => (typeof v === 'string' ? v.trim() : v));
+  let a = 5381, b = 52711; // two small hashes: enough to see a change, not a security code
+  for (let i = 0; i < text.length; i += 1) { const c = text.charCodeAt(i); a = Math.imul(a, 33) ^ c; b = Math.imul(b, 31) + c | 0; }
+  return ((a >>> 0) * 4096 + ((b >>> 0) & 4095)).toString(36).slice(-7).padStart(7, '0');
+}
+
+/**
+ * True when the newest PDF no longer matches the file. `made` = { id, code, kept }: what this visit knows about that PDF.
+ * A PDF made here carries its code in its name; an imported one is compared with the answers seen with it.
+ */
+export function reportStale({ latest, made, code, kept }) {
+  if (!latest) return false;
+  const seen = made?.id === latest.id ? made : null;
+  const from = /-([0-9a-z]{7})\.pdf$/.exec(latest.filename || '')?.[1] ?? seen?.code;
+  return Boolean((from && from !== code) || (seen?.kept && seen.kept.join() !== kept.join()));
+}

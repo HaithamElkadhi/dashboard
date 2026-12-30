@@ -50,6 +50,12 @@ export function ageFromBirthday(birthday, now = new Date()) {
   return a > 0 && a < 100 ? String(a) : '';
 }
 
+/** A typed number, with a point or a comma. Empty when it cannot be read. */
+const num = (v) => {
+  const text = String(v ?? '').trim().replace(',', '.');
+  return text === '' || !Number.isFinite(Number(text)) ? '' : Number(text);
+};
+
 /** "2027/2028" -> "2027"; Flexible or empty -> the next intake not yet started. */
 export function intakeYear(intended, now = new Date()) {
   const m = /^(\d{4})\//.exec(intended || '');
@@ -89,17 +95,17 @@ export function toOrientationProfile(data, now = new Date()) {
       type: d.diploma || '',
       name: d.name || '',
       inst: d.institute || '',
-      start: d.start === '' || d.start == null ? '' : Number(d.start),
-      end: d.graduation && d.graduation !== 'ongoing' ? Number(d.graduation) : '',
+      start: num(d.start),
+      end: d.graduation === 'ongoing' ? '' : num(d.graduation),
       ongoing: d.graduation === 'ongoing',
-      gpa: d.score === '' || d.score == null ? '' : Number(d.score),
+      gpa: num(d.score),
       scale: String(d.maxScore || '20'),
       desc: d.desc || '',
     })),
     experiences: (o.experiences || []).filter((x) => x.role || x.org).map((x) => ({
       role: x.role || '', org: x.org || '',
-      from: x.from === '' || x.from == null ? '' : Number(x.from),
-      to: x.to === '' || x.to == null ? '' : Number(x.to),
+      from: num(x.from),
+      to: num(x.to),
       desc: x.desc || '',
     })),
     languages: (sp.languageRecords || []).map((r) => ({ language: r.language, level: r.level || '', cert: r.certificate || '' })),

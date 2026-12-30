@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { courseCounts, recommend, scoreWith } from '../src/lib/orientationItaly/recommend.js';
 import { toOrientationProfile } from '../src/lib/orientationItaly/orientationMapping.js';
 import { buildOrientationPdf, reportContent, reportFilename } from '../src/lib/orientationItaly/reportPdf.js';
+import { ACADEMIC_LEVEL_OPTIONS } from '../src/lib/proposalItaly/academicProfile.js';
 import { NOW, file, licence } from './fixtures/orientation-file.mjs';
 
 const assetLoader = async (path) => (await readFile(new URL(`../public${path}`, import.meta.url))).toString('base64');
@@ -102,4 +103,33 @@ test('long texts continue on more pages, with nothing lost', async () => {
 test('file name', () => {
   assert.equal(reportFilename('Zoé Ben Ali'), 'JEEXPERT_Orientation_Zoe_Ben_Ali.pdf');
   for (const empty of ['', undefined, '  ', 'سارة']) assert.equal(reportFilename(empty), 'JEEXPERT_Orientation_student.pdf');
+});
+
+test('pasted tabs and symbols do not cut the text', async () => {
+  const desc = 'Math\t15\tphysique\u0007 → 12 ★ fin 🎓 ok';
+  const text = (await pdfText(await buildOrientationPdf(input(example({ diplomas: [licence({ desc })] })), { assetLoader }))).join(' ');
+  for (const word of ['Math', '15', 'physique', '12', 'fin', 'ok']) assert.ok(text.includes(word), word);
+});
+
+test('letters the PDF cannot print stop the report, with the text to correct', async () => {
+  const data = example();
+  data.studentName = 'سارة بن علي';
+  await assert.rejects(buildOrientationPdf(input(data), { assetLoader }), (err) => err.code === 'letters' && err.text === 'سارة بن علي');
+  data.studentName = 'Zoé Çelik Łukasz Nguyễn';
+  assert.ok((await pdfText(await buildOrientationPdf(input(example()), { assetLoader }))).length);
+});
+
+test('an English report has no French labels', () => {
+  for (const { value } of ACADEMIC_LEVEL_OPTIONS) {
+    const [, label] = reportContent(input(example({ acLevel: value }))).facts[1];
+    assert.doesNotMatch(label, /en cours|accompli|équivalent|^Pre Bac$/, value);
+    assert.notEqual(label, '—');
+  }
+  const other = example({ student: { currentStatus: 'Student', languageRecords: [{ language: 'English', level: 'B2', certificate: 'Autre certificat' }] } });
+  assert.match(JSON.stringify(reportContent(input(other)).facts), /English B2 \(other certificate\)/);
+});
+
+test('the latest diploma in the summary is the highest one when years are missing', () => {
+  const c = reportContent(input(example({ diplomas: [{ diploma: 'Bac', name: 'Math', graduation: '2019', score: '12' }, licence({ start: '', graduation: '', score: '14' })] })));
+  assert.match(c.summary[0], /^Latest diploma: Licence, Économie finance \(14\/20\)/);
 });

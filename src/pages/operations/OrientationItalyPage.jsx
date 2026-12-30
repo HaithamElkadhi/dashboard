@@ -10,7 +10,7 @@ import StudentPicker from '../../components/operations/orientationItaly/StudentP
 import Modal from '../../components/Modal.jsx';
 import { emptyProposalData } from '../../lib/proposalItaly/initialData.js';
 import { emptyOrientationData, orientationCompletion, toOrientationProfile } from '../../lib/orientationItaly/orientationMapping.js';
-import { loadCourseCounts, recommend, reportKey, scoreWith } from '../../lib/orientationItaly/recommend.js';
+import { keptIds, loadCourseCounts, recommend, reportCode, reportStale, scoreWith } from '../../lib/orientationItaly/recommend.js';
 import { NEED_LABELS, NEED_SCORE, REPORT_STEP, STEPS, firstOpenStep, missingBySteps } from '../../lib/orientationItaly/orientationSteps.js';
 import {
   fetchOrientationFromProspect,
@@ -36,7 +36,9 @@ export default function OrientationItalyPage({ proposal = false }) {
   const [open, setOpen] = useState(Boolean(prospectParam)); // false: the search screen
   const [step, setStep] = useState(0);
   const [excluded, setExcluded] = useState(() => new Set()); // degrees left out of the report
-  const [created, setCreated] = useState(''); // what the PDF created here says, see reportKey()
+  const [made, setMade] = useState(null); // what is known of the newest PDF, see reportStale()
+  const [busy, setBusy] = useState(''); // what the report step is doing, see begin()
+  const work = useRef(null);
   const [counts, setCounts] = useState(null); // catalogue courses per degree class
   const countsRequest = useRef(null);
   const [toast, setToast] = useState(null); // { message, undo }
@@ -72,7 +74,15 @@ export default function OrientationItalyPage({ proposal = false }) {
   const rec = useMemo(() => recommend(data), [data]);
   // On screen the score speaks French; the PDF uses the language of the report.
   const r = useMemo(() => scoreWith({ ...profile, form: { ...profile.form, rlang: 'fr' } }, rec, excluded), [profile, rec, excluded]);
-  const nowKey = useMemo(() => reportKey(profile, rec, excluded), [profile, rec, excluded]);
+  const stale = useMemo(() => reportStale({ latest: data.orientationReports?.at(-1), made, code: reportCode(profile, rec), kept: keptIds(rec, excluded) }), [data.orientationReports, made, profile, rec, excluded]);
+  /** One creation, import or deletion at a time for a student. Returns what to call at the end, or null when something runs. */
+  const begin = (what) => {
+    if (work.current) return null;
+    const token = {};
+    work.current = token;
+    setBusy(what);
+    return () => { if (work.current === token) { work.current = null; setBusy(''); } };
+  };
   // Asked once per visit, when the report step opens.
   const loadCounts = () => {
     countsRequest.current ??= loadCourseCounts().then((x) => { setCounts(x); return x; });
@@ -96,13 +106,18 @@ export default function OrientationItalyPage({ proposal = false }) {
     return () => clearTimeout(t);
   }, [toast]);
 
+  /** The newest PDF, with the answers shown beside it. */
+  const seenWith = (d, list) => (list?.length ? { id: list.at(-1).id, code: reportCode(toOrientationProfile(d), recommend(d)), kept: null } : null);
+
   /** Shows another file; `saved` when it comes from Airtable. */
   const show = (next, saved) => {
+    if (!next.prospectRecordId || next.prospectRecordId !== dataRef.current.prospectRecordId) { work.current = null; setBusy(''); }
     setData(next);
+    dataRef.current = next;
     lastSaved.current = saved ? next : null;
     setSaveState({ busy: false, error: '', at: '' });
     setExcluded(new Set());
-    setCreated('');
+    setMade(seenWith(next, next.orientationReports));
     setToast(null);
     setOpen(true);
     setStep(saved ? firstOpenStep(orientationCompletion(next)) : 0);
@@ -354,8 +369,9 @@ export default function OrientationItalyPage({ proposal = false }) {
                 onExclude={(id, out) => setExcluded((p) => { const n = new Set(p); if (out) n.add(id); else n.delete(id); return n; })}
                 counts={counts}
                 loadCounts={loadCounts}
-                stale={Boolean(created) && created !== nowKey}
-                onCreated={setCreated}
+                stale={stale}
+                busy={busy}
+                begin={begin}
                 missing={completion.missing}
                 noScore={!completion.hasScore}
                 onGo={goNeed}
@@ -365,9 +381,14 @@ export default function OrientationItalyPage({ proposal = false }) {
                   const id = dataRef.current.prospectRecordId;
                   return (await persist()) ? id || dataRef.current.prospectRecordId : null;
                 }}
-                onReports={(id, list) => {
+                onReports={(id, list, from) => {
+                  // `from` = { code, kept } of a PDF made here. False when another student is shown now.
+                  const cur = dataRef.current;
+                  if (!mounted.current || cur.prospectRecordId !== id) return false;
                   setData((p) => (p.prospectRecordId === id ? { ...p, orientationReports: list } : p));
+                  setMade((p) => (from ? { id: list.at(-1)?.id, ...from } : p && p.id === list.at(-1)?.id ? p : seenWith(cur, list)));
                   loadRequests();
+                  return true;
                 }}
                 notify={notify}
               />

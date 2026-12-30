@@ -3,7 +3,7 @@ import SendProposalModal from './SendProposalModal.jsx';
 import { Select } from './StudentFileFields.jsx';
 import { DOMAINS } from '../../../lib/orientationItaly/fieldRules.js';
 import { NEED_LABELS, NEED_SCORE } from '../../../lib/orientationItaly/orientationSteps.js';
-import { countLabel, englishWarning, fieldReason, reportKey, scoreWith, selectedFields, weakLabel } from '../../../lib/orientationItaly/recommend.js';
+import { countLabel, englishWarning, fieldReason, keptIds, reportCode, scoreWith, selectedFields, weakLabel } from '../../../lib/orientationItaly/recommend.js';
 import { deleteOrientationReport, uploadOrientationReport } from '../../../lib/airtable.js';
 
 const MAX_MB = 5; // Airtable's limit for one upload
@@ -29,10 +29,10 @@ function Wish({ label, text, domains, onChange }) {
 
 /** Last step: check the domains, choose the degrees, create the PDF, then send or download it. */
 export default function ReportStep({
-  data, profile, rec, score, excluded, onExclude, counts, loadCounts, stale, onCreated,
+  data, profile, rec, score, excluded, onExclude, counts, loadCounts, stale, busy, begin,
   missing, noScore, onGo, onEdit, onReports, beforeUpload, notify,
 }) {
-  const [busy, setBusy] = useState(''); // 'create', 'upload' or the id of the PDF being deleted
+  // busy = 'create', 'upload' or the id of the PDF being deleted. The page keeps it: leaving this step does not stop the work.
   const [over, setOver] = useState(false);
   const [createError, setCreateError] = useState('');
   const [pdfError, setPdfError] = useState('');
@@ -41,7 +41,6 @@ export default function ReportStep({
   const fileRef = useRef(null);
   const pickRef = useRef(null);
   const createRef = useRef(null);
-  const lock = useRef(false); // one creation at a time, even on a double click
   const shown = useRef(true);
   const reports = [...(data.orientationReports || [])].reverse(); // newest first
   const latest = reports[0];
@@ -68,12 +67,13 @@ export default function ReportStep({
   };
 
   const create = async () => {
-    if (lock.current || createRef.current?.disabled) return;
-    lock.current = true;
-    setBusy('create');
+    if (createRef.current?.disabled) return;
+    const end = begin('create'); // null while something is running, even on a double click
+    if (!end) return;
     setCreateError('');
     // The answers at the time of the click: what is typed meanwhile makes this PDF out of date.
-    const input = { profile, rec, excluded, score: scoreWith(profile, rec, excluded) }, key = reportKey(profile, rec, excluded);
+    const input = { profile, rec, excluded, score: scoreWith(profile, rec, excluded) };
+    const made = { code: reportCode(profile, rec), kept: keptIds(rec, excluded) };
     const fail = (message) => { if (shown.current) setCreateError(message); else window.alert(`${data.studentName} : ${message}`); };
     let built = false;
     try {
@@ -81,26 +81,25 @@ export default function ReportStep({
       if (!id) { fail('Enregistre d’abord l’étudiant : nom et email.'); return; }
       const [{ buildOrientationPdf, reportFilename }, courses] = await Promise.all([import('../../../lib/orientationItaly/reportPdf.js'), loadCounts()]);
       const doc = await buildOrientationPdf({ ...input, counts: courses });
-      const file = new File([doc.output('blob')], reportFilename(data.studentName), { type: 'application/pdf' });
+      const file = new File([doc.output('blob')], reportFilename(data.studentName, made.code), { type: 'application/pdf' });
       built = true;
-      onReports(id, await uploadOrientationReport(id, file));
-      if (!shown.current) return;
-      onCreated(key);
+      if (!onReports(id, await uploadOrientationReport(id, file), made)) return; // another student is shown now
       setSentTo('');
       notify('PDF créé et ajouté au dossier');
     } catch (err) {
       console.error(err);
-      fail(built ? 'Le PDF est créé mais n’a pas été ajouté au dossier. Réessaie.' : 'Le PDF n’a pas été créé. Réessaie.');
+      if (err.code === 'letters') fail(`Le PDF ne peut pas écrire « ${err.text.slice(0, 60)} ». Écris ce texte en lettres latines dans le dossier.`);
+      else fail(built ? 'Le PDF est créé mais n’a pas été ajouté au dossier. Réessaie.' : 'Le PDF n’a pas été créé. Réessaie.');
     } finally {
-      lock.current = false;
-      setBusy('');
+      end();
     }
   };
 
   const add = async (files) => {
     // Read-only accounts have this button disabled; dropping a file must not get around it.
-    if (!files.length || busy || pickRef.current?.disabled) return;
-    setBusy('upload');
+    if (!files.length || pickRef.current?.disabled) return;
+    const end = begin('upload');
+    if (!end) return;
     const errors = [];
     try {
       const id = await beforeUpload();
@@ -111,7 +110,6 @@ export default function ReportStep({
         else {
           try {
             onReports(id, await uploadOrientationReport(id, file));
-            onCreated('');
             setSentTo('');
           } catch {
             errors.push(`${file.name} n’a pas été ajouté. Réessaie.`);
@@ -119,23 +117,23 @@ export default function ReportStep({
         }
       }
     } finally {
-      setBusy('');
+      end();
       setPdfError(errors.join(' '));
       if (!errors.length) notify('PDF ajouté');
     }
   };
   const remove = async (x) => {
     if (!window.confirm(`Supprimer « ${x.filename} » d’Airtable ? Tu ne pourras pas l’annuler.`)) return;
-    setBusy(x.id);
+    const end = begin(x.id);
+    if (!end) return;
     setPdfError('');
     try {
       onReports(data.prospectRecordId, await deleteOrientationReport(data.prospectRecordId, x.id));
-      if (x.id === latest?.id) onCreated('');
       setSentTo('');
     } catch (err) {
       setPdfError(`Le PDF n’a pas été supprimé. ${err.message || ''}`);
     } finally {
-      setBusy('');
+      end();
     }
   };
 

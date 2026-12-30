@@ -2,6 +2,7 @@
 import { jsPDF } from 'jspdf';
 import { PDF_BRAND, PDF_FONT, continuationHeader, drawBrandFooter, drawBrandHeader, prepareBrand } from '../pdfBrand.js';
 import { DOMAIN_EN } from './fieldRules.js';
+import { chronological } from './orientationEngine.js';
 import { spanLabel, timelineItems } from './orientationView.js';
 import { countLabel, fieldReason, weakLabel } from './recommend.js';
 
@@ -12,7 +13,14 @@ const TEXT = {
     status: { study: 'Student', work: 'Employed', freelance: 'Freelancer', jobseek: 'Looking for a job' },
     facts: ['Current status', 'Academic level', 'Fields wanted', 'Residence', 'Languages', 'Teaching language'],
     teaching: { en: 'English', it: 'Italian', any: 'English or Italian' },
-    langs: {}, langLevels: { Aucun: 'no level', Native: 'native' },
+    langs: {}, langLevels: { Aucun: 'no level', Native: 'native' }, certs: { 'Autre certificat': 'other certificate' },
+    acLevels: {
+      'Pre Bac': 'Before the baccalaureate', 'Bac (en cours)': 'Baccalaureate, ongoing', 'Bac accompli': 'Baccalaureate, completed',
+      'Bac +1': '1 year after the baccalaureate', 'Bac +2 (BTS / BTP / DUT / équivalent)': '2 years after the baccalaureate (BTS, BTP, DUT or similar)',
+      'Bac +3 (en cours)': 'Bachelor level (Licence), ongoing', 'Bac +3 accompli (Licence)': 'Bachelor level (Licence), completed',
+      'Bac +4 (en cours)': 'First year of Master, ongoing', 'Bac +5 (en cours – Master)': 'Master level, ongoing',
+      'Bac +5 accompli (Master)': 'Master level, completed', 'Bac +6+ (Doctorat / PhD)': 'Doctorate (PhD)',
+    },
     summary: 'Student profile', timeline: 'Timeline since the baccalaureate', gap: 'No activity declared', target: 'Goal: start in Italy',
     studies: 'Studies by diploma', diploma: 'Diploma', ongoing: 'ongoing', experience: 'Professional experience', job: 'Work experience',
     criteria: 'Score by criterion', scoreLabel: 'Score / 100', total: 'Total',
@@ -29,7 +37,7 @@ const TEXT = {
     facts: ['Situation actuelle', 'Niveau d’études', 'Domaines souhaités', 'Résidence', 'Langues', 'Langue d’enseignement'],
     teaching: { en: 'Anglais', it: 'Italien', any: 'Anglais ou italien' },
     langs: { English: 'Anglais', French: 'Français', Italian: 'Italien', Spanish: 'Espagnol', German: 'Allemand', Arabic: 'Arabe', Other: 'Autre' },
-    langLevels: { Aucun: 'aucun niveau', Native: 'langue maternelle' },
+    langLevels: { Aucun: 'aucun niveau', Native: 'langue maternelle' }, certs: {}, acLevels: {},
     summary: 'Profil de l’étudiant', timeline: 'Parcours depuis le baccalauréat', gap: 'Aucune activité déclarée', target: 'Objectif : rentrée en Italie',
     studies: 'Études par diplôme', diploma: 'Diplôme', ongoing: 'en cours', experience: 'Expérience professionnelle', job: 'Expérience',
     criteria: 'Score par critère', scoreLabel: 'Score / 100', total: 'Total',
@@ -55,10 +63,10 @@ export function reportContent({ profile, rec, score, excluded = new Set(), count
   const intake = `${d.intake}/${+d.intake + 1}`;
   const languages = langs.map((l) => {
     const { level, cert } = lrec[l];
-    return join([t.langs[l] || l, t.langLevels[level] || level, cert && cert !== 'None' ? `(${cert})` : ''], ' ');
+    return join([t.langs[l] || l, t.langLevels[level] || level, cert && cert !== 'None' ? `(${t.certs[cert] || cert})` : ''], ' ');
   }).join(', ');
   const mark = (x) => (has(x.gpa) ? `${x.gpa}/${x.scale}` : '');
-  const ordered = [...dips].filter((x) => x.title).sort((a, b) => (a.ongoing ? 9999 : +a.end || 0) - (b.ongoing ? 9999 : +b.end || 0));
+  const ordered = chronological(dips.filter((x) => x.title));
   const latest = ordered.at(-1);
   const jobs = exps.map((x) => join([x.role, x.org], ', ')).filter(Boolean);
   const field = (x) => ({
@@ -71,7 +79,7 @@ export function reportContent({ profile, rec, score, excluded = new Set(), count
   return {
     lang, title: t.title, name: d.name || t.student,
     intro: join([d.nat, d.age && `${d.age} ${t.years}`, t.level[d.level], `${t.intake} ${intake}`], '  ·  '),
-    facts: [t.status[d.status], d.acLevel, wishes, d.res, languages, t.teaching[d.tlang]].map((v, i) => [t.facts[i], v || '—']),
+    facts: [t.status[d.status], t.acLevels[d.acLevel] || d.acLevel, wishes, d.res, languages, t.teaching[d.tlang]].map((v, i) => [t.facts[i], v || '—']),
     summary: [
       latest && t.latest(latest.title, mark(latest) && ` (${mark(latest)})`, latest.ongoing ? t.running : latest.end ? t.ended(latest.end) : ''),
       jobs.length && t.worked(jobs.slice(0, 2).join(' ; ')),
@@ -88,9 +96,10 @@ export function reportContent({ profile, rec, score, excluded = new Set(), count
   };
 }
 
-export function reportFilename(name) {
+/** `code` = reportCode() of the answers. */
+export function reportFilename(name, code = '') {
   const safe = String(name ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-  return `JEEXPERT_Orientation_${safe || 'student'}.pdf`;
+  return `JEEXPERT_Orientation_${safe || 'student'}${code && `-${code}`}.pdf`;
 }
 
 const { navy, azure, ink, muted, light, border } = PDF_BRAND;
@@ -98,7 +107,26 @@ const LEVEL = { high: { color: [184, 50, 50], fill: [251, 231, 231] }, medium: {
 const LEFT = 18, WIDTH = 174, RIGHT = LEFT + WIDTH, TOP = 38, BOTTOM = 270;
 const lineHeight = (size) => size * 1.4 * 0.3528; // points -> mm, with the brand line height
 
-/** Draws the report. Built apart from the upload so that tests check the same PDF. */
+/**
+ * Text the PDF font can write. A character it does not know stops jsPDF or disappears, so: tabs become spaces,
+ * symbols are dropped, a rare accent is dropped from its letter, and any other unknown letter stops the report.
+ */
+function writable(doc, value) {
+  const { metadata } = doc.getFont(PDF_FONT, 'normal');
+  const known = (ch) => ch === '\n' || metadata.characterToGlyph(ch.codePointAt(0)) > 0;
+  const text = String(value).normalize('NFC').replace(/\r\n?/g, '\n').replace(/→/g, '-').replace(/[^\S\n]/gu, ' ');
+  const chars = [...text].map((ch) => {
+    if (known(ch)) return { ch, out: ch };
+    const base = [...ch.normalize('NFKD')].filter((x) => !/\p{M}/u.test(x));
+    if (base.length && base.every(known)) return { ch, out: base.join('') };
+    return { ch, out: '', bad: /[\p{L}\p{N}]/u.test(ch) };
+  });
+  const bad = chars.flatMap((x, i) => (x.bad ? [i] : []));
+  if (bad.length) throw Object.assign(new Error('The PDF font does not have these letters.'), { code: 'letters', text: chars.slice(bad[0], bad.at(-1) + 1).map((x) => x.ch).join('') });
+  return chars.map((x) => x.out).join('').replace(/ {2,}/g, ' ');
+}
+
+/** Draws the report. Built apart from the upload so that tests check the same PDF. Throws { code: 'letters', text } for a text the PDF cannot write. */
 export async function buildOrientationPdf(input, { assetLoader } = {}) {
   const c = reportContent(input), t = TEXT[c.lang];
   const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
@@ -108,7 +136,7 @@ export async function buildOrientationPdf(input, { assetLoader } = {}) {
   let heading = '';
 
   const font = (size, style = 'normal', color = ink) => { doc.setFont(PDF_FONT, style); doc.setFontSize(size); doc.setTextColor(...color); };
-  const wrap = (text, width, size, style) => { font(size, style); return doc.splitTextToSize(String(text), width); };
+  const wrap = (text, width, size, style) => { font(size, style); return doc.splitTextToSize(writable(doc, text), width); };
   /** Texts -> lines ready to draw, with the height of each. */
   const lay = (blocks, width) => blocks.filter((b) => b.text).flatMap(({ text, size = 9, style = 'normal', color = ink, gap = 0 }) =>
     wrap(text, width, size, style).map((line, i) => ({ line, size, style, color, gap: i ? 0 : gap, h: lineHeight(size) + (i ? 0 : gap) })));
