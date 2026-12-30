@@ -48,3 +48,7 @@ Les descriptions sélectionnées préremplissent la formule et la première date
 ## Documents d’admission
 
 **Documents d’admission** is a protected text-only email with no payment information. It always carries the student's own list, generated at send time from the ticks saved in Documents requis, plus the moussadaka guide and the list of sworn translators. Without a saved list the page links to Documents and the server refuses the send.
+
+## Nos coordonnées
+
+**Nos coordonnées** (`src/lib/mailingContact.js`) gives the office address, hours, phone numbers, website and Facebook page. It is plain text, can be sent to a client or to anybody else, and can be adapted before each send. The page cannot overwrite it: change the file, or save an adapted copy as a new model.

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import handler, { mailingSenders } from '../api/_lib/mailing.js';
 import { validateMailInput, renderMailText, parseMailCc } from '../src/lib/mailing.js';
+import { CONTACT_TEMPLATE } from '../src/lib/mailingContact.js';
 import { composeProblem, modelsFor } from '../src/lib/mailingCompose.js';
 import { PF, FIN, TABLES } from '../src/lib/config.js';
 import { SYSTEM_MAIL_TEMPLATES, ADMISSION_TEMPLATE_ID, ONBOARDING_TEMPLATE_ID, ONBOARDING_TEXT_TEMPLATE_ID } from '../src/lib/mailingSystemTemplates.js';
@@ -241,4 +242,14 @@ test('the two welcome models are hidden from the list, the others stay',()=>{
 });
 test('the file models have short names in the list; the subject the client reads is unchanged',()=>{
  assert.deepEqual(modelsFor(SYSTEM_MAIL_TEMPLATES,'client').map(item=>[item.name,item.subject]),[['Facture et Contrat','Votre dossier Italie : conditions et facture'],['Documents d’admission','Votre dossier Italie : documents d’admission']]);
+});
+test('the contact model gives address, hours, numbers, site and Facebook, to a client or anybody else',async()=>{
+ for(const value of ['11 Avenue Habib Thameur, Bureau 3/4','1000 Tunis','9h à 17h','+216 50 511 915','+39 352 088 0880','contact@jeexpert-study.com','https://www.jeexpert-study.com','https://facebook.com/jeexpertstd'])assert.ok(CONTACT_TEMPLATE.body.includes(value),value);
+ const calls=mock();let response=res();await handler(req({},'GET'),response,env);
+ const model=response.body.templates.find(item=>item.id===CONTACT_TEMPLATE.id);
+ assert.equal(model.name,'Nos coordonnées');
+ for(const type of ['client','other'])assert.ok(modelsFor(response.body.templates,type).some(item=>item.id===model.id));
+ response=res();await handler(req({action:'send',recipient:{email:'guest@example.com',firstName:''},idempotencyKey:'contact-request-1234',...model,fromKey:'default'}),response,env);
+ assert.equal(response.code,200,JSON.stringify(response.body));assert.ok(JSON.parse(calls.find(call=>call.url.includes('api.resend.com')).body).text.startsWith('Bonjour,\n'));
+ response=res();await handler(req({action:'save-template',id:model.id,input:{...input,name:'Overwrite'}}),response,env);assert.equal(response.code,400);
 });

@@ -3,6 +3,7 @@ import { requireUser, checkOrigin, authError, sendAuthError } from './auth.js';
 import { refuseOthersEmails, requireOwnStudent } from './commercial.js';
 import { BASE_ID, TABLES, PF, FIN, DUE_STATUS } from '../../src/lib/config.js';
 import { SYSTEM_MAIL_TEMPLATES, findSystemTemplate, normalizeMailingStudent, renderOnboarding, validateOnboardingVariables } from '../../src/lib/mailingSystemTemplates.js';
+import { CONTACT_TEMPLATE } from '../../src/lib/mailingContact.js';
 import { MAILING_LOGO_BASE64 } from './mailingLogo.js';
 import { readDefaultMailingAttachment } from './mailingDefaultAttachments.js';
 import { MAX_SYSTEM_ATTACHMENT_BYTES } from '../../src/lib/mailingAttachments.js';
@@ -113,7 +114,7 @@ export default async function handler(req, res, env = process.env) {
       return { email: address, firstName: firstName.trim(), fullName: firstName.trim() };
     };
     if (req.method === 'GET') {
-      const result = { senders, templates: SYSTEM_MAIL_TEMPLATES.map(template => ({ ...template, reservedAttachmentBytes: template.plainText ? 0 : Buffer.from(MAILING_LOGO_BASE64, 'base64').length })), history: [] };
+      const result = { senders, templates: SYSTEM_MAIL_TEMPLATES.map(template => ({ ...template, reservedAttachmentBytes: template.plainText ? 0 : Buffer.from(MAILING_LOGO_BASE64, 'base64').length })).concat(CONTACT_TEMPLATE), history: [] };
       try { result.templates.push(...(await list(table)).map(normalizeMailTemplate)); } catch (error) { result.warning = error.message; }
       const studentId = new URL(req.url, 'http://internal').searchParams.get('studentId');
       if (studentId) {
