@@ -48,7 +48,7 @@ function CampaignForm({ initial, campaigns, users, leads, flags, booked, onClose
   const creating = !initial.id;
   const [form, setForm] = useState(initial);
   const [name, setName] = useState(creating ? null : initial.name); // null: the automatic one
-  const [filters, setFilters] = useState({ ...NO_FILTERS, booked: 'no' }), [selected, setSelected] = useState(() => new Set());
+  const [filters, setFilters] = useState({ ...NO_FILTERS }), [selected, setSelected] = useState(() => new Set());
   const [shares, setShares] = useState(null); // agent id → number of leads; null: split evenly
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [step, setStep] = useState(0), [reached, setReached] = useState(creating ? 0 : STEPS.length - 1);
@@ -58,13 +58,13 @@ function CampaignForm({ initial, campaigns, users, leads, flags, booked, onClose
     : [...previous.agents, { id: user.id, name: user.displayName }] })); };
   const select = next => { setShares(null); setSelected(next); };
 
-  const free = useMemo(() => leads.filter(lead => !lead.assignedToId), [leads]);
-  const available = useMemo(() => free.filter(isOpenLead).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')), [free]);
+  // Every lead given to nobody, whatever its status (lost, booked, already in Students…).
+  const available = useMemo(() => leads.filter(lead => !lead.assignedToId).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')), [leads]);
   // Somebody may have taken a ticked lead since.
   const chosen = useMemo(() => available.filter(lead => selected.has(lead.id)), [available, selected]);
   const ticked = useMemo(() => new Set(chosen.map(lead => lead.id)), [chosen]);
   // Leads each agent already has in this task.
-  const current = useMemo(() => new Map(form.agents.map(agent => [agent.id, creating ? 0 : leads.filter(lead => isOpenLead(lead) && lead.campaignId === initial.id && lead.assignedToId === agent.id).length])), [creating, form.agents, leads, initial.id]);
+  const current = useMemo(() => new Map(form.agents.map(agent => [agent.id, creating ? 0 : leads.filter(lead => lead.campaignId === initial.id && lead.assignedToId === agent.id).length])), [creating, form.agents, leads, initial.id]);
   const inTask = creating ? 0 : leads.filter(lead => lead.campaignId === initial.id && lead.assignedToId).length;
   const split = shares || evenSplit(chosen.length, form.agents.map(agent => agent.id));
   const setShare = (id, value) => setShares({ ...split, [id]: Math.max(0, Math.floor(Number(value) || 0)) });
@@ -140,8 +140,8 @@ function CampaignForm({ initial, campaigns, users, leads, flags, booked, onClose
       <section className="min-h-56 space-y-3">
         {step === 0 && <>
           <h3 className="text-lg font-semibold text-text-strong">{creating ? 'Quels leads appeler ?' : 'Ajouter des leads ?'}</h3>
-          <Help>Seulement les leads qui ne sont assignés à personne.{inTask > 0 && ` Les ${inTask} leads déjà dans la task y restent.`}</Help>
-          <LeadPicker leads={available} hidden={free.length - available.length} flags={flags} booked={booked} filters={filters} onFilters={setFilters} selected={ticked} onSelect={select} />
+          <Help>Tous les leads qui ne sont assignés à personne, quel que soit leur statut.{inTask > 0 && ` Les ${inTask} leads déjà dans la task y restent.`}</Help>
+          <LeadPicker leads={available} flags={flags} booked={booked} filters={filters} onFilters={setFilters} selected={ticked} onSelect={select} />
         </>}
 
         {step === 1 && <>
