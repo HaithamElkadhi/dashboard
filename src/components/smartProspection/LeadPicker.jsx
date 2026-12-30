@@ -5,7 +5,7 @@ import { SearchIcon } from '../icons.jsx';
 import { buttonClass, inputClass } from '../prospection/controls.jsx';
 import { CRM_STATUSES, LEAD_SOURCES, sourceLabel } from '../../lib/facebookAds.js';
 import { NO_FILTERS, NO_STATUS, filterLeads } from '../../lib/crmFilters.js';
-import { bookedReason } from '../../lib/smartProspection.js';
+import { bookedReason, closedReason, isOpenLead } from '../../lib/smartProspection.js';
 
 const PAGE = 100;
 const leadName = lead => [lead.firstName, lead.lastName].filter(Boolean).join(' ') || lead.phone;
@@ -13,7 +13,7 @@ const dayFr = value => (value ? new Date(value).toLocaleDateString('fr-FR', { da
 const countBy = (leads, key) => { const counts = new Map(); for (const lead of leads) counts.set(key(lead), (counts.get(key(lead)) || 0) + 1); return counts; };
 
 /** Same filters as the CRM, then tick the leads. `leads`: the ones that can be chosen; the ticks stay when a filter changes. */
-export default function LeadPicker({ leads, hidden, flags, booked, filters, onFilters, selected, onSelect }) {
+export default function LeadPicker({ leads, flags, booked, filters, onFilters, selected, onSelect }) {
   const [limit, setLimit] = useState(PAGE), [first, setFirst] = useState('');
   const sources = useMemo(() => [...countBy(leads, lead => lead.source)].sort((a, b) => b[1] - a[1]), [leads]);
   const statuses = useMemo(() => countBy(leads, lead => flags.get(lead.id)?.status || NO_STATUS), [leads, flags]);
@@ -69,21 +69,21 @@ export default function LeadPicker({ leads, hidden, flags, booked, filters, onFi
       </div>
       <ul aria-label="Leads non assignés" className="max-h-80 divide-y divide-border overflow-y-auto">
         {shown.slice(0, limit).map(lead => { const on = selected.has(lead.id), last = lead.history?.[0], status = flags.get(lead.id)?.status;
+          const notCalled = booked.has(lead.id) ? bookedReason(booked.get(lead.id)) : isOpenLead(lead) ? '' : closedReason(lead);
           return <li key={lead.id} className={on ? 'bg-brand/5' : ''}>
             <label className="flex cursor-pointer items-center gap-3 px-3 py-2">
               <input type="checkbox" checked={on} onChange={() => toggle(lead.id)} />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2"><span className="truncate text-sm font-medium text-text-strong">{leadName(lead)}</span>
-                  {booked.has(lead.id) && <span title="Il a déjà un booking : il ne sera pas à appeler." className="flex-none rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">{bookedReason(booked.get(lead.id))}</span>}</span>
+                  {notCalled && <span title="Il peut être ajouté à la task, mais il ne sera pas dans les appels à faire." className="flex-none rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">{notCalled}</span>}</span>
                 <span className="block truncate text-xs text-text-muted">{[LEAD_SOURCES[lead.source] || lead.source, lead.phone, lead.city, last ? `dernier appel ${dayFr(last.at)} : ${last.label || [last.reachable, last.detail].filter(Boolean).join(' – ')}` : 'jamais appelé'].filter(Boolean).join(' · ')}</span>
               </span>
               {status && <StatusBadge status={status} />}
             </label>
           </li>; })}
         {shown.length > limit && <li className="p-2 text-center"><button type="button" className="min-h-9 text-sm font-medium text-brand hover:underline" onClick={() => setLimit(limit + PAGE)}>Afficher la suite ({shown.length - limit})</button></li>}
-        {!shown.length && <li className="px-3 py-6 text-center text-sm text-text-muted">{leads.length ? <>Aucun lead non assigné avec ces filtres. {filtering && <button type="button" className="font-medium text-brand hover:underline" onClick={() => onFilters({ ...NO_FILTERS })}>Retirer les filtres</button>}</> : 'Aucun lead non assigné à appeler.'}</li>}
+        {!shown.length && <li className="px-3 py-6 text-center text-sm text-text-muted">{leads.length ? <>Aucun lead non assigné avec ces filtres. {filtering && <button type="button" className="font-medium text-brand hover:underline" onClick={() => onFilters({ ...NO_FILTERS })}>Retirer les filtres</button>}</> : 'Aucun lead non assigné.'}</li>}
       </ul>
     </div>
-    {hidden > 0 && <p className="text-xs text-text-muted">{hidden} autre{hidden > 1 ? 's' : ''} lead{hidden > 1 ? 's' : ''} non assigné{hidden > 1 ? 's' : ''} sans appel à faire : perdu, non intéressé, 3 fois injoignable ou déjà dans Students.</p>}
   </div>;
 }

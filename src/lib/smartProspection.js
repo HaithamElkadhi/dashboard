@@ -160,7 +160,8 @@ export function bookedReason(booking) {
   const what = [booking.meetingType, day && `du ${day}`].filter(Boolean).join(' ');
   return what ? `Déjà booké : ${what}` : 'Déjà booké';
 }
-const closedReason = lead => (isGone(lead) ? (lead.status === 'Non intéressé' ? lead.status : qualification(lead) === 'unqualified' ? 'Perdu : non qualifié' : 'Perdu') : lead.convertedStudentId ? 'Déjà converti en lead Students' : `Injoignable ${MAX_UNREACHABLE} fois de suite`);
+/** Why a lead that is not open is not to be called. */
+export const closedReason = lead => (isGone(lead) ? (lead.status === 'Non intéressé' ? lead.status : qualification(lead) === 'unqualified' ? 'Perdu : non qualifié' : 'Perdu') : lead.convertedStudentId ? 'Déjà converti en lead Students' : `Injoignable ${MAX_UNREACHABLE} fois de suite`);
 
 const dayMonth = date => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
 function queueItems(leads, { agent, now, nowMs, booked = new Set(), agentNames, includeRecalls = true }) {
