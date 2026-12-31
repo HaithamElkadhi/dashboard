@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import Modal from '../components/Modal.jsx';
 import Toast from '../components/Toast.jsx';
-import { DownloadIcon, EyeIcon, FileTextIcon, MailIcon, PencilIcon, PlusIcon, SearchIcon, TrashIcon } from '../components/icons.jsx';
+import { DownloadIcon, EyeIcon, FileTextIcon, InfoIcon, MailIcon, PencilIcon, PlusIcon, SearchIcon, TrashIcon } from '../components/icons.jsx';
 import { Field, ErrorMessage, inputClass, buttonClass, primaryClass } from '../components/prospection/controls.jsx';
 import { MAX_DESCRIPTION, MAX_DOCUMENT_BYTES, MAX_NAME, documentUrl, filterDocuments, formatSize, informationApi, nameFromFile } from '../lib/information.js';
 
@@ -76,25 +76,54 @@ function DeleteDialog({ document, onClose, onDeleted }) {
   </Modal>;
 }
 
-function DocumentRow({ item, canSend, onEdit, onDelete }) {
-  const icon = 'inline-flex h-11 w-11 items-center justify-center rounded-lg text-text-muted transition hover:bg-canvas hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand';
-  return <li className="flex flex-col gap-3 px-4 py-4 sm:px-5 lg:flex-row lg:items-center">
-    <div className="flex min-w-0 flex-1 gap-3">
-      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-700"><FileTextIcon size={22} /></span>
-      <div className="min-w-0">
-        <h3 className="break-words font-semibold text-text-strong">{item.name}</h3>
-        {item.description && <p className="mt-0.5 whitespace-pre-line break-words text-sm text-text-strong">{item.description}</p>}
-        <p className="mt-1 text-xs text-text-muted">{item.addedBy ? `Ajouté par ${item.addedBy}` : 'Ajouté'} le {when(item.addedAt)} · PDF · {formatSize(item.size)}</p>
+/** A folder with the PDF sheet coming out of it. */
+function FolderArt() {
+  return <svg viewBox="0 0 96 76" className="h-[76px] w-24" aria-hidden="true">
+    <path d="M6 14a6 6 0 0 1 6-6h22l8 9h42a6 6 0 0 1 6 6v41a6 6 0 0 1-6 6H12a6 6 0 0 1-6-6z" fill="#3FA9D6" />
+    <rect x="22" y="13" width="52" height="42" rx="3" fill="#fff" stroke="#D9E3EC" />
+    <rect x="28" y="18" width="20" height="9" rx="2" fill="#B91C1C" /><text x="38" y="25" textAnchor="middle" fontSize="7" fontWeight="700" fill="#fff">PDF</text>
+    <path d="M52 20h16M52 25h12" stroke="#C3D0DB" strokeWidth="2" strokeLinecap="round" />
+    <path d="M6 34a4 4 0 0 1 4-4h76a4 4 0 0 1 4 4v30a6 6 0 0 1-6 6H12a6 6 0 0 1-6-6z" fill="#66C6EE" />
+  </svg>;
+}
+const iconClass = 'inline-flex h-11 w-11 items-center justify-center rounded-lg text-text-muted transition hover:bg-canvas hover:text-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand';
+
+/** The description, on hover with a mouse and on a click everywhere. */
+function Description({ item }) {
+  const [hover, setHover] = useState(false), [pinned, setPinned] = useState(false);
+  const id = useId(), box = useRef(null), open = hover || pinned;
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = () => { setHover(false); setPinned(false); };
+    const outside = event => { if (!box.current?.contains(event.target)) close(); };
+    const escape = event => { if (event.key === 'Escape') close(); };
+    document.addEventListener('pointerdown', outside); document.addEventListener('keydown', escape);
+    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
+  }, [open]);
+  return <span ref={box} className="relative" onPointerEnter={event => { if (event.pointerType === 'mouse') setHover(true); }} onPointerLeave={() => setHover(false)}>
+    <button type="button" className={iconClass} aria-label={`Description de ${item.name}`} aria-expanded={open} aria-controls={id} onClick={() => setPinned(old => !old)}><InfoIcon size={18} /></button>
+    <span id={id} hidden={!open} className="absolute right-0 top-full z-20 max-h-64 w-64 overflow-y-auto whitespace-pre-line break-words rounded-xl border border-border bg-surface p-3 text-left text-sm text-text-strong shadow-lg">{item.description}</span>
+  </span>;
+}
+
+function DocumentCard({ item, canSend, onEdit, onDelete }) {
+  return <li className="flex flex-col rounded-2xl border border-border bg-surface p-4 transition hover:border-brand">
+    <div className="flex items-start justify-between gap-2">
+      <a href={documentUrl(item.id)} target="_blank" rel="noreferrer" tabIndex={-1} aria-hidden="true"><FolderArt /></a>
+      <div className="-mr-2 -mt-2 flex">
+        {item.canEdit && <>
+          <button type="button" className={iconClass} title="Modifier" aria-label={`Modifier ${item.name}`} onClick={() => onEdit(item)}><PencilIcon size={16} /></button>
+          <button type="button" className={iconClass} title="Supprimer" aria-label={`Supprimer ${item.name}`} onClick={() => onDelete(item)}><TrashIcon size={16} /></button>
+        </>}
+        {item.description && <Description item={item} />}
       </div>
     </div>
-    <div className="flex flex-wrap items-center gap-2">
-      <a className={`${buttonClass} gap-2`} href={documentUrl(item.id)} target="_blank" rel="noreferrer" aria-label={`Ouvrir ${item.name}`}><EyeIcon size={16} />Ouvrir</a>
-      <a className={`${buttonClass} gap-2`} href={documentUrl(item.id, true)} download={item.filename} aria-label={`Télécharger ${item.name}`}><DownloadIcon size={16} />Télécharger</a>
+    <h3 className="mt-3 line-clamp-2 break-words font-semibold text-text-strong" title={item.name}>{item.name}</h3>
+    <p className="mt-1 text-xs text-text-muted">{item.addedBy ? `Ajouté par ${item.addedBy}` : 'Ajouté'}<br />{when(item.addedAt)} · {formatSize(item.size)}</p>
+    <div className="mt-auto grid grid-cols-2 gap-2 pt-4">
+      <a className={`${primaryClass} col-span-2 gap-2`} href={documentUrl(item.id)} target="_blank" rel="noreferrer" aria-label={`Visualiser ${item.name}`}><EyeIcon size={16} />Visualiser</a>
+      <a className={`${buttonClass} gap-2 ${canSend ? '' : 'col-span-2'}`} href={documentUrl(item.id, true)} download={item.filename} aria-label={`Télécharger ${item.name}`}><DownloadIcon size={16} />Télécharger</a>
       {canSend && <Link className={`${buttonClass} gap-2`} to={`/operations/mailing?document=${item.id}`} aria-label={`Envoyer ${item.name} par email`}><MailIcon size={16} />Envoyer</Link>}
-      {item.canEdit && <span className="flex">
-        <button type="button" className={icon} title="Modifier" aria-label={`Modifier ${item.name}`} onClick={() => onEdit(item)}><PencilIcon size={16} /></button>
-        <button type="button" className={icon} title="Supprimer" aria-label={`Supprimer ${item.name}`} onClick={() => onDelete(item)}><TrashIcon size={16} /></button>
-      </span>}
     </div>
   </li>;
 }
@@ -125,7 +154,7 @@ function DocumentsTab() {
         {addButton}
       </div>
       <p role="status" className="text-xs text-text-muted">{shown.length} document{shown.length > 1 ? 's' : ''}</p>
-      {shown.length ? <ul className="divide-y divide-border rounded-2xl border border-border bg-surface">{shown.map(item => <DocumentRow key={item.id} item={item} canSend={canWrite} onEdit={document => setDialog({ type: 'form', document })} onDelete={document => setDialog({ type: 'delete', document })} />)}</ul>
+      {shown.length ? <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{shown.map(item => <DocumentCard key={item.id} item={item} canSend={canWrite} onEdit={document => setDialog({ type: 'form', document })} onDelete={document => setDialog({ type: 'delete', document })} />)}</ul>
         : <p className="rounded-2xl border border-border bg-surface px-6 py-10 text-center text-sm text-text-muted">Aucun document ne correspond à « {query.trim()} ».</p>}
     </>}
     {dialog?.type === 'form' && <DocumentForm document={dialog.document} onClose={() => setDialog(null)} onSaved={saved => change(list => dialog.document ? list.map(item => item.id === saved.id ? saved : item) : [saved, ...list], dialog.document ? 'Document modifié.' : 'Document ajouté. Toute l’équipe peut le voir.')} />}
