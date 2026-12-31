@@ -1,6 +1,6 @@
 import { requireUser, checkOrigin, authError, sendAuthError } from './auth.js';
 import { BASE_ID } from '../../src/lib/config.js';
-import { INFORMATION_TABLE, INFORMATION_FILE_FIELD, MAX_DOCUMENT_BYTES, MAX_NAME, MAX_DESCRIPTION } from '../../src/lib/information.js';
+import { INFORMATION_TABLE, INFORMATION_FILE_FIELD, MAX_DOCUMENT_BYTES, MAX_NAME, MAX_DESCRIPTION, ACCEPTED_TEXT, fileKind } from '../../src/lib/information.js';
 
 const validId = value => typeof value === 'string' && /^rec[A-Za-z0-9]+$/.test(value);
 const canAdd = user => user.canWrite && !user.isCommercial;
@@ -17,8 +17,8 @@ function describe(record, user) {
   const { fields } = record, file = fields.File[0];
   return { id: record.id, name: fields.Name || file.filename, description: fields.Description || '', filename: file.filename, size: file.size || 0, addedBy: fields['Added By'] || '', addedAt: record.createdTime, canEdit: canEdit(user, record) };
 }
-/** The PDF itself, read again each time because Airtable links expire. Also used by Mailing. */
-export async function readInformationPdf(id, env) {
+/** The file itself, read again each time because Airtable links expire. Also used by Mailing. */
+export async function readInformationFile(id, env) {
   if (!validId(id)) throw authError(400, 'Document invalide.');
   const file = (await airtable(`/${id}`, env)).fields?.File?.[0];
   if (!file) throw authError(404, 'Ce document n’a pas de fichier.');
@@ -36,19 +36,20 @@ function readText({ name, description }) {
   if (typeof description !== 'string' || description.trim().length > MAX_DESCRIPTION) throw authError(400, `Description trop longue (${MAX_DESCRIPTION} caractères maximum).`);
   return { Name: name.trim(), Description: description.trim() };
 }
-function checkPdf({ filename, content }) {
-  if (typeof filename !== 'string' || filename.length > 200 || !/^[^\r\n/\\]+\.pdf$/i.test(filename)) throw authError(400, 'Choisissez un fichier PDF.');
+function checkFile({ filename, content }) {
+  if (typeof filename !== 'string' || filename.length > 200 || /[\r\n/\\]/.test(filename) || !fileKind(filename)) throw authError(400, `Choisissez un fichier ${ACCEPTED_TEXT}.`);
   if (typeof content !== 'string' || !content || content.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(content)) throw authError(400, 'Fichier invalide.');
   const buffer = Buffer.from(content, 'base64');
-  if (buffer.length > MAX_DOCUMENT_BYTES) throw authError(400, 'Ce PDF dépasse 3 Mo.');
-  if (buffer.subarray(0, 5).toString('latin1') !== '%PDF-') throw authError(400, 'Ce fichier n’est pas un vrai PDF.');
+  if (buffer.length > MAX_DOCUMENT_BYTES) throw authError(400, 'Ce fichier dépasse 3 Mo.');
+  const { start, label } = fileKind(filename);
+  if (start ? !buffer.toString('hex', 0, 16).startsWith(start) : buffer.includes(0)) throw authError(400, `Le contenu de ce fichier ne correspond pas à son extension (${label}). Ouvrez-le, enregistrez-le de nouveau, puis réessayez.`);
 }
 async function add(body, user, env) {
-  const text = readText(body); checkPdf(body);
+  const text = readText(body); checkFile(body);
   const saved = await airtable('', env, 'POST', { ...text, 'Added By': user.displayName || user.username, 'Added By ID': user.id });
   let uploaded = false;
   try {
-    uploaded = (await fetch(`https://content.airtable.com/v0/${BASE_ID}/${saved.id}/${INFORMATION_FILE_FIELD}/uploadAttachment`, { method: 'POST', headers: { Authorization: `Bearer ${env.AIRTABLE_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ contentType: 'application/pdf', filename: body.filename, file: body.content }), signal: AbortSignal.timeout(30000) })).ok;
+    uploaded = (await fetch(`https://content.airtable.com/v0/${BASE_ID}/${saved.id}/${INFORMATION_FILE_FIELD}/uploadAttachment`, { method: 'POST', headers: { Authorization: `Bearer ${env.AIRTABLE_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ contentType: fileKind(body.filename).type, filename: body.filename, file: body.content }), signal: AbortSignal.timeout(30000) })).ok;
   } catch { /* Removed below. */ }
   if (!uploaded) {
     await airtable(`/${saved.id}`, env, 'DELETE').catch(() => {}); // without a file it stays hidden from the list anyway
@@ -66,10 +67,10 @@ export default async function handler(req, res, env = process.env) {
     if (req.method === 'GET') {
       const params = new URL(req.url, 'http://internal').searchParams;
       if (params.has('file')) {
-        const { filename, buffer } = await readInformationPdf(params.get('file'), env);
-        res.setHeader('Content-Type', 'application/pdf');
+        const { filename, buffer } = await readInformationFile(params.get('file'), env), kind = fileKind(filename);
+        res.setHeader('Content-Type', kind?.type || 'application/octet-stream');
         res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.setHeader('Content-Disposition', `${params.has('download') ? 'attachment' : 'inline'}; filename="${filename.replace(/[^\w .()-]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(filename).replace(/['()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}`);
+        res.setHeader('Content-Disposition', `${params.has('download') || !kind?.view ? 'attachment' : 'inline'}; filename="${filename.replace(/[^\w .()-]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(filename).replace(/['()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}`);
         return res.send(buffer);
       }
       const records = []; let offset;

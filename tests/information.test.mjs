@@ -5,7 +5,7 @@ import proxy from '../api/proxy.js';
 import { BASE_ID } from '../src/lib/config.js';
 import { validateMailInput } from '../src/lib/mailing.js';
 import { composeWithDocument } from '../src/lib/mailingCompose.js';
-import { INFORMATION_TABLE, INFORMATION_FILE_FIELD, MAX_DOCUMENT_BYTES, filterDocuments, formatSize, nameFromFile } from '../src/lib/information.js';
+import { INFORMATION_TABLE, INFORMATION_FILE_FIELD, MAX_DOCUMENT_BYTES, fileKind, filterDocuments, formatSize, nameFromFile } from '../src/lib/information.js';
 import { commercialPath } from '../src/lib/commercialAccess.js';
 
 const originalFetch = globalThis.fetch;
@@ -15,11 +15,11 @@ const PDF = Buffer.from('%PDF-1.7 test');
 const URL_PDF = 'https://v5.airtableusercontent.com/doc';
 const doc = (id, owner, extra = {}) => ({ id, createdTime: '2026-12-31T09:00:00.000Z', fields: { Name: `Doc ${id}`, Description: 'Texte', 'Added By': 'Nada', 'Added By ID': owner, File: [{ id: 'att1', filename: 'Brochure été.pdf', size: PDF.length, type: 'application/pdf', url: URL_PDF }], ...extra } });
 
-function mock({ role = 'Editor', uploadFails = false, fileUrl = URL_PDF } = {}) {
+function mock({ role = 'Editor', uploadFails = false, fileUrl = URL_PDF, filename = 'Brochure été.pdf' } = {}) {
   const calls = [];
   const store = { recMine: doc('recMine', 'recUser'), recOther: doc('recOther', 'recSomebody'), recEmpty: doc('recEmpty', 'recUser', { File: undefined }) };
   store.recOther.createdTime = '2026-12-31T10:00:00.000Z';
-  for (const record of Object.values(store)) if (record.fields.File) record.fields.File[0].url = fileUrl;
+  for (const record of Object.values(store)) if (record.fields.File) Object.assign(record.fields.File[0], { url: fileUrl, filename });
   globalThis.fetch = async (url, init = {}) => {
     url = String(url); const method = init.method || 'GET'; calls.push({ url, method, body: init.body });
     const ok = body => ({ ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => body, text: async () => JSON.stringify(body) });
@@ -85,11 +85,30 @@ test('adding stores the text, the author from the session and the file', async (
   assert.equal(body.document.canEdit, true);
 });
 
-test('refuses what is not a named PDF of 3 MB at most', async () => {
+test('refuses a missing name, a wrong or unsafe file, and more than 3 MB', async () => {
   const calls = mock();
   const big = Buffer.concat([PDF, Buffer.alloc(MAX_DOCUMENT_BYTES)]).toString('base64');
-  for (const patch of [{ name: ' ' }, { name: 'a'.repeat(121) }, { description: 'a'.repeat(1001) }, { description: 5 }, { content: Buffer.from('<html>').toString('base64') }, { content: 'pas du base64' }, { content: '' }, { content: big }, { filename: '../a.pdf' }, { filename: 'a.exe' }]) assert.equal((await add(patch)).code, 400, JSON.stringify(patch).slice(0, 60));
+  for (const patch of [{ name: ' ' }, { name: 'a'.repeat(121) }, { description: 'a'.repeat(1001) }, { description: 5 }, { content: Buffer.from('<html>').toString('base64') }, { content: 'pas du base64' }, { content: '' }, { content: big }, { filename: '../a.pdf' }, { filename: 'a.exe' }, { filename: 'a.html' }, { filename: 'a.svg' }, { filename: 'a.docm' }, { filename: 'a' }, { filename: 'a.docx' }, { filename: 'a.png' }, { filename: 'a.txt', content: Buffer.from('a\0b').toString('base64') }]) assert.equal((await add(patch)).code, 400, JSON.stringify(patch).slice(0, 60));
   assert.equal(writes(calls).length, 0);
+});
+
+const ZIP = 'PK\x03\x04rest', OLE = '\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1rest';
+const SAMPLES = [['a.docx', ZIP], ['a.doc', OLE], ['a.xlsx', ZIP], ['a.xls', OLE], ['a.pptx', ZIP], ['a.ppt', OLE], ['a.zip', ZIP], ['a.PNG', '\x89PNG\r\n\x1A\nrest'], ['a.jpg', '\xFF\xD8\xFFrest'], ['a.jpeg', '\xFF\xD8\xFFrest'], ['a.webp', 'RIFF1234WEBPrest'], ['a.gif', 'GIF89arest'], ['a.txt', 'Bonjour'], ['a.csv', 'a;b']];
+test('Word, Excel, PowerPoint, images, text and ZIP are accepted when the content matches the extension', async () => {
+  for (const [filename, start] of SAMPLES) {
+    const calls = mock();
+    const { code, body } = await add({ filename, content: Buffer.from(start, 'latin1').toString('base64') });
+    assert.equal(code, 200, `${filename} ${body.error}`);
+    assert.equal(JSON.parse(calls.find(item => item.url.includes('content.airtable.com')).body).contentType, fileKind(filename).type);
+  }
+});
+
+test('only what a browser shows safely opens in it; the rest is always downloaded', async () => {
+  for (const [filename, type, place] of [['a.png', 'image/png', 'inline'], ['a.txt', 'text/plain; charset=utf-8', 'inline'], ['a.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'attachment'], ['a.zip', 'application/zip', 'attachment'], ['a.html', 'application/octet-stream', 'attachment'], ['a.svg', 'application/octet-stream', 'attachment']]) {
+    mock({ filename });
+    const { headers } = await info('GET', null, '?file=recMine');
+    assert.equal(headers['content-type'], type); assert.ok(headers['content-disposition'].startsWith(place), filename);
+  }
 });
 
 test('a failed upload leaves no empty document behind', async () => {
@@ -165,6 +184,8 @@ test('search ignores accents and case, in the name, description, file and author
 test('sizes and suggested names are readable', () => {
   assert.deepEqual([500, 49346, 2657284, 1048000].map(formatSize), ['1 Ko', '48 Ko', '2,5 Mo', '1 Mo']);
   assert.equal(nameFromFile('JEEXPERT_Frais_de-service.PDF'), 'JEEXPERT Frais de service');
+  assert.equal(nameFromFile('Tarifs_2027.v2.xlsx'), 'Tarifs 2027.v2');
+  assert.deepEqual(['a.pdf', 'a.docx', 'a.xls', 'a.jpeg', 'a.exe'].map(name => fileKind(name)?.label), ['PDF', 'Word', 'Excel', 'Image', undefined]);
 });
 
 test('the Information page is open to a Commercial', () => assert.equal(commercialPath('/information'), true));

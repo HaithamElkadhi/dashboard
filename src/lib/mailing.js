@@ -24,7 +24,7 @@ export function validateMailInput(input, { template = false, system = false } = 
   const studentDocuments = new Set();
   const infoDocuments = new Set();
   for (const file of attachments) {
-    // A PDF of the Information page: only its id counts, the server reads the file.
+    // A file of the Information page: only its id counts, the server reads the file.
     if (file?.infoDocument) {
       if (!/^rec[A-Za-z0-9]+$/.test(file.infoDocument) || file.content || file.id || file.systemFile || file.studentDocument || infoDocuments.has(file.infoDocument)) throw new Error('Document Information invalide.');
       infoDocuments.add(file.infoDocument);

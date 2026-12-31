@@ -5,7 +5,7 @@ import Modal from '../components/Modal.jsx';
 import Toast from '../components/Toast.jsx';
 import { DownloadIcon, EyeIcon, FileTextIcon, InfoIcon, MailIcon, PencilIcon, PlusIcon, SearchIcon, TrashIcon } from '../components/icons.jsx';
 import { Field, ErrorMessage, inputClass, buttonClass, primaryClass } from '../components/prospection/controls.jsx';
-import { MAX_DESCRIPTION, MAX_DOCUMENT_BYTES, MAX_NAME, documentUrl, filterDocuments, formatSize, informationApi, nameFromFile } from '../lib/information.js';
+import { ACCEPTED_FILES, ACCEPTED_TEXT, MAX_DESCRIPTION, MAX_DOCUMENT_BYTES, MAX_NAME, documentUrl, fileKind, filterDocuments, formatSize, informationApi, nameFromFile } from '../lib/information.js';
 
 const when = value => new Date(value).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(' ', ' à ');
 const readFile = file => new Promise((resolve, reject) => {
@@ -15,22 +15,22 @@ const readFile = file => new Promise((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 
-/** Add a PDF, or change the name and the description of one already there. */
+/** Add a file, or change the name and the description of one already there. */
 function DocumentForm({ document, onClose, onSaved }) {
   const [file, setFile] = useState(null), [name, setName] = useState(document?.name || ''), [description, setDescription] = useState(document?.description || '');
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [over, setOver] = useState(false);
   const formId = useId(), fileId = useId(), nameRef = useRef(null);
   const choose = next => {
     setOver(false); if (!next || busy) return;
-    if (!/\.pdf$/i.test(next.name)) { setError('Choisissez un fichier PDF.'); return; }
-    if (next.size > MAX_DOCUMENT_BYTES) { setError(`Ce PDF fait ${formatSize(next.size)}. Le maximum est 3 Mo : réduisez-le puis réessayez.`); return; }
+    if (!fileKind(next.name)) { setError(`Ce type de fichier n’est pas accepté. Choisissez : ${ACCEPTED_TEXT}.`); return; }
+    if (next.size > MAX_DOCUMENT_BYTES) { setError(`Ce fichier fait ${formatSize(next.size)}. Le maximum est 3 Mo : réduisez-le puis réessayez.`); return; }
     setError(''); setFile(next); setName(old => old.trim() ? old : nameFromFile(next.name)); nameRef.current?.focus();
   };
   const close = () => { if (!busy) onClose(); };
   const save = async event => {
     event.preventDefault();
     if (busy) return;
-    if (!document && !file) { setError('Choisissez un fichier PDF.'); return; }
+    if (!document && !file) { setError('Choisissez un fichier.'); return; }
     if (!name.trim()) { setError('Donnez un nom au document.'); return; }
     setBusy(true); setError('');
     try {
@@ -38,18 +38,18 @@ function DocumentForm({ document, onClose, onSaved }) {
       onSaved(saved);
     } catch (err) { setError(err.message); setBusy(false); }
   };
-  return <Modal title={document ? 'Modifier le document' : 'Ajouter un PDF'} subtitle={document?.filename} onClose={close} footer={<div className="flex justify-end gap-2">
+  return <Modal title={document ? 'Modifier le document' : 'Ajouter un document'} subtitle={document?.filename} onClose={close} footer={<div className="flex justify-end gap-2">
     <button type="button" className={buttonClass} disabled={busy} onClick={close}>Annuler</button>
     <button type="submit" form={formId} className={primaryClass} disabled={busy}>{busy ? (document ? 'Enregistrement…' : 'Ajout en cours…') : document ? 'Enregistrer' : 'Ajouter'}</button>
   </div>}>
     <form id={formId} noValidate className="space-y-4" onSubmit={save}>
       {!document && <div className="relative">
-        <input id={fileId} type="file" accept="application/pdf,.pdf" disabled={busy} className="peer sr-only" onChange={event => { choose(event.target.files?.[0]); event.target.value = ''; }} />
+        <input id={fileId} type="file" accept={ACCEPTED_FILES} disabled={busy} className="peer sr-only" onChange={event => { choose(event.target.files?.[0]); event.target.value = ''; }} />
         <label htmlFor={fileId} onDragOver={event => { event.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={event => { event.preventDefault(); choose(event.dataTransfer.files?.[0]); }}
           className={`flex cursor-pointer flex-col items-center gap-1 rounded-xl border-2 border-dashed px-4 py-7 text-center transition peer-focus-visible:ring-2 peer-focus-visible:ring-brand ${over || file ? 'border-brand bg-canvas' : 'border-border hover:border-brand'}`}>
           <FileTextIcon size={26} className={file ? 'text-brand' : 'text-text-muted'} />
-          <span className="max-w-full break-words text-sm font-medium text-text-strong">{file ? file.name : 'Glissez le PDF ici ou cliquez pour le choisir'}</span>
-          <span className="text-xs text-text-muted">{file ? `${formatSize(file.size)} · Cliquez pour changer` : 'PDF, 3 Mo maximum'}</span>
+          <span className="max-w-full break-words text-sm font-medium text-text-strong">{file ? file.name : 'Glissez le fichier ici ou cliquez pour le choisir'}</span>
+          <span className="text-xs text-text-muted">{file ? `${formatSize(file.size)} · Cliquez pour changer` : `${ACCEPTED_TEXT} · 3 Mo maximum`}</span>
         </label>
       </div>}
       <Field label="Nom"><input ref={nameRef} maxLength={MAX_NAME} disabled={busy} className={inputClass} value={name} placeholder="Ex. Brochure 2027" onChange={event => setName(event.target.value)} /></Field>
@@ -76,12 +76,12 @@ function DeleteDialog({ document, onClose, onDeleted }) {
   </Modal>;
 }
 
-/** A folder with the PDF sheet coming out of it. */
-function FolderArt() {
+/** A folder with the sheet coming out of it, coloured by type of file. */
+function FolderArt({ kind }) {
   return <svg viewBox="0 0 96 76" className="h-[76px] w-24" aria-hidden="true">
     <path d="M6 14a6 6 0 0 1 6-6h22l8 9h42a6 6 0 0 1 6 6v41a6 6 0 0 1-6 6H12a6 6 0 0 1-6-6z" fill="#3FA9D6" />
     <rect x="22" y="13" width="52" height="42" rx="3" fill="#fff" stroke="#D9E3EC" />
-    <rect x="28" y="18" width="20" height="9" rx="2" fill="#B91C1C" /><text x="38" y="25" textAnchor="middle" fontSize="7" fontWeight="700" fill="#fff">PDF</text>
+    <rect x="28" y="18" width="20" height="9" rx="2" fill={kind?.color || '#475569'} /><text x="38" y="25" textAnchor="middle" fontSize="7" fontWeight="700" fill="#fff">{kind?.badge || '···'}</text>
     <path d="M52 20h16M52 25h12" stroke="#C3D0DB" strokeWidth="2" strokeLinecap="round" />
     <path d="M6 34a4 4 0 0 1 4-4h76a4 4 0 0 1 4 4v30a6 6 0 0 1-6 6H12a6 6 0 0 1-6-6z" fill="#66C6EE" />
   </svg>;
@@ -107,9 +107,10 @@ function Description({ item }) {
 }
 
 function DocumentCard({ item, canSend, onEdit, onDelete }) {
+  const kind = fileKind(item.filename), canView = !!kind?.view; // Word, Excel… cannot be shown by a browser
   return <li className="flex flex-col rounded-2xl border border-border bg-surface p-4 transition hover:border-brand">
     <div className="flex items-start justify-between gap-2">
-      <a href={documentUrl(item.id)} target="_blank" rel="noreferrer" tabIndex={-1} aria-hidden="true"><FolderArt /></a>
+      <a href={documentUrl(item.id, !canView)} {...(canView ? { target: '_blank', rel: 'noreferrer' } : { download: item.filename })} tabIndex={-1} aria-hidden="true"><FolderArt kind={kind} /></a>
       <div className="-mr-2 -mt-2 flex">
         {item.canEdit && <>
           <button type="button" className={iconClass} title="Modifier" aria-label={`Modifier ${item.name}`} onClick={() => onEdit(item)}><PencilIcon size={16} /></button>
@@ -119,11 +120,11 @@ function DocumentCard({ item, canSend, onEdit, onDelete }) {
       </div>
     </div>
     <h3 className="mt-3 line-clamp-2 break-words font-semibold text-text-strong" title={item.name}>{item.name}</h3>
-    <p className="mt-1 text-xs text-text-muted">{item.addedBy ? `Ajouté par ${item.addedBy}` : 'Ajouté'}<br />{when(item.addedAt)} · {formatSize(item.size)}</p>
+    <p className="mt-1 text-xs text-text-muted">{item.addedBy ? `Ajouté par ${item.addedBy}` : 'Ajouté'}<br />{when(item.addedAt)}<br />{[kind?.label, formatSize(item.size)].filter(Boolean).join(' · ')}</p>
     <div className="mt-auto grid grid-cols-2 gap-2 pt-4">
-      <a className={`${primaryClass} col-span-2 gap-2`} href={documentUrl(item.id)} target="_blank" rel="noreferrer" aria-label={`Visualiser ${item.name}`}><EyeIcon size={16} />Visualiser</a>
-      <a className={`${buttonClass} gap-2 ${canSend ? '' : 'col-span-2'}`} href={documentUrl(item.id, true)} download={item.filename} aria-label={`Télécharger ${item.name}`}><DownloadIcon size={16} />Télécharger</a>
-      {canSend && <Link className={`${buttonClass} gap-2`} to={`/operations/mailing?document=${item.id}`} aria-label={`Envoyer ${item.name} par email`}><MailIcon size={16} />Envoyer</Link>}
+      {canView && <a className={`${primaryClass} col-span-2 gap-2`} href={documentUrl(item.id)} target="_blank" rel="noreferrer" aria-label={`Visualiser ${item.name}`}><EyeIcon size={16} />Visualiser</a>}
+      <a className={`${canView ? buttonClass : primaryClass} gap-2 ${canView && canSend ? '' : 'col-span-2'}`} href={documentUrl(item.id, true)} download={item.filename} aria-label={`Télécharger ${item.name}`}><DownloadIcon size={16} />Télécharger</a>
+      {canSend && <Link className={`${buttonClass} gap-2 ${canView ? '' : 'col-span-2'}`} to={`/operations/mailing?document=${item.id}`} aria-label={`Envoyer ${item.name} par email`}><MailIcon size={16} />Envoyer</Link>}
     </div>
   </li>;
 }
@@ -141,7 +142,7 @@ function DocumentsTab() {
   if (error) return <div className="space-y-3"><ErrorMessage>{error}</ErrorMessage><button type="button" className={buttonClass} onClick={() => load()}>Réessayer</button></div>;
   if (!data) return <p role="status" className="text-sm text-text-muted">Chargement des documents…</p>;
   const shown = filterDocuments(data.documents, query);
-  const addButton = data.canAdd && <button type="button" className={`${primaryClass} shrink-0 gap-2`} onClick={() => setDialog({ type: 'form' })}><PlusIcon size={16} />Ajouter un PDF</button>;
+  const addButton = data.canAdd && <button type="button" className={`${primaryClass} shrink-0 gap-2`} onClick={() => setDialog({ type: 'form' })}><PlusIcon size={16} />Ajouter un document</button>;
   return <div className="space-y-4">
     {!data.documents.length ? <div className="flex flex-col items-center gap-3 rounded-2xl border border-border bg-surface px-6 py-14 text-center">
       <FileTextIcon size={30} className="text-text-muted" />

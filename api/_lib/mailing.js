@@ -1,5 +1,5 @@
 import { invoiceSelectionVariables } from '../../src/lib/mailingInvoiceTotals.js';
-import { readInformationPdf } from './information.js';
+import { readInformationFile } from './information.js';
 import { requireUser, checkOrigin, authError, sendAuthError } from './auth.js';
 import { refuseOthersEmails, requireOwnStudent } from './commercial.js';
 import { BASE_ID, TABLES, PF, FIN, DUE_STATUS } from '../../src/lib/config.js';
@@ -54,7 +54,7 @@ export default async function handler(req, res, env = process.env) {
       const cache = new Map(); let total = 0; const resolved = [];
       for (const file of files) {
         if (file.infoDocument) {
-          const loaded = await readInformationPdf(file.infoDocument, env).catch(error => { throw authError(error.status === 404 ? 400 : error.status || 503, error.status === 404 ? 'Un document de la page Information n’existe plus. Retirez-le.' : 'Un document de la page Information n’a pas pu être lu. Réessayez.'); });
+          const loaded = await readInformationFile(file.infoDocument, env).catch(error => { throw authError(error.status === 404 ? 400 : error.status || 503, error.status === 404 ? 'Un document de la page Information n’existe plus. Retirez-le.' : 'Un document de la page Information n’a pas pu être lu. Réessayez.'); });
           total += loaded.buffer.length;
           if (total > maxBytes) throw authError(400, 'Pièces jointes trop volumineuses.');
           resolved.push({ filename: loaded.filename, content: loaded.buffer.toString('base64') });

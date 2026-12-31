@@ -18,4 +18,4 @@ The UI disables native editing forms and explicitly marked `data-write` controls
 
 Existing accounts were migrated: jeexpert → Admin, nada → Editor. No View user was created or existing account downgraded.
 
-Information (`/information`, `/api/information`): every role reads and downloads the shared documents. Admin and Editor add PDFs (3 MB at most); an Editor changes or deletes only their own, an Admin all of them. A Commercial and a View never write there. Everyone except View can send a document through Mailing. The table is created by `scripts/setup-information.mjs`; PDFs go through the app, Airtable links are never given to the browser.
+Information (`/information`, `/api/information`): every role reads and downloads the shared documents. Admin and Editor add files (PDF, Office, images, text, CSV, ZIP; 3 MB at most; list in `src/lib/information.js`); an Editor changes or deletes only their own, an Admin all of them. A Commercial and a View never write there. Everyone except View can send a document through Mailing. The table is created by `scripts/setup-information.mjs`; files go through the app, Airtable links are never given to the browser.
