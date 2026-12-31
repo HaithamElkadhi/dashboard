@@ -40,6 +40,7 @@ import AdminUsersPage from './pages/AdminUsersPage.jsx';
 import EducationPage from './pages/EducationPage.jsx';
 import UniversitiesPage from './pages/UniversitiesPage.jsx';
 import CoursesPage from './pages/CoursesPage.jsx';
+import AdmissionPage from './pages/AdmissionPage.jsx';
 
 // Production only: keep the worker away from Vite's development server.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
@@ -72,6 +73,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
           <Route path="/education" element={<EducationPage />} />
           <Route path="/universities" element={<UniversitiesPage />} />
           <Route path="/courses" element={<CoursesPage />} />
+          <Route path="/admission" element={<AdmissionPage />} />
           <Route path="/expenses" element={<ExpensesPage />} />
           <Route path="/performance" element={<PerformancePage />} />
           <Route path="/visa" element={<VisaGuidePage />} />

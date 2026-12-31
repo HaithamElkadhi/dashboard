@@ -3,7 +3,7 @@ import { useAuth } from '../../contexts/AuthContext.jsx';
 import { DV_STATUSES } from '../../lib/preparationDv.js';
 
 const control = 'min-h-11 w-full rounded-lg border border-border-strong bg-white px-3 py-2 text-sm outline-none focus:border-navy disabled:opacity-50';
-export default function PreparationDv({ studentId, onUpdated }) {
+export default function PreparationDv({ number, studentId, onUpdated }) {
   const { canWrite } = useAuth();
   const [saved, setSaved] = useState(null);
   const [form, setForm] = useState({ status: 'Non fait', note: '' });
@@ -42,7 +42,7 @@ export default function PreparationDv({ studentId, onUpdated }) {
     finally { setBusy(false); }
   }
   return <div className="relative flex items-start gap-3 before:absolute before:bottom-[-12px] before:left-[15px] before:top-4 before:w-0.5 before:bg-[#80C4EA]">
-    <span aria-hidden="true" className={'relative flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ' + (['Rendez-vous pris', 'Fait'].includes(saved?.status) ? 'bg-emerald-600 text-white' : 'bg-[#E8F4FB] text-[#173B65]')}>6</span>
+    <span aria-hidden="true" className={'relative flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ' + (['Rendez-vous pris', 'Fait'].includes(saved?.status) ? 'bg-emerald-600 text-white' : 'bg-[#E8F4FB] text-[#173B65]')}>{number}</span>
     <div className="min-w-0 flex-1 rounded-xl border border-border p-3">
       <h3 className="text-sm font-semibold text-text-strong">Déclaration de valeur ou CIMEA</h3>
       {!saved && !error && <p role="status" className="mt-2 text-sm text-text-muted">Chargement du suivi…</p>}

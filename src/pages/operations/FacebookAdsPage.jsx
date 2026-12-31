@@ -20,7 +20,7 @@ import AssignModal from '../../components/facebookAds/AssignModal.jsx';
 import ActivityForm from '../../components/facebookAds/ActivityForm.jsx';
 import LeadFields from '../../components/facebookAds/LeadFields.jsx';
 import FilterSelect from '../../components/facebookAds/FilterSelect.jsx';
-import { NO_STATUS, filterLeads, lastActivityAt, waitingForInvoice } from '../../lib/crmFilters.js';
+import { NO_STATUS, filterLeads, matchesAssigned, lastActivityAt, waitingForInvoice } from '../../lib/crmFilters.js';
 import { fetchBookings, fetchPaiements, fetchStudentsForMatching, updateBooking } from '../../lib/airtable.js';
 import { indexStudents, findExistingStudent, bookingsForLead, mainBooking, bookingStage } from '../../lib/facebookAdsMatching.js';
 import { formatBookingWhen, isInPerson } from '../../lib/bookings/mode.js';
@@ -532,9 +532,7 @@ export default function FacebookAdsPage() {
     const { bookings: found } = matchOf(lead);
     return found.length ? [[lead.id, { stage: bookingStage(mainBooking(found), Date.now()), at: mainBooking(found).dateTime || '' }]] : [];
   })), [leads, matchOf, minute]); // eslint-disable-line react-hooks/exhaustive-deps
-  const stageCount = id => [...stages.values()].filter(item => item.stage === id).length;
   const quickStage = BOOKING_STAGES.find(([id]) => id === quick);
-  const lateCount = [...recalls.values()].filter(item => item.late).length;
   // My tasks, each with my students and my goals; opening one shows the CRM table with these students only.
   const myTasks = useMemo(() => myCampaigns.map(campaign => agentTask(campaign, { id: user?.id, name: user?.displayName }, callLeads, { booked: bookedIds, now: tunisNow(), nowMs: Date.now() })),
     [myCampaigns, callLeads, user, bookedIds, minute]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -542,21 +540,20 @@ export default function FacebookAdsPage() {
   const myLeads = useMemo(() => leads.filter(lead => commercial || (user?.id && lead.assignedToId === user.id)), [leads, user, commercial]);
   const mine = (mineOnly || commercial) && !task;
   const scope = task ? task.leads : mine ? myLeads : leads;
-  const scopeSources = task || mine ? countSources(scope) : sources;
-  const bySource = useMemo(() => sourceFilter === 'all' ? scope : scope.filter(lead => lead.source === sourceFilter), [scope, sourceFilter]);
+  const scopeSources = task || mine || assignedFilter !== 'all' ? countSources(scope.filter(lead => matchesAssigned(lead, assignedFilter))) : sources;
+  // Every filter except the status: all the numbers of the page are counted on these leads.
+  const base = useMemo(() => filterLeads(scope, { source: sourceFilter, assigned: assignedFilter, query, qualification: qualificationFilter, booked: bookedFilter, converted: convertedFilter, activity: activityRange }, flags),
+    [scope, sourceFilter, assignedFilter, query, qualificationFilter, bookedFilter, convertedFilter, activityRange, flags]);
   const statusTabs = useMemo(() => {
-    const leads = bySource;
-    const count = id => leads.filter(lead => shownStatus(lead) === (id === NO_STATUS ? '' : id)).length;
-    return [{ id: 'all', label: 'Tous', count: leads.length },
+    const count = id => base.filter(lead => shownStatus(lead) === (id === NO_STATUS ? '' : id)).length;
+    return [{ id: 'all', label: 'Tous', count: base.length },
       ...CRM_STATUSES.map(id => ({ id, label: id, count: count(id) })),
       { id: NO_STATUS, label: 'Sans statut', count: count(NO_STATUS) }];
-  }, [bySource, flags]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [base, flags]); // eslint-disable-line react-hooks/exhaustive-deps
   // "À facturer": booked, qualified and interested leads without an invoice yet.
   const waitingIds = useMemo(() => waitingForInvoice(leads, flags, invoiceBlocked), [leads, flags, matchOf, students, bookingsLoaded, studentsLoaded]); // eslint-disable-line react-hooks/exhaustive-deps
-  const tabLeads = useMemo(() => bySource.filter(lead => statusTab === 'all' || shownStatus(lead) === (statusTab === NO_STATUS ? '' : statusTab)), [bySource, statusTab, flags]); // eslint-disable-line react-hooks/exhaustive-deps
   const matching = useMemo(() => {
-    const assignedOk = lead => assignedFilter === 'all' || (assignedFilter === 'none' ? !lead.assignedToId : lead.assignedToId === assignedFilter);
-    const rows = filterLeads(tabLeads.filter(assignedOk), { query, qualification: qualificationFilter, booked: bookedFilter, converted: convertedFilter, activity: activityRange }, flags);
+    const rows = base.filter(lead => statusTab === 'all' || shownStatus(lead) === (statusTab === NO_STATUS ? '' : statusTab));
     // In a task, `rows` already starts with the students to call, in call order.
     if (sortBy === 'created' && task) rows.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
     // Most recent activity first; leads never contacted go last, newest added first.
@@ -565,10 +562,10 @@ export default function FacebookAdsPage() {
     // Coming bookings: the next one first; the others: the latest first.
     if (sortBy === 'booking') rows.sort((a, b) => (stages.get(b.id)?.at || '').localeCompare(stages.get(a.id)?.at || '') * (quick === 'upcoming' ? -1 : 1));
     return rows;
-  }, [tabLeads, task, flags, recalls, stages, quick, query, bookedFilter, convertedFilter, sortBy, activityRange, assignedFilter, qualificationFilter]);
+  }, [base, statusTab, task, flags, recalls, stages, quick, sortBy]); // eslint-disable-line react-hooks/exhaustive-deps
   const filtered = !quick ? matching : matching.filter(lead => (quickStage ? stages.get(lead.id)?.stage === quick : (quick === 'recall' ? recalls : waitingIds).has(lead.id)));
-  // The buttons on top count what the list below can show: every lead, or mine.
-  const inList = useMemo(() => new Set((mineOnly ? myLeads : leads).map(lead => lead.id)), [mineOnly, myLeads, leads]);
+  // The buttons on top count what they open: the filtered leads. From a task they leave it, and open every lead.
+  const inList = useMemo(() => new Set((task ? leads : base).map(lead => lead.id)), [task, leads, base]);
   const listRecalls = [...recalls].filter(([id]) => inList.has(id)), listLate = listRecalls.filter(([, item]) => item.late).length;
   const listWaiting = [...waitingIds].filter(id => inList.has(id)).length;
   const listStage = id => [...stages].filter(([lead, item]) => item.stage === id && inList.has(lead)).length;
@@ -586,24 +583,30 @@ export default function FacebookAdsPage() {
   const quickOn = id => quick === id && view === 'leads';
   const toggleQuick = id => {
     const next = quickOn(id) ? '' : id;
-    // Start from every lead, so that no other filter hides one that is waiting.
+    // The filters stay: the button counted with them. Only the status goes, it is not part of that count.
     if (openTaskId) openTask('');
-    else if (next) clearFilters();
+    else if (next) { setStatusTab('all'); setSelected(new Set()); }
     setQuick(next); setSortBy(next === 'recall' ? 'recall' : BOOKING_STAGES.some(([stage]) => stage === next) ? 'booking' : 'created');
     setNotice(''); setView('leads');
   };
+  const filtering = !!query.trim() || [sourceFilter, qualificationFilter, bookedFilter, convertedFilter, assignedFilter, activityRange].some(value => value !== 'all');
+  // The report covers the person chosen in "Assigné à", or the whole CRM.
+  const reportPerson = task || mine ? 'all' : assignedFilter;
+  const reportLeads = useMemo(() => leads.filter(lead => matchesAssigned(lead, reportPerson)), [leads, reportPerson]);
+  const reportCount = found => reportLeads.filter(found).length;
   // For the day report: each booking and invoice of a CRM lead once, and what is left to do (a click shows these leads).
-  const reportBookings = useMemo(() => !showReport ? [] : [...new Map(leads.flatMap(lead => matchOf(lead).bookings.map(booking => [booking.id, { booking, lead }]))).values()], [showReport, leads, matchOf]);
+  const reportBookings = useMemo(() => !showReport ? [] : [...new Map(reportLeads.flatMap(lead => matchOf(lead).bookings.map(booking => [booking.id, { booking, lead }]))).values()], [showReport, reportLeads, matchOf]);
   const reportInvoices = useMemo(() => !showReport || !paymentsLoaded ? null
-    : [...new Map(leads.flatMap(lead => (paymentsByStudent.get(studentIdOf(lead)) || []).map(payment => [payment.id, { payment, lead }]))).values()], [showReport, paymentsLoaded, leads, paymentsByStudent, students]); // eslint-disable-line react-hooks/exhaustive-deps
-  const showOnly = apply => { setShowReport(false); if (openTaskId) openTask(''); else clearFilters(); setMineOnly(false); setSortBy('created'); setNotice(''); setView('leads'); apply(); };
+    : [...new Map(reportLeads.flatMap(lead => (paymentsByStudent.get(studentIdOf(lead)) || []).map(payment => [payment.id, { payment, lead }]))).values()], [showReport, paymentsLoaded, reportLeads, paymentsByStudent, students]); // eslint-disable-line react-hooks/exhaustive-deps
+  const showOnly = apply => { setShowReport(false); if (openTaskId) openTask(''); else clearFilters(); setAssignedFilter(reportPerson); setMineOnly(false); setSortBy('created'); setNotice(''); setView('leads'); apply(); };
   const showQuick = id => showOnly(() => { setQuick(id); setSortBy(id === 'recall' ? 'recall' : id === 'past' ? 'booking' : 'created'); });
-  const neverContacted = leads.filter(lead => !lastActivityAt(lead)).length;
+  const neverContacted = reportCount(lead => !lastActivityAt(lead)), lateCount = reportCount(lead => recalls.get(lead.id)?.late);
+  const recallCount = reportCount(lead => recalls.has(lead.id)), pastCount = reportCount(lead => stages.get(lead.id)?.stage === 'past'), waitingCount = reportCount(lead => waitingIds.has(lead.id));
   const reportTodo = [
-    { key: 'recall', label: lateCount ? `${recalls.size > 1 ? 'rappels' : 'rappel'}, dont ${lateCount} en retard` : recalls.size > 1 ? 'rappels à faire' : 'rappel à faire', count: recalls.size, onSelect: () => showQuick('recall') },
-    { key: 'past', label: stageCount('past') > 1 ? 'réunions passées, résultat à noter' : 'réunion passée, résultat à noter', count: stageCount('past'), onSelect: () => showQuick('past') },
+    { key: 'recall', label: lateCount ? `${recallCount > 1 ? 'rappels' : 'rappel'}, dont ${lateCount} en retard` : recallCount > 1 ? 'rappels à faire' : 'rappel à faire', count: recallCount, onSelect: () => showQuick('recall') },
+    { key: 'past', label: pastCount > 1 ? 'réunions passées, résultat à noter' : 'réunion passée, résultat à noter', count: pastCount, onSelect: () => showQuick('past') },
     { key: 'new', label: neverContacted > 1 ? 'leads jamais contactés' : 'lead jamais contacté', count: neverContacted, onSelect: () => showOnly(() => setActivityRange('none')) },
-    { key: 'invoice', label: waitingIds.size > 1 ? 'leads à facturer' : 'lead à facturer', count: waitingIds.size, onSelect: () => showQuick('invoice') },
+    { key: 'invoice', label: waitingCount > 1 ? 'leads à facturer' : 'lead à facturer', count: waitingCount, onSelect: () => showQuick('invoice') },
   ];
   // Booked and converted among the leads listed below, filters included.
   const listed = useMemo(() => ({
@@ -686,7 +689,7 @@ export default function FacebookAdsPage() {
           className={`px-3.5 py-3 text-left transition focus-visible:relative focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand ${open ? style.open : 'bg-surface text-text-strong hover:bg-canvas'}`}>
           <span className={`flex items-center gap-2 text-sm ${open ? 'font-semibold' : 'font-medium'}`}><span className={`h-2.5 w-2.5 rounded-[3px] ${style.dot}`} aria-hidden="true" />{tab.label}</span>
           <span className="mt-1 flex items-baseline gap-2"><b className="text-2xl font-semibold leading-tight text-[#06284A]">{tab.count}</b>
-            {tab.id !== 'all' && <span className="text-xs font-normal text-text-muted">{share(tab.count, bySource.length)} %</span>}</span>
+            {tab.id !== 'all' && <span className="text-xs font-normal text-text-muted">{share(tab.count, base.length)} %</span>}</span>
         </button>;
       })}
     </div>
@@ -720,6 +723,7 @@ export default function FacebookAdsPage() {
       <FilterSelect label="Trier" value={sortBy} onChange={setSortBy}>
         {task && <option value="queue">Tri : à appeler d’abord</option>}{(quick === 'recall' || sortBy === 'recall') && <option value="recall">Tri : date de rappel</option>}{(quickStage || sortBy === 'booking') && <option value="booking">Tri : date du booking</option>}<option value="created">Tri : ajout récent</option><option value="activity">Tri : activité récente</option>
       </FilterSelect>
+      {filtering && <button type="button" className="min-h-11 px-2 text-sm font-medium text-brand underline-offset-2 hover:underline" onClick={() => { clearFilters(); setSortBy(task ? 'queue' : 'created'); }}>Effacer les filtres</button>}
     </div>
     <ErrorMessage>{error}</ErrorMessage>
     {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
@@ -739,7 +743,7 @@ export default function FacebookAdsPage() {
       <button type="button" className={buttonClass} disabled={assigning} onClick={() => assignSelected(null)}>Ne plus assigner</button>
       <button type="button" className={`${buttonClass} ml-auto`} onClick={() => setSelected(new Set())}>Désélectionner</button>
     </div>}
-    {!loading && !filtered.length ? <p className="rounded-xl border border-border bg-surface p-8 text-center text-text-muted">{task && !scope.length ? 'Aucun étudiant de cette task ne vous est encore attribué. L’admin peut en ajouter dans l’onglet Tasks.' : !leads.length && !commercial ? 'Aucun lead pour l’instant.' : mine && !myLeads.length ? 'Aucun lead ne vous est assigné pour l’instant.' : quick === 'recall' && !listRecalls.length ? 'Aucun rappel à faire.' : quickStage && !listStage(quick) ? `Aucun booking ${quickStage[2]}.` : quick === 'invoice' && !listWaiting ? 'Aucun lead à facturer : il faut être booké, qualifié et intéressé.' : query.trim() || qualificationFilter !== 'all' || bookedFilter !== 'all' || convertedFilter !== 'all' || activityRange !== 'all' ? 'Aucun lead ne correspond à la recherche ou aux filtres.' : 'Aucun lead dans cet onglet.'}</p> :
+    {!loading && !filtered.length ? <p className="rounded-xl border border-border bg-surface p-8 text-center text-text-muted">{task && !scope.length ? 'Aucun étudiant de cette task ne vous est encore attribué. L’admin peut en ajouter dans l’onglet Tasks.' : !leads.length && !commercial ? 'Aucun lead pour l’instant.' : mine && !myLeads.length ? 'Aucun lead ne vous est assigné pour l’instant.' : quick === 'recall' && !listRecalls.length && !filtering ? 'Aucun rappel à faire.' : quickStage && !listStage(quick) && !filtering ? `Aucun booking ${quickStage[2]}.` : quick === 'invoice' && !listWaiting && !filtering ? 'Aucun lead à facturer : il faut être booké, qualifié et intéressé.' : filtering ? 'Aucun lead ne correspond à la recherche ou aux filtres.' : 'Aucun lead dans cet onglet.'}</p> :
       <div className="overflow-x-auto rounded-xl border border-border bg-surface">
         <table className="w-full min-w-[1020px] text-left text-sm">
           <thead className="bg-surface text-sm text-text-strong"><tr>
@@ -780,7 +784,7 @@ export default function FacebookAdsPage() {
     {giving && <AssignModal lead={giving} name={label(giving)} currentUserId={user?.id} api={smartProspectionApi} onClose={() => setGiving(null)}
       task={campaigns.find(campaign => campaign.id === giving.campaignId)} counts={new Map(assignees.map(([id]) => [id, leads.filter(lead => lead.assignedToId === id).length]))}
       onSaved={(fields, person) => { changes += 1; setLeads(previous => previous.map(item => (item.id === giving.id ? { ...item, ...fields } : item))); setGiving(null); setNotice(person ? `${label(giving)} est assigné à ${person.displayName}.` : `${label(giving)} n’est plus assigné.`); }} />}
-    {showReport && <DayReport leads={leads} bookings={reportBookings} invoices={reportInvoices} loading={loading} todo={reportTodo}
+    {showReport && <DayReport leads={reportLeads} person={reportPerson === 'all' ? '' : reportPerson === 'none' ? 'leads non assignés' : `leads assignés à ${assignees.find(([id]) => id === reportPerson)?.[1] || 'cette personne'}`} bookings={reportBookings} invoices={reportInvoices} loading={loading} todo={reportTodo}
       onOpenLead={lead => { setShowReport(false); openHistory(lead); }} onClose={() => setShowReport(false)} />}
     {viewedLead && <Modal title="Historique" subtitle={`${label(viewedLead)} · ${viewedLead.phone}`} onClose={() => setViewingHistory(null)}>
       {canWrite && <div className="mb-5">{addingActivity

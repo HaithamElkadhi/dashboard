@@ -3,7 +3,7 @@ import { useAuth } from '../../contexts/AuthContext.jsx';
 import { TEST_TYPES } from '../../lib/preparationTest.js';
 
 const control = 'min-h-11 w-full rounded-lg border border-border-strong bg-white px-3 py-2 text-sm outline-none focus:border-navy disabled:opacity-50';
-export default function PreparationTest({ studentId, onUpdated }) {
+export default function PreparationTest({ number, studentId, onUpdated }) {
   const { canWrite } = useAuth();
   const [saved, setSaved] = useState(null);
   const [form, setForm] = useState({ type: '', done: false, note: '' });
@@ -42,7 +42,7 @@ export default function PreparationTest({ studentId, onUpdated }) {
     finally { setBusy(false); }
   }
   return <div className="relative flex items-start gap-3 before:absolute before:bottom-[-12px] before:left-[15px] before:top-4 before:w-0.5 before:bg-[#80C4EA]">
-    <span aria-hidden="true" className={'relative flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ' + (saved?.done && saved.type !== 'Cacher' ? 'bg-emerald-600 text-white' : 'bg-[#E8F4FB] text-[#173B65]')}>5</span>
+    <span aria-hidden="true" className={'relative flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ' + (saved?.done && saved.type !== 'Cacher' ? 'bg-emerald-600 text-white' : 'bg-[#E8F4FB] text-[#173B65]')}>{number}</span>
     <div className="min-w-0 flex-1 rounded-xl border border-border p-3">
       <h3 className="text-sm font-semibold text-text-strong">{saved?.type && saved.type !== 'Cacher' ? saved.type : 'Test de langue ou d’admission'}</h3>
       {saved?.type === 'Cacher' && <p className="mt-1 text-sm text-text-muted">Étape masquée dans le portail étudiant.</p>}

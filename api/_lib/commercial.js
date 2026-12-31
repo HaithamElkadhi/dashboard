@@ -1,8 +1,9 @@
-// "Commercial" access: this person only reaches the CRM leads given to them, the student files, emails, bookings and invoices of these leads,
+// "Commercial" access: this person only reaches the candidates given to them in Admission, the CRM leads given to them, the student files, emails, bookings and invoices of these leads,
 // and the bookings and commissions given to them. Everything is
 // checked here, on the server: hiding a button in the browser protects nothing.
 import { authError } from './auth.js';
-import { BASE_ID, TABLES, PF, BK, FIN, DUE_STATUS } from '../../src/lib/config.js';
+import { ACC, BASE_ID, TABLES, PF, BK, FIN, DUE_STATUS } from '../../src/lib/config.js';
+import { accountQueries } from '../../src/lib/preparationIdentity.js';
 import { OF } from '../../src/lib/orientationItaly/orientationMapping.js';
 import { FACEBOOK_ADS_BASE, FACEBOOK_ADS_TABLE, facebookLeadFromRecord, isStudentLead } from '../../src/lib/facebookAds.js';
 import { bookingsForLead, phoneMatchKey } from '../../src/lib/facebookAdsMatching.js';
@@ -82,6 +83,25 @@ async function scopeWhere(user, env, allowed, message) {
 }
 const NOT_YOURS = 'Cette fiche n’est pas celle d’un de vos leads.';
 export const requireOwnStudent = (user, env, id) => scopeWhere(user, env, scope => scope.mine.has(id), NOT_YOURS);
+
+// ── Admission ──
+/** The admission file of this student is given to this person (Admission → Assigner un conseiller). */
+export const followsAdmission = (record, user) => !!user.id && record?.fields?.[PF.counsellorId] === user.id;
+const readStudent = (id, env) => airtableJson(`${AIRTABLE}/${BASE_ID}/${TABLES.prospects}/${id}?returnFieldsByFieldId=true`, env.AIRTABLE_API_KEY);
+/** Read in Airtable each time: a file taken back is closed at once. */
+export async function requireOwnAdmission(user, env, id) {
+  const record = await readStudent(id, env);
+  if (!followsAdmission(record, user)) throw authError(403, 'Ce dossier d’admission ne vous est pas assigné.');
+  return record;
+}
+/** For the admission routes: nothing to check for the rest of the team. */
+export const checkAdmissionAccess = async (user, env, id) => { if (user.isCommercial) await requireOwnAdmission(user, env, id); };
+/** The file of one of their leads, or of a candidate given to them. */
+export async function requireFollowedStudent(user, env, id) {
+  const record = await readStudent(id, env);
+  if (!followsAdmission(record, user)) await requireOwnStudent(user, env, id);
+  return record;
+}
 /** Typed addresses: never the one of somebody else's lead or client. */
 export const refuseOthersEmails = (user, env, emails) => scopeWhere(user, env, scope => !emails.some(email => scope.otherEmails.has(emailKey(email))), 'Cette adresse est celle d’un lead ou d’un client suivi par quelqu’un d’autre.');
 
@@ -123,12 +143,18 @@ const WRITABLE = {
   [TABLES.bookings]: new Set(Object.values(BK).filter(id => id !== BK.assignedTo && id !== BK.assignedToId)),
   [TABLES.paiements]: new Set([FIN.prospects, FIN.amount, FIN.currency, FIN.status, FIN.purpose, FIN.purposeComment, FIN.dueDate]),
 };
-function writtenFields(table, body) {
+// On a candidate given to them, also the follow-up and the personal details. Never the counsellor, the situation or its dates.
+const ADMISSION_FILE = new Set([...WRITABLE[TABLES.prospects], ...['admissionStatus', 'approvedUniversity', 'scholarshipStatus', 'visaStatus', 'visaAppointmentDate',
+  'universitalyValidation', 'scholarshipFolder', 'scholarshipType', 'scholarshipSubmissionDate', 'scholarshipPayment', 'scholarshipDDL', 'regionAuthority',
+  'gender', 'cityOfBirth', 'fullAddress', 'secondaryEmail', 'applicationEmail', 'photo'].map(key => PF[key])]);
+for (const key of ['situation', 'dateLead', 'dateProspect']) ADMISSION_FILE.delete(PF[key]);
+const NEW_ACCOUNT = new Set([ACC.mailUser, ACC.label, ACC.prospectLink, ACC.link, ACC.password, ACC.delegation]);
+function writtenFields(table, body, writable = WRITABLE[table]) {
   let input = body;
   if (typeof body === 'string') { try { input = JSON.parse(body); } catch { input = null; } }
   const fields = input?.fields;
   if (!fields || typeof fields !== 'object' || Array.isArray(fields) || input.records) throw authError(400, 'Modification invalide.');
-  if (Object.keys(fields).some(id => !WRITABLE[table].has(id))) throw authError(403, 'Votre accès ne permet pas de modifier cette information.');
+  if (Object.keys(fields).some(id => !writable.has(id))) throw authError(403, 'Votre accès ne permet pas de modifier cette information.');
   return fields;
 }
 const onlySituation = (fields, allowed) => fields[PF.situation] === undefined || (list(fields[PF.situation]).length === 1 && allowed.includes(list(fields[PF.situation])[0]));
@@ -151,8 +177,8 @@ export async function commercialProxy({ method, path, content, query, body }, us
 
   if (content) {
     const [base, id, field] = parts;
-    if (base !== BASE_ID || field !== PF.orientationReport) refuse();
-    await requireOwnStudent(user, env, id);
+    if (base !== BASE_ID || ![PF.orientationReport, PF.photo].includes(field)) refuse();
+    await (field === PF.photo ? requireOwnAdmission : requireFollowedStudent)(user, env, id);
     return airtableJson(`${CONTENT}/${path}`, token, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) });
   }
   if (parts[0] === 'meta') {
@@ -166,11 +192,18 @@ export async function commercialProxy({ method, path, content, query, body }, us
   if (method === 'GET') {
     // The old website leads are not part of the CRM: the person picker just shows none.
     if (table === TABLES.leads && !id) return { records: [] };
-    if (table === TABLES.prospects && id) {
-      await requireOwnStudent(user, env, id);
-      return airtableJson(`${AIRTABLE}/${BASE_ID}/${table}/${id}?returnFieldsByFieldId=true`, token);
-    }
+    if (table === TABLES.prospects && id) return requireFollowedStudent(user, env, id);
     if (id) refuse();
+    // Accounts of one candidate given to them, without the passwords. The formula of the browser is not used.
+    if (table === TABLES.accounts) {
+      const student = query.get('student') || '';
+      if (!/^rec[A-Za-z0-9]+$/.test(student)) refuse();
+      const record = await requireOwnAdmission(user, env, student), records = [];
+      for (const params of accountQueries([record])) records.push(...(await airtableJson(`${AIRTABLE}/${BASE_ID}/${table}?${params}`, token)).records);
+      const shown = [ACC.prospectLink, ACC.label, ACC.mailUser];
+      return { records: records.filter(account => list(account.fields?.[ACC.prospectLink]).includes(student))
+        .map(account => ({ id: account.id, fields: Object.fromEntries(shown.filter(field => account.fields[field] !== undefined).map(field => [field, field === ACC.prospectLink ? [student] : account.fields[field]])) })) };
+    }
     if (table === TABLES.bookings) {
       const [scope, records] = await Promise.all([commercialScope(user, env), listAll(BASE_ID, table, Object.values(BK), token)]);
       return { records: records.flatMap(record => (ownBooking(record.fields || {}, scope) ? [record] : isUpcoming(record) ? [takenSlot(record)] : [])) };
@@ -178,6 +211,18 @@ export async function commercialProxy({ method, path, content, query, body }, us
     if (table === TABLES.paiements) {
       const [scope, records] = await Promise.all([commercialScope(user, env), listAll(BASE_ID, table, Object.values(FIN).filter(field => !HIDDEN_PAYMENT.includes(field)), token)]);
       return { records: records.filter(record => earns(record, user.id) || list(record.fields?.[FIN.prospects]).some(student => scope.mine.has(student))).map(record => shownPayment(record, user.id)) };
+    }
+    // Admission: the candidates given to them, and nobody else, whatever the browser asked.
+    if (table === TABLES.prospects && query.get('scope') === 'admission') {
+      const records = []; let offset;
+      do {
+        const params = new URLSearchParams({ pageSize: '100', returnFieldsByFieldId: 'true', filterByFormula: `{${PF.counsellorId}}='${user.id}'` });
+        for (const field of new Set([...query.getAll('fields[]'), PF.counsellorId])) params.append('fields[]', field);
+        if (offset) params.set('offset', offset);
+        const page = await airtableJson(`${AIRTABLE}/${BASE_ID}/${table}?${params}`, token);
+        records.push(...page.records); offset = page.offset;
+      } while (offset);
+      return { records: records.filter(record => followsAdmission(record, user)) };
     }
     if (table === TABLES.prospects) {
       const { mine } = await commercialScope(user, env);
@@ -195,13 +240,23 @@ export async function commercialProxy({ method, path, content, query, body }, us
     return refuse();
   }
 
+  if (table === TABLES.accounts) {
+    if (method !== 'POST' || id) refuse();
+    const fields = writtenFields(table, body, NEW_ACCOUNT), people = list(fields[ACC.prospectLink]);
+    if (people.length !== 1) throw authError(400, 'Choisissez un candidat.');
+    await requireOwnAdmission(user, env, people[0]);
+    return send(`${AIRTABLE}/${BASE_ID}/${table}`, method, fields);
+  }
   if (!WRITABLE[table] || !['POST', 'PATCH'].includes(method) || (method === 'POST') !== !id) refuse();
-  const fields = writtenFields(table, body);
+  const follows = table === TABLES.prospects && id && followsAdmission(await readStudent(id, env), user);
+  // Passing one of their leads to Prospect keeps the rules of the CRM.
+  const admission = follows && !Object.hasOwn((typeof body === 'string' ? {} : body)?.fields || {}, PF.situation);
+  const fields = writtenFields(table, body, admission ? ADMISSION_FILE : undefined);
   const target = `${AIRTABLE}/${BASE_ID}/${table}${id ? `/${id}` : ''}`;
   try {
     if (table === TABLES.prospects) {
       if (method === 'POST') await checkNewStudent(fields, user, env);
-      else {
+      else if (!admission) {
         const { mine } = await requireOwnStudent(user, env, id);
         const stage = situations(mine.get(id));
         if (!onlySituation(fields, ['Prospect']) || (fields[PF.situation] !== undefined && stage.some(item => !['Lead', 'Prospect'].includes(item)))) throw authError(403, 'Votre accès permet seulement de passer un lead en Prospect.');

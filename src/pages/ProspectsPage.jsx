@@ -10,12 +10,18 @@ import ClientFicheModal from '../components/prospects/ClientFicheModal.jsx';
 import ContactLogModal from '../components/prospects/ContactLogModal.jsx';
 import WhatsAppModal from '../components/prospects/WhatsAppModal.jsx';
 import FavoriteCoursesModal from '../components/prospects/FavoriteCoursesModal.jsx';
-import { candidateAdmission, candidateAdmissionColors } from '../lib/candidateStatuses.js';
+import ApplicationsModal from '../components/applications/ApplicationsModal.jsx';
+import AssignCounsellorModal from '../components/prospects/AssignCounsellorModal.jsx';
+import AdmissionStatusTabs from '../components/prospects/AdmissionStatusTabs.jsx';
+import { NO_ADMISSION, admissionStatusCounts, candidateAdmission, candidateAdmissionColors, counsellorOptions, matchesAdmissionStatus, matchesCounsellor } from '../lib/candidateStatuses.js';
+import { matchesMissingSteps, preparationStages } from '../lib/preparationCohort.js';
 import PreparationModal from '../components/prospects/PreparationModal.jsx';
 import PreCandidaturesModal from '../components/prospects/PreCandidaturesModal.jsx';
+import { studentFolderUrl } from '../lib/documentFolders.js';
 import SituationFilter from '../components/prospects/SituationFilter.jsx';
 import Toast from '../components/Toast.jsx';
 import { normalizeIntake, updateInterestLevel } from '../lib/airtable.js';
+import { useAuth } from '../contexts/AuthContext.jsx';
 import { fetchCrmSources } from '../lib/studentSource.js';
 import { isStudentLead } from '../lib/facebookAds.js';
 import { ErrorState } from '../components/states.jsx';
@@ -47,7 +53,6 @@ const NO_INTAKE = '__none__';
 const ADMISSION_TAB = 'Candidate';
 const CANDIDATURE_TWO_TAB = 'Candidature 2';
 const DEFAULT_CANDIDATE_INTAKE = '2027/2028';
-const NO_ADMISSION = '__none__';
 
 // Only "Lead": neither Prospect nor further, nor Lost.
 const isLeadOnly = (p) => p.situations.length > 0 && isStudentLead(p);
@@ -94,9 +99,12 @@ function MoneyKPICard({ label, eur, tnd, loading }) {
   );
 }
 
-export default function ProspectsPage() {
+/** `admissionOnly`: the Admission page — the Candidate tab alone, with one button per admission status on top. */
+export default function ProspectsPage({ admissionOnly = false }) {
+  const { user } = useAuth();
+  const commercial = !!user?.isCommercial; // sees only the candidates given to them
   const { prospects: everyone, schema, status, error, lastUpdated, activityWarnings, refresh, update, remove, patchLocal } =
-    useDashboardData();
+    useDashboardData({ admission: admissionOnly, ownFilesOnly: commercial });
   usePageRefreshRegistration({ lastUpdated, refresh, loading: status === 'loading' });
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -104,12 +112,13 @@ export default function ProspectsPage() {
   const view = useLocation().state?.studentsView || {};
   const refreshedOpenId = useRef(null);
   // Active situation tab — 'all' shows everyone; otherwise filter by that situation.
-  const [activeTab, setActiveTab] = useState(view.activeTab || 'all');
+  const [activeTab, setActiveTab] = useState(admissionOnly ? ADMISSION_TAB : view.activeTab || 'all');
   const [lostReasonFilter, setLostReasonFilter] = useState(view.lostReasonFilter || '');
   const [favoritesFor, setFavoritesFor] = useState(null);
+  const [applicationsFor, setApplicationsFor] = useState(null);
   const [favoriteCounts, setFavoriteCounts] = useState(null);
   const [favoriteCountsError, setFavoriteCountsError] = useState(false);
-  const [preparationSummary, setPreparationSummary] = useState({ students: new Map(), error: false });
+  const [preparationSummary, setPreparationSummary] = useState({ students: new Map(), error: false, loaded: false });
   const isLostTab = activeTab === LAST_SITUATION_TAB;
   const [ficheFor, setFicheFor] = useState(null);
   const [contactFor, setContactFor] = useState(null);
@@ -117,12 +126,17 @@ export default function ProspectsPage() {
   const [preparationFor, setPreparationFor] = useState(null);
   const [candidatureFor, setCandidatureFor] = useState(null);
   const [generalIntake, setGeneralIntake] = useState(view.generalIntake || 'all');
-  const [candidateIntake, setCandidateIntake] = useState(view.candidateIntake || DEFAULT_CANDIDATE_INTAKE);
+  const [candidateIntake, setCandidateIntake] = useState(view.candidateIntake || (commercial ? 'all' : DEFAULT_CANDIDATE_INTAKE));
   const [studyFilters, setStudyFilters] = useState(view.studyFilters || {});
   const isCandidateView = activeTab === ADMISSION_TAB || activeTab === CANDIDATURE_TWO_TAB;
   const intakeFilter = isCandidateView ? candidateIntake : generalIntake;
   const setIntakeFilter = isCandidateView ? setCandidateIntake : setGeneralIntake;
   const [admissionFilter, setAdmissionFilter] = useState(view.admissionFilter || 'all');
+  // Admission page only: the counsellor who follows the file.
+  const [counsellorFilter, setCounsellorFilter] = useState(view.counsellorFilter || 'all');
+  // Admission page only: preparation steps still to do (empty = all students).
+  const [missingFilter, setMissingFilter] = useState(view.missingFilter || []);
+  const [assignFor, setAssignFor] = useState(null);
   // Tous tab only: combine several situations (empty = all).
   const [situationFilter, setSituationFilter] = useState(view.situationFilter || []);
   const isProposalTab = PROPOSAL_TABS.includes(activeTab);
@@ -142,9 +156,18 @@ export default function ProspectsPage() {
     return everyone.filter((p) => !hidden.has(p.id));
   }, [everyone, inCrm]);
   const [query, setQuery] = useState(view.query || '');
+  // Keeps the filters on this history entry, so that coming back finds them again.
+  const rememberView = () => {
+    const studentsView = { activeTab, lostReasonFilter, generalIntake, candidateIntake, studyFilters, admissionFilter, counsellorFilter, missingFilter, situationFilter, query };
+    navigate(admissionOnly ? '/admission' : '/prospects', { replace: true, state: { studentsView } });
+    return studentsView;
+  };
+  const openFolder = (prospect, folder) => {
+    const studentsView = rememberView();
+    navigate(studentFolderUrl(prospect.id, { folder, from: admissionOnly ? 'admission' : 'students' }), { state: { studentsView } });
+  };
   const openProposal = (prospect) => {
-    const studentsView = { activeTab, lostReasonFilter, generalIntake, candidateIntake, studyFilters, admissionFilter, situationFilter, query };
-    navigate('/prospects', { replace: true, state: { studentsView } });
+    rememberView();
     navigate(`/operations/proposal-italy?prospect=${encodeURIComponent(prospect.id)}`, { state: { from: 'Students' } });
   };
   const [editing, setEditing] = useState(null);
@@ -364,17 +387,17 @@ export default function ProspectsPage() {
         if (!response.ok) throw new Error('Preparation unavailable');
         const result = await response.json();
         if (!controller.signal.aborted) {
-          setPreparationSummary({ students: new Map(result.students.map(student => [student.id, student])), error: false });
+          setPreparationSummary({ students: new Map(result.students.map(student => [student.id, student])), error: false, loaded: true });
         }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setPreparationSummary({ students: new Map(), error: true });
+        if (!controller.signal.aborted) setPreparationSummary({ students: new Map(), error: true, loaded: true });
       });
     return () => controller.abort();
   }, [activeTab, lastUpdated, preparationFor, status]);
 
   useEffect(() => {
-    if (activeTab !== ADMISSION_TAB || status !== 'ready') return;
+    if (activeTab !== ADMISSION_TAB || admissionOnly || status !== 'ready') return;
     const controller = new AbortController();
     fetch('/api/courses?favoriteCounts=1', { signal: controller.signal, cache: 'no-store' })
       .then(async response => {
@@ -392,7 +415,7 @@ export default function ProspectsPage() {
         }
       });
     return () => controller.abort();
-  }, [activeTab, lastUpdated, status]);
+  }, [activeTab, admissionOnly, lastUpdated, status]);
 
   // Use the same admission statuses for the Candidate table and its filter.
   const admissionOptions = useMemo(() => {
@@ -427,9 +450,32 @@ export default function ProspectsPage() {
 
   // Keep active tab valid if situations change after a refresh.
   useEffect(() => {
-    if (activeTab === 'all') return;
+    if (admissionOnly || activeTab === 'all') return;
     if (!situationTabs.some((t) => t.id === activeTab)) setActiveTab('all');
-  }, [activeTab, situationTabs]);
+  }, [admissionOnly, activeTab, situationTabs]);
+
+  // Admission page: candidates of the chosen year and study project, counted by the filters.
+  const admissionScope = useMemo(() => admissionOnly ? prospects.filter((p) => {
+    const intakes = p.intakes || [];
+    return inTab(p, ADMISSION_TAB)
+      && (intakeFilter === 'all' || (intakeFilter === NO_INTAKE ? !intakes.length : intakes.includes(intakeFilter)))
+      && Object.entries(studyFilters).every(([key, value]) => !value || p[key]?.includes(value));
+  }) : [], [admissionOnly, prospects, intakeFilter, studyFilters]);
+  const admissionCounts = useMemo(() => admissionStatusCounts(admissionScope.filter((p) => matchesCounsellor(p, counsellorFilter)
+    && matchesMissingSteps(preparationSummary.students.get(p.id)?.preparationMissing, missingFilter))), [admissionScope, counsellorFilter, preparationSummary.students, missingFilter]);
+  // Each step with the number of students who still have to do it, among those of the other filters.
+  const stepOptions = useMemo(() => {
+    const scope = admissionScope.filter((p) => matchesCounsellor(p, counsellorFilter) && matchesAdmissionStatus(p.admissionStatus, admissionFilter));
+    return preparationStages.map(({ key, label }) => ({ id: key, label,
+      count: scope.filter((p) => preparationSummary.students.get(p.id)?.preparationMissing?.includes(key)).length }));
+  }, [admissionScope, counsellorFilter, admissionFilter, preparationSummary.students]);
+  const counsellors = useMemo(() => {
+    const options = counsellorOptions(admissionScope);
+    if (counsellorFilter === 'all' || options.some((o) => o.id === counsellorFilter)) return options;
+    // Keep the chosen counsellor listed even without a file in this year.
+    const known = counsellorOptions(prospects).find((o) => o.id === counsellorFilter);
+    return [...options, { id: counsellorFilter, label: known?.label || 'Conseiller', count: 0 }];
+  }, [admissionScope, prospects, counsellorFilter]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -450,13 +496,10 @@ export default function ProspectsPage() {
         if (!matchesIntake) return false;
       }
       if (activeTab === ADMISSION_TAB && admissionFilter !== 'all') {
-        const statuses = candidateAdmission(p.admissionStatus);
-        const matchesAdmission =
-          admissionFilter === NO_ADMISSION
-            ? statuses.length === 0
-            : statuses.includes(admissionFilter);
-        if (!matchesAdmission) return false;
+        if (!matchesAdmissionStatus(p.admissionStatus, admissionFilter)) return false;
       }
+      if (admissionOnly && !matchesCounsellor(p, counsellorFilter)) return false;
+      if (admissionOnly && !matchesMissingSteps(preparationSummary.students.get(p.id)?.preparationMissing, missingFilter)) return false;
       if (!q) return true;
       return (
         p.fullName.toLowerCase().includes(q) ||
@@ -464,7 +507,7 @@ export default function ProspectsPage() {
         (qPhone.length >= 3 && [p.phone, p.whatsappNumber].some((phone) => stripPhone(phone).includes(qPhone)))
       );
     }));
-  }, [prospects, activeTab, isLostTab, lostReasonFilter, situationFilter, intakeFilter, admissionFilter, query, isCandidateView, studyFilters]);
+  }, [prospects, activeTab, isLostTab, lostReasonFilter, situationFilter, intakeFilter, admissionFilter, query, isCandidateView, studyFilters, admissionOnly, counsellorFilter, preparationSummary.students, missingFilter]);
 
   const candidateRows = useMemo(() => activeTab === ADMISSION_TAB
     ? filtered.map(prospect => {
@@ -473,6 +516,8 @@ export default function ProspectsPage() {
           ...prospect,
           admissionFolder: summary?.admissionFolder,
           preparationPercent: summary?.preparationPercent,
+          preparationDone: summary?.preparationDone,
+          preparationTotal: summary?.preparationTotal,
           favoriteCount: favoriteCounts ? favoriteCounts[prospect.id] ?? 0 : null,
         };
       })
@@ -501,6 +546,9 @@ export default function ProspectsPage() {
   return (
     <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6">
       <div>
+        {admissionOnly ? (
+          <AdmissionStatusTabs counts={admissionCounts} value={admissionFilter} onChange={setAdmissionFilter} loading={kpiLoading} />
+        ) : (
         <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
           <KPICard label="Total Clients" value={kpis.total} loading={kpiLoading} />
           <KPICard label="Admis" value={kpis.admis} loading={kpiLoading} />
@@ -517,8 +565,10 @@ export default function ProspectsPage() {
             loading={kpiLoading}
           />
         </div>
+        )}
 
         <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          {!admissionOnly && (
           <div className="max-w-full overflow-x-auto scroll-thin">
             <div className="inline-flex min-w-min gap-1 rounded-xl border border-border bg-surface p-1">
               <button
@@ -570,6 +620,7 @@ export default function ProspectsPage() {
               })}
             </div>
           </div>
+          )}
 
           <div className="relative w-full max-w-sm shrink-0">
             <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-muted">
@@ -585,7 +636,7 @@ export default function ProspectsPage() {
           </div>
         </div>
 
-        {inCrm.length > 0 && (
+        {!admissionOnly && inCrm.length > 0 && (
           <p className="mt-2 text-sm text-text-muted">
             Les leads sont suivis dans le <Link to="/operations/crm" className="font-medium text-brand underline">CRM</Link> ({inCrm.length}). Ils arrivent ici dès la première facture.
           </p>
@@ -619,7 +670,32 @@ export default function ProspectsPage() {
               ))}
             </select>
           </label>
-          {activeTab === ADMISSION_TAB && (
+          {admissionOnly && !commercial && (
+            <label
+              className={`inline-flex items-center gap-2 rounded-xl border bg-surface py-1 pl-3 pr-1 text-sm transition ${
+                counsellorFilter === 'all' ? 'border-border' : 'border-brand'
+              }`}
+            >
+              <span className="whitespace-nowrap text-text-muted">Conseiller</span>
+              <select
+                value={counsellorFilter}
+                onChange={(e) => setCounsellorFilter(e.target.value)}
+                className="cursor-pointer rounded-lg bg-transparent py-1.5 pr-1 text-sm font-medium text-text-strong outline-none"
+              >
+                <option value="all">Tous</option>
+                {counsellors.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label} ({opt.count})
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {admissionOnly && (
+            <SituationFilter title="Étape non faite" hint="Candidats à qui il manque au moins une des étapes cochées." width="w-80"
+              options={stepOptions} value={missingFilter} onChange={setMissingFilter} />
+          )}
+          {activeTab === ADMISSION_TAB && !admissionOnly && (
             <label
               className={`inline-flex items-center gap-2 rounded-xl border bg-surface py-1 pl-3 pr-1 text-sm transition ${
                 admissionFilter === 'all' ? 'border-border' : 'border-brand'
@@ -667,13 +743,15 @@ export default function ProspectsPage() {
               {choices.map(choice => <option key={choice}>{choice}</option>)}
             </select>
           ))}
-          {(intakeFilter !== 'all' || admissionFilter !== 'all' || lostReasonFilter || situationFilter.length > 0 || (isCandidateView && Object.values(studyFilters).some(Boolean))) && (
+          {(intakeFilter !== 'all' || admissionFilter !== 'all' || counsellorFilter !== 'all' || missingFilter.length > 0 || lostReasonFilter || situationFilter.length > 0 || (isCandidateView && Object.values(studyFilters).some(Boolean))) && (
             <button
               type="button"
               onClick={() => {
                 setIntakeFilter('all');
                 setStudyFilters({});
                 setAdmissionFilter('all');
+                setCounsellorFilter('all');
+                setMissingFilter([]);
                 setLostReasonFilter('');
                 setSituationFilter([]);
               }}
@@ -695,7 +773,7 @@ export default function ProspectsPage() {
                 ? 'Aucune donnée chargée'
                 : loading
                   ? 'Chargement…'
-                  : `${filtered.length} client${filtered.length > 1 ? 's' : ''}`}
+                  : `${filtered.length} ${admissionOnly ? 'candidat' : 'client'}${filtered.length > 1 ? 's' : ''}`}
             </span>
           </div>
           {activityWarnings.length > 0 && <p role="alert" className="mb-3 text-xs text-amber-800">{activityWarnings.join(" ")}</p>}
@@ -723,7 +801,8 @@ export default function ProspectsPage() {
           ) : (
             <ProspectsTable
               rows={candidateRows}
-              loading={loading}
+              emptyText={commercial && !prospects.some((p) => inTab(p, ADMISSION_TAB)) ? 'Aucun candidat ne vous est assigné pour l’instant. Un admin peut vous en assigner un.' : undefined}
+              loading={loading || (missingFilter.length > 0 && !preparationSummary.loaded)}
               showSituation={activeTab === 'all'}
               showLostDetails={isLostTab}
               proposalMode={isProposalTab}
@@ -737,20 +816,25 @@ export default function ProspectsPage() {
                 universitaly: schema?.universitaly?.colors,
               }}
               actions={{
+                onAssign: admissionOnly && !commercial ? setAssignFor : undefined,
                 onFiche: setFicheFor,
                 onEdit: setEditing,
-                onContact: setContactFor,
+                onContact: admissionOnly ? undefined : setContactFor,
+                onHistory: admissionOnly ? setContactFor : undefined,
                 onWhatsApp: setWhatsappFor,
                 onProposal: openProposal,
+                onDossier: (prospect) => openFolder(prospect),
+                onAdmissionFolder: (prospect) => openFolder(prospect, 'Academic'),
                 onFavorites: setFavoritesFor,
+                onApplications: setApplicationsFor,
                 onCandidature: setCandidatureFor,
                 onPreparation: setPreparationFor,
                 onBourse: setBourseEditing,
-                onDelete: handleDelete,
+                onDelete: commercial ? undefined : handleDelete,
               }}
               onStudyProject={(prospect, input) => update(prospect.id, input)}
               onInterest={handleInterestChange}
-              candidateView={activeTab === ADMISSION_TAB ? 'overview' : activeTab === CANDIDATURE_TWO_TAB ? 'followup' : undefined}
+              candidateView={admissionOnly ? 'admission' : activeTab === ADMISSION_TAB ? 'overview' : activeTab === CANDIDATURE_TWO_TAB ? 'followup' : undefined}
               onIntakeChange={handleIntakeChange}
               onDateChange={handleDateChange}
               intakeYears={intakeYears}
@@ -762,11 +846,26 @@ export default function ProspectsPage() {
       {preparationFor && (
         <PreparationModal prospect={preparationFor} onClose={() => setPreparationFor(null)} />
       )}
+      {applicationsFor && (
+        <ApplicationsModal key={applicationsFor.id} prospect={applicationsFor} onClose={() => setApplicationsFor(null)}
+          onCount={(nbrApplications) => patchLocal(applicationsFor.id, { nbrApplications })} />
+      )}
       {favoritesFor && (
         <FavoriteCoursesModal key={favoritesFor.id} prospect={favoritesFor} onClose={() => setFavoritesFor(null)} />
       )}
       {candidatureFor && (
         <PreCandidaturesModal key={candidatureFor.id} prospect={candidatureFor} onClose={() => setCandidatureFor(null)} />
+      )}
+
+      {assignFor && (
+        <AssignCounsellorModal
+          prospect={assignFor}
+          onClose={() => setAssignFor(null)}
+          onSubmit={async (counsellorId) => {
+            const saved = await update(assignFor.id, { counsellorId });
+            showToast(saved.counsellor ? `Dossier assigné à ${saved.counsellor}` : 'Dossier sans conseiller');
+          }}
+        />
       )}
 
       {whatsappFor && (
@@ -782,6 +881,7 @@ export default function ProspectsPage() {
 
       {contactFor && (
         <ContactLogModal
+          title={admissionOnly ? 'Historique des échanges' : undefined}
           prospect={everyone.find(p => p.id === contactFor.id) || contactFor}
           onClose={() => setContactFor(null)}
           onSaved={(id, saved) => {

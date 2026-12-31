@@ -50,6 +50,12 @@ test('the picker filters like the CRM', () => {
     [['a', 'b'], ['b'], ['a'], ['b'], ['b'], ['a'], ['a'], ['b']]);
 });
 
+test('the CRM numbers follow "Assigné à", with the other filters', () => {
+  const leads = [lead('a', 'FB01', { assignedToId: 'u1' }), lead('b', 'FB02', { assignedToId: 'u1' }), lead('c', 'FB01', { assignedToId: 'u2' }), lead('d', 'FB01', { assignedToId: '' })];
+  const ids = filters => filterLeads(leads, filters, new Map()).map(item => item.id);
+  assert.deepEqual([ids({}).length, ids({ assigned: 'u1' }), ids({ assigned: 'u1', source: 'FB01' }), ids({ assigned: 'none' })], [4, ['a', 'b'], ['a'], ['d']]);
+});
+
 test('status shown follows the saved status and the dates', () => {
   assert.equal(taskStatus(task(), today), 'running');
   assert.equal(taskStatus(task({ start: '2026-12-30' }), today), 'planned');

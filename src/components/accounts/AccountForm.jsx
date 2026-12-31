@@ -3,8 +3,8 @@ import { useState } from 'react';
 const inputClass =
   'w-full rounded-xl border border-border bg-surface px-3 py-2.5 text-sm text-text-strong outline-none transition placeholder:text-text-muted focus:border-border-strong';
 
-function emptyForm() {
-  return { mailUser: '', label: '', password: '', link: '', delegation: '' };
+function emptyForm(label = '') {
+  return { mailUser: '', label, password: '', link: '', delegation: '' };
 }
 
 function formFromAccount(account) {
@@ -21,12 +21,13 @@ export default function AccountForm({
   onSubmit,
   onCancel,
   account = null,
+  defaultLabel = '',
   labelChoices = [],
   delegationChoices = [],
 }) {
   const isEdit = !!account;
   const [form, setForm] = useState(() =>
-    isEdit ? formFromAccount(account) : emptyForm()
+    isEdit ? formFromAccount(account) : emptyForm(defaultLabel)
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
@@ -121,7 +122,7 @@ export default function AccountForm({
         >
           {saving ? 'Enregistrement…' : isEdit ? 'Enregistrer' : 'Assigner'}
         </button>
-        {isEdit && onCancel && (
+        {onCancel && (
           <button
             type="button"
             onClick={onCancel}

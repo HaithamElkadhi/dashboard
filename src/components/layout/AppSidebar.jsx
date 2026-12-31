@@ -10,7 +10,7 @@ import './AppSidebar.css';
 
 const SECTIONS = [
   ['Workspace', ['Overview', 'To do', 'Ticketing', 'Notes', 'Information']],
-  ['Students', ['CRM', 'Students', 'Universities', 'Courses', 'Bookings', 'Client Accounts', 'Visa']],
+  ['Students', ['CRM', 'Students', 'Universities', 'Courses', 'Admission', 'Bookings', 'Client Accounts', 'Visa']],
   ['Finance', ['Payments', 'Expenses', 'Performance']],
   ['Operations', ['Operations', 'JEEXPERT Access']],
   ['Human ressources', ['Human ressources']],

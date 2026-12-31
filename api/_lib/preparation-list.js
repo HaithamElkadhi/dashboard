@@ -1,17 +1,18 @@
-import { MEETING_FIELDS } from '../../src/lib/preparationMeeting.js';
 import { requireUser, authError, sendAuthError } from './auth.js';
+import { followsAdmission } from './commercial.js';
 import { BASE_ID, TABLES, PF } from '../../src/lib/config.js';
 import { ADMISSION_REQUIREMENTS_FIELD } from '../../src/lib/admissionRequirements.js';
 import { TEST_FIELDS } from '../../src/lib/preparationTest.js';
 import { DV_FIELDS } from '../../src/lib/preparationDv.js';
-import { DEPOSIT_FIELDS, readPreparationDeposit } from '../../src/lib/preparationDeposit.js';
+import { DEPOSIT_FIELDS } from '../../src/lib/preparationDeposit.js';
+import { FOLDER_STATUS_FIELD, readFolderStatus } from '../../src/lib/admissionFolder.js';
 import { accountQueries, LINKED_ACCOUNTS_FIELD } from '../../src/lib/preparationIdentity.js';
-import { INTAKE_FIELD, MOUSAD9A_FIELD, TRANSLATION_FIELD, NO_YEAR, schoolYears, isCandidate, matchesSchoolYear, preparationStats } from '../../src/lib/preparationCohort.js';
+import { INTAKE_FIELD, MOUSAD9A_FIELD, TRANSLATION_FIELD, NO_YEAR, schoolYears, isCandidate, matchesSchoolYear, missingSteps, preparationStats } from '../../src/lib/preparationCohort.js';
 
 export default async function handler(req, res, env = process.env) {
   res.setHeader('Cache-Control', 'no-store');
   try {
-    await requireUser(req, env);
+    const { user } = await requireUser(req, env, { allowCommercial: true });
     if (req.method !== 'GET') throw authError(405, 'Méthode non autorisée.');
     const params = new URL(req.url, 'http://internal').searchParams;
     const mode = params.get('mode') || 'list';
@@ -26,11 +27,14 @@ export default async function handler(req, res, env = process.env) {
       const pattern = `(^|,)\\s*(${start}|${start.slice(-2)})\\s*[-/–]\\s*(${end}|${end.slice(-2)})\\s*(,|$)`;
       filters.push(`REGEX_MATCH(ARRAYJOIN({${INTAKE_FIELD}}, ','), '${pattern.replaceAll("\\", "\\\\")}')`);
     }
+    // A Commercial: only the candidates given to them, checked again on the answer.
+    if (user.isCommercial) filters.push(`{${PF.counsellorId}}='${user.id}'`);
     const fields = mode === 'years' ? [PF.situation, INTAKE_FIELD] : [
       PF.situation, INTAKE_FIELD, PF.fullName, PF.email, PF.phone, PF.prospectId, LINKED_ACCOUNTS_FIELD,
       ADMISSION_REQUIREMENTS_FIELD, MOUSAD9A_FIELD, TRANSLATION_FIELD, TEST_FIELDS.type, TEST_FIELDS.done,
-      DV_FIELDS.status, DEPOSIT_FIELDS.done, MEETING_FIELDS.done,
+      DV_FIELDS.status, DEPOSIT_FIELDS.done, ...(FOLDER_STATUS_FIELD ? [FOLDER_STATUS_FIELD] : []),
     ];
+    if (user.isCommercial) fields.push(PF.counsellorId);
     const query = new URLSearchParams({ returnFieldsByFieldId: 'true', pageSize: '100', filterByFormula: `AND(${filters.join(',')})` });
     fields.forEach(field => query.append('fields[]', field));
     const records = [];
@@ -42,7 +46,7 @@ export default async function handler(req, res, env = process.env) {
       });
       if (!response.ok) throw authError(503, 'Impossible de charger les candidats.');
       const page = await response.json();
-      records.push(...(page.records || []).filter(record => isCandidate(record.fields || {})));
+      records.push(...(page.records || []).filter(record => isCandidate(record.fields || {}) && (!user.isCommercial || followsAdmission(record, user))));
       offset = page.offset;
       if (offset) await new Promise(resolve => setTimeout(resolve, 225));
     } while (offset);
@@ -76,9 +80,9 @@ export default async function handler(req, res, env = process.env) {
         return {
           id, fullName: fields[PF.fullName] || fields[PF.prospectId] || 'Candidat sans nom',
           email: fields[PF.email] || '', phone: fields[PF.phone] || '', prospectId: fields[PF.prospectId] || '',
-          preparationPercent: stages.some(stage => stage.unknown) ? null : Math.round(done * 100 / total),
-          admissionFolder: readPreparationDeposit(fields).done ? 'Complete'
-            : fields[ADMISSION_REQUIREMENTS_FIELD] ? 'Missing documents' : 'No folder',
+          preparationDone: done, preparationTotal: total, preparationMissing: missingSteps(stages),
+          preparationPercent: Math.round(done * 100 / total),
+          admissionFolder: readFolderStatus(fields).status,
         };
       }).sort((a, b) => a.fullName.localeCompare(b.fullName)),
       stats: preparationStats(filtered, accounts),

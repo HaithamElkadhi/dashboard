@@ -5,7 +5,7 @@
 
 import { sendProposalEmail } from './_lib/sendEmail.js';
 import { requireUser, checkOrigin, sendAuthError } from './_lib/auth.js';
-import { requireOwnStudent } from './_lib/commercial.js';
+import { requireFollowedStudent } from './_lib/commercial.js';
 import { BASE_ID, PF, TABLES } from '../src/lib/config.js';
 import { EMAIL_HISTORY_TABLE } from '../src/lib/contactActivity.js';
 
@@ -32,7 +32,7 @@ export default async function handler(req, res, env = process.env) {
   let options = req.body?.plainText === true ? { plainText: true } : undefined;
   if (req.body?.orientationReport) {
     if (user.isCommercial) {
-      try { await requireOwnStudent(user, env, req.body.orientationReport.studentId); } catch (error) { return sendAuthError(res, error); }
+      try { await requireFollowedStudent(user, env, req.body.orientationReport.studentId); } catch (error) { return sendAuthError(res, error); }
     }
     const storedFiles = await storedReport(req.body.orientationReport, env).catch(() => null);
     if (!storedFiles) return res.status(404).json({ error: 'Le PDF est introuvable dans Airtable. L’email n’est pas parti.' });

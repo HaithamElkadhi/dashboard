@@ -1,4 +1,5 @@
 import { requireUser, checkOrigin, authError, sendAuthError } from './auth.js';
+import { checkAdmissionAccess } from './commercial.js';
 import { BASE_ID, TABLES, PF } from '../../src/lib/config.js';
 import { APPLICATION_TABLE, APPLICATION_LINK, APPLICATION_FIELDS as F, APPLICATION_LANGUAGES, APPLICATION_STATUSES, normalizeApplication, sameApplication } from '../../src/lib/applications.js';
 
@@ -10,7 +11,7 @@ export default async function handler(req, res, env = process.env) {
   res.setHeader('Cache-Control', 'no-store');
   if (!['GET', 'POST', 'PATCH'].includes(req.method)) return res.status(405).json({ error: 'Method not allowed.' });
   try {
-    const { user } = await requireUser(req, env);
+    const { user } = await requireUser(req, env, { allowCommercial: true });
     if (req.method !== 'GET') checkOrigin(req, env);
     if (!env.AIRTABLE_API_KEY) throw authError(503, 'Airtable is not configured.');
     const request = (path, method = 'GET', body) => {
@@ -29,6 +30,7 @@ export default async function handler(req, res, env = process.env) {
     const studentId = req.method !== 'GET' ? req.body?.studentId : new URL(req.url, 'http://internal').searchParams.get('studentId');
     if ((studentId && !validId(studentId)) || (req.method !== 'GET' && !validId(studentId))) throw authError(400, 'Select a valid prospect.');
     if (editing && (!validId(req.body?.applicationId) || typeof req.body?.expected !== 'object' || !req.body.expected)) throw authError(400, 'Select a valid application with its original information.');
+    if (studentId) await checkAdmissionAccess(user, env, studentId);
     const metadata = await request(`meta/bases/${BASE_ID}/tables`);
     const table = metadata.tables?.find(table => table.id === APPLICATION_TABLE);
     if (!table?.fields?.some(field => field.id === F.submittedBy)) throw authError(503, 'Application schema is incomplete.');

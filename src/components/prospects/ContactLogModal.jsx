@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import Modal from '../Modal.jsx';
+import { useAuth } from '../../contexts/AuthContext.jsx';
 import { addContactLog, fetchProspectLogs, parseContactHistory } from '../../lib/airtable.js';
 import { SaveIcon } from '../icons.jsx';
 
@@ -27,7 +28,8 @@ function formatLogDateTime(iso) {
   return `${d.toLocaleDateString('fr-FR')} ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
 }
 
-export default function ContactLogModal({ prospect, onClose, onSaved }) {
+export default function ContactLogModal({ prospect, onClose, onSaved, title = 'Dernier contact' }) {
+  const { user } = useAuth();
   const [date, setDate] = useState(todayISO);
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
@@ -36,6 +38,7 @@ export default function ContactLogModal({ prospect, onClose, onSaved }) {
   const [logsError, setLogsError] = useState('');
 
   useEffect(() => {
+    if (user?.isCommercial) { setLogs([]); return undefined; } // the team's log is closed to them
     let cancelled = false;
     fetchProspectLogs(prospect.id)
       .then((l) => !cancelled && setLogs(l))
@@ -47,7 +50,7 @@ export default function ContactLogModal({ prospect, onClose, onSaved }) {
     return () => {
       cancelled = true;
     };
-  }, [prospect.id]);
+  }, [prospect.id, user?.isCommercial]);
 
   // Contacts (date only) + situation changes (date & time), newest first.
   const timeline = useMemo(() => {
@@ -79,7 +82,7 @@ export default function ContactLogModal({ prospect, onClose, onSaved }) {
 
   return (
     <Modal
-      title={`Dernier contact — ${prospect.fullName || 'Prospect'}`}
+      title={`${title} — ${prospect.fullName || 'Prospect'}`}
       subtitle="Chaque contact ajoute une ligne à l'historique, rien n'est écrasé."
       onClose={onClose}
       footer={

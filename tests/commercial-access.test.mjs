@@ -11,7 +11,6 @@ import logout from '../api/auth/logout.js';
 import users from '../api/admin/users.js';
 import ticketing from '../api/ticketing.js';
 import studentDocuments from '../api/student-documents.js';
-import studentContact from '../api/student-contact.js';
 import contactActivity from '../api/contact-activity.js';
 import { operationHandlers } from '../api/operations.js';
 import { BASE_ID, EXPENSES_BASE_ID, TABLES, PF, BK, FIN } from '../src/lib/config.js';
@@ -96,10 +95,11 @@ test('Commercial writes in the CRM but is never an admin', () => {
 test('every other route is closed to a Commercial, reading included', async () => {
   const writes = mock();
   // Information: read only for them, see information.test.mjs.
-  const open = ['facebook-ads', 'smart-prospection', 'mailing', 'information'];
+  // Admission routes: only for the candidates given to them, see commercial-admission.test.mjs.
+  const open = ['facebook-ads', 'smart-prospection', 'mailing', 'information', 'applications', 'courses', 'preparation-list', 'pre-candidatures', 'admission-documents', 'documents-workspace'];
   const closed = [...Object.entries(operationHandlers).filter(([name]) => !open.includes(name)).map(([name, handler]) => [handler, `/api/${name}`]),
-    [users, '/api/admin/users'], [ticketing, '/api/ticketing'], [studentDocuments, `/api/student-documents?studentId=${id('SMine')}`], [studentContact, '/api/student-contact'], [contactActivity, '/api/contact-activity']];
-  assert.ok(closed.length > 20);
+    [users, '/api/admin/users'], [ticketing, '/api/ticketing'], [studentDocuments, `/api/student-documents?studentId=${id('SMine')}`], [contactActivity, '/api/contact-activity']];
+  assert.ok(closed.length > 15);
   // Together, so that they share one session check.
   await Promise.all(closed.flatMap(([handler, url]) => ['GET', 'POST'].map(async method => {
     const { code } = await call(handler, method, url);
@@ -314,8 +314,8 @@ test('an admin or an Editor keeps the whole proxy', async () => {
 });
 
 test('pages open to a Commercial', () => {
-  for (const path of ['/operations/crm', '/bookings', '/finance', '/operations/proposal-italy', '/operations', '/operations/mailing', '/finance/paiements/rec1/document']) assert.equal(commercialPath(path), true);
-  for (const path of ['/', '/prospects', '/finance/x', '/bookings/x', '/operations/documents', '/operations/visa-checker', '/operations/orientation-italy', '/admin/users', '/finance/paiements/rec1/document/x']) assert.equal(commercialPath(path), false);
+  for (const path of ['/operations/crm', '/bookings', '/finance', '/operations/proposal-italy', '/operations', '/operations/mailing', '/admission', '/operations/documents', '/finance/paiements/rec1/document']) assert.equal(commercialPath(path), true);
+  for (const path of ['/', '/prospects', '/finance/x', '/bookings/x', '/accounts', '/operations/preparation', '/operations/application', '/operations/visa-checker', '/operations/orientation-italy', '/admin/users', '/finance/paiements/rec1/document/x']) assert.equal(commercialPath(path), false);
 });
 
 test('Operations: a Commercial finds Mailing and nothing else', () => {

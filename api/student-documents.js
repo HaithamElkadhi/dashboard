@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { requireUser, checkOrigin, authError, sendAuthError, airtable, USERS_TABLE } from './_lib/auth.js';
+import { checkAdmissionAccess } from './_lib/commercial.js';
 import { safeAttachmentUrl } from './_lib/education.js';
 import { BASE_ID, TABLES } from '../src/lib/config.js';
 import { VISA_DOCUMENT_TABLE, VISA_REVIEW_TABLE, VISA_VERSIONS_FIELD, DOCUMENT_TABLES, SOURCE_FIELDS, FOLDER_STATUSES, REVIEW_STATUSES, REQUIREMENTS, buildDocumentItems } from '../src/lib/studentDocuments.js';
@@ -13,7 +14,7 @@ export const escapeEmailHtml = value => value.replace(/[&<>"']/g, ch => ({ '&': 
 export default async function handler(req, res, env = process.env) {
   res.setHeader('Cache-Control', 'no-store');
   try {
-    const { user } = await requireUser(req, env);
+    const { user } = await requireUser(req, env, { allowCommercial: true });
     if (!['GET', 'POST'].includes(req.method)) throw authError(405, 'Method not allowed.');
     if (req.method === 'POST') checkOrigin(req, env);
     const params = new URL(req.url, 'http://internal').searchParams;
@@ -21,6 +22,8 @@ export default async function handler(req, res, env = process.env) {
     const studentId = params.get('studentId');
     const reviewTable = source => source === 'Visa' ? VISA_REVIEW_TABLE : DOCUMENT_TABLES.reviews;
     if (!recordId(studentId)) throw authError(400, 'Invalid student.');
+    await checkAdmissionAccess(user, env, studentId);
+    if (user.isCommercial && req.body?.action === 'delete') throw authError(403, 'Votre accès ne permet pas de supprimer un document.');
     const execute = async (path, method = 'GET', body, content = false) => {
       const result = await fetch(`https://${content ? 'content' : 'api'}.airtable.com/v0/${content ? '' : BASE_ID + '/'}${path}`, { method, headers: { Authorization: `Bearer ${env.AIRTABLE_API_KEY}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(20000) });
       if (!result.ok) throw Object.assign(authError(result.status === 404 ? 404 : 503, 'Airtable could not complete this action. Refresh before retrying.'), { upstreamStatus: result.status });

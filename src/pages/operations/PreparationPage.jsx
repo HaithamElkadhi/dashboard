@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { fetchProspectsForSearch } from '../../lib/airtable.js';
-import AdmissionRequirements from '../../components/documents/AdmissionRequirements.jsx';
-import { useAuth } from '../../contexts/AuthContext.jsx';
 import PreparationTimeline from '../../components/prospects/PreparationTimeline.jsx';
 
 const fold = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -26,14 +24,11 @@ async function loadCohort(params, signal) {
 }
 
 export default function PreparationPage() {
-  const { canWrite } = useAuth();
   const [params, setParams] = useSearchParams();
   const candidates = params.get('group') === 'candidate';
   const year = candidates ? params.get('year') || '' : '';
   const studentId = params.get('studentId') || '';
   const scope = candidates ? 'candidate:' + year : 'all';
-  const [requiredFor, setRequiredFor] = useState('');
-  const [timelineRevision, setTimelineRevision] = useState(0);
   const [cohort, setCohort] = useState(null);
   const [years, setYears] = useState(null);
   const [yearsError, setYearsError] = useState('');
@@ -77,7 +72,7 @@ export default function PreparationPage() {
   const student = students.find(item => item.id === studentId);
   const matches = students.filter(item => fold(item.fullName + ' ' + item.email + ' ' + item.phone + ' ' + (item.prospectId || '')).includes(fold(query.trim())));
   function changeFilter(group, selectedYear = '') {
-    setRequiredFor(''); setPicking(false); setQuery('');
+    setPicking(false); setQuery('');
     setParams(group === 'candidate' ? { group, ...(selectedYear ? { year: selectedYear } : {}) } : {});
   }
 
@@ -110,10 +105,10 @@ export default function PreparationPage() {
             <h2 id="preparation-stats" className="text-sm font-semibold text-navy">Progression · {students.length} candidat{students.length > 1 ? 's' : ''}</h2>
             <button type="button" disabled={loading} className="min-h-11 rounded-lg border border-border px-3 text-sm font-medium text-navy disabled:opacity-50" onClick={refresh}>Actualiser</button>
           </div>
-          <dl className="mt-2 grid grid-flow-col auto-cols-[128px] gap-2 overflow-x-auto pb-1 lg:grid-flow-row lg:auto-cols-auto lg:grid-cols-8">
+          <dl className="mt-2 grid grid-flow-col auto-cols-[128px] gap-2 overflow-x-auto pb-1 lg:grid-flow-row lg:auto-cols-auto lg:grid-cols-6">
             {current.stats.map(stat => {
               const colors = colorsForProgress(stat.percent);
-              const labels = { identity: 'Identifiants', meeting: 'Meeting', documents: 'Documents', mousad9a: 'Mousad9a', translation: 'Traduction', test: 'Test', dv: 'DV / CIMEA', deposit: 'Dépôt' };
+              const labels = { identity: 'Identifiants', mousad9a: 'Mousad9a', translation: 'Traduction', test: 'Test', dv: 'DV / CIMEA', deposit: 'Dépôt' };
               return <div key={stat.key} className="min-w-0 rounded-lg border border-border border-l-[3px] px-2 py-2" style={{ backgroundColor: colors.surface, borderLeftColor: colors.accent }}>
                 <dt title={stat.label} className="truncate text-xs font-medium text-navy">{labels[stat.key]}</dt>
                 <dd className="mt-1">
@@ -122,7 +117,6 @@ export default function PreparationPage() {
                     <span className="text-xs font-semibold" style={{ color: colors.accent }}>{stat.total ? stat.percent + '%' : '—'}</span>
                   </div>
                   {stat.hidden > 0 && <span title="Étapes masquées exclues du calcul" className="mt-0.5 block text-[10px] text-slate-600">{stat.hidden} masquée{stat.hidden > 1 ? 's' : ''}</span>}
-                  {stat.unknown > 0 && <span className="mt-0.5 block text-[10px] text-amber-800">{stat.unknown} à vérifier</span>}
                 </dd>
               </div>;
             })}
@@ -154,12 +148,9 @@ export default function PreparationPage() {
         </section>
         {student ? <section aria-labelledby="preparation-student" className="rounded-xl border border-border bg-surface p-5 sm:p-6">
           <h2 id="preparation-student" className="text-xl font-semibold text-navy">Préparation du dossier · {student.fullName}</h2>
-          <div className="mt-5"><PreparationTimeline key={student.id + ':' + timelineRevision} prospect={student} onOpenRequired={() => setRequiredFor(student.id)} onUpdated={refresh} /></div>
+          <div className="mt-5"><PreparationTimeline key={student.id} prospect={student} onUpdated={refresh} /></div>
         </section> : !loading && !error && <p role="status" className="text-sm text-text-muted">{studentId ? 'Ce dossier ne fait pas partie de la sélection.' : 'Sélectionnez un étudiant pour afficher sa timeline de préparation.'}</p>}
       </>}
-      {requiredFor && <AdmissionRequirements key={requiredFor} studentId={requiredFor} open canWrite={canWrite} onClose={() => {
-        setRequiredFor(''); setTimelineRevision(value => value + 1); refresh();
-      }} />}
     </main>
   );
 }

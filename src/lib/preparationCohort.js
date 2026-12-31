@@ -1,7 +1,5 @@
-import { readPreparationMeeting } from './preparationMeeting.js';
 import { PF } from './config.js';
 import { normalizeIntake } from './schoolYears.js';
-import { ADMISSION_REQUIREMENTS_FIELD, readSavedSelection } from './admissionRequirements.js';
 import { readPreparationTest } from './preparationTest.js';
 import { readPreparationDv } from './preparationDv.js';
 import { readPreparationDeposit } from './preparationDeposit.js';
@@ -13,8 +11,6 @@ export const TRANSLATION_FIELD = 'fldc3wGaASfUESuQP';
 export const NO_YEAR = '__none__';
 export const preparationStages = [
   { key: 'identity', label: 'Identifiants' },
-  { key: 'meeting', label: 'Preparation meeting' },
-  { key: 'documents', label: 'Liste des documents' },
   { key: 'mousad9a', label: 'Mousad9a' },
   { key: 'translation', label: 'Traduction' },
   { key: 'test', label: 'Test de langue ou d’admission' },
@@ -37,24 +33,24 @@ export function matchesSchoolYear(fields, year) {
   return year === 'all' || (year === NO_YEAR ? years.length === 0 : years.includes(year));
 }
 
+/** Steps one student still has to do. A hidden test is not to do. */
+export const missingSteps = stages => stages.filter(stage => stage.total && !stage.done).map(stage => stage.key);
+
+/** Students who still have at least one of the chosen steps to do. No choice: everyone. */
+export const matchesMissingSteps = (missing, chosen) => !chosen.length || chosen.some(key => !!missing?.includes(key));
+
 export function preparationStats(records, accountsById) {
-  const stats = preparationStages.map(stage => ({ ...stage, done: 0, total: records.length, hidden: 0, unknown: 0 }));
+  const stats = preparationStages.map(stage => ({ ...stage, done: 0, total: records.length, hidden: 0 }));
   for (const record of records) {
     const { fields } = record;
     if (candidatureEmail(record, accountsById)) stats[0].done++;
-    if (readPreparationMeeting(fields).done) stats[1].done++;
-    if (fields[ADMISSION_REQUIREMENTS_FIELD]) {
-      try {
-        if (readSavedSelection(JSON.parse(fields[ADMISSION_REQUIREMENTS_FIELD])).length) stats[2].done++;
-      } catch { stats[2].unknown++; }
-    }
-    if (fields[MOUSAD9A_FIELD] === true) stats[3].done++;
-    if (fields[TRANSLATION_FIELD] === true) stats[4].done++;
+    if (fields[MOUSAD9A_FIELD] === true) stats[1].done++;
+    if (fields[TRANSLATION_FIELD] === true) stats[2].done++;
     const test = readPreparationTest(fields);
-    if (test.type === 'Cacher') { stats[5].hidden++; stats[5].total--; }
-    else if (test.done && ['IELTS ou équivalent', 'CISIA ou équivalent', 'EF Test'].includes(test.type)) stats[5].done++;
-    if (['Rendez-vous pris', 'Fait'].includes(readPreparationDv(fields).status)) stats[6].done++;
-    if (readPreparationDeposit(fields).done) stats[7].done++;
+    if (test.type === 'Cacher') { stats[3].hidden++; stats[3].total--; }
+    else if (test.done && ['IELTS ou équivalent', 'CISIA ou équivalent', 'EF Test'].includes(test.type)) stats[3].done++;
+    if (['Rendez-vous pris', 'Fait'].includes(readPreparationDv(fields).status)) stats[4].done++;
+    if (readPreparationDeposit(fields).done) stats[5].done++;
   }
   return stats.map(stat => ({ ...stat, percent: stat.total ? Math.round(stat.done * 100 / stat.total) : 0 }));
 }

@@ -8,10 +8,12 @@ import { EmptyState, SkeletonRows } from './states.jsx';
 import { usePagination } from '../hooks/usePagination.js';
 import { chipStyle, dotStyle } from '../lib/colors.js';
 import { formatEUR, formatTND } from '../lib/format.js';
-import { EyeIcon } from './icons.jsx';
+import { EyeIcon, PlusIcon } from './icons.jsx';
 import StudentActionsMenu from './prospects/StudentActionsMenu.jsx';
 import { studentSource } from '../lib/studentSource.js';
 import { contactDate } from '../lib/contactActivity.js';
+import { FOLDER_STATUS_COLORS } from '../lib/admissionFolder.js';
+import { studentFolderUrl } from '../lib/documentFolders.js';
 import { formatShortDate } from '../lib/taskDates.js';
 import { parseContactHistory } from '../lib/airtable.js';
 import { INTEREST_LEVELS } from '../lib/config.js';
@@ -37,6 +39,10 @@ const CANDIDATE_COLUMNS = [
   'Étudiant', 'Projet d’études', 'Dernier contact', 'Appli.', 'Admission', 'Payment Status',
   'Payé', 'Restant', 'Admission Folder', 'Preparation %', 'Favorite Courses', '',
 ];
+// Admission page: the Candidate columns with the counsellor and the preparation steps, without the payments and favourites.
+// The last contact is in its Actions menu ("Historique des échanges").
+const NOT_IN_ADMISSION = ['Dernier contact', 'Payment Status', 'Payé', 'Restant', 'Favorite Courses'];
+const ADMISSION_COLUMNS = CANDIDATE_COLUMNS.flatMap(column => column === 'Étudiant' ? [column, 'Conseiller'] : column === 'Preparation %' ? ['Préparation'] : NOT_IN_ADMISSION.includes(column) ? [] : [column]);
 const CANDIDATURE_TWO_COLUMNS = ['Étudiant', 'Projet d’études', 'Université', 'Scholarship', 'Visa', 'Universitaly Validation', ''];
 
 // Lead / Prospect tabs: only what matters before signing.
@@ -424,7 +430,16 @@ function StudyProjectCell({ prospect, onSave }) {
   </div>;
 }
 
-function candidateCells(p, { candidateView, colors, onContact, onPreparation, onFavorites, onStudyProject }) {
+/** Steps done out of the steps to do, one mark each. */
+function PreparationSteps({ done, total }) {
+  const complete = done === total;
+  return <span className="inline-block space-y-1.5 text-left">
+    <span className={`block whitespace-nowrap text-sm font-semibold tabular-nums ${complete ? 'text-emerald-700' : 'text-text-strong'}`}>{done} / {total} étapes</span>
+    <span aria-hidden="true" className="flex gap-0.5">{Array.from({ length: total }, (_, index) => <span key={index} className={`h-1.5 w-2.5 rounded-full ${index < done ? complete ? 'bg-emerald-500' : 'bg-navy' : 'bg-border'}`} />)}</span>
+  </span>;
+}
+
+function candidateCells(p, { candidateView, colors, onContact, onPreparation, onFavorites, onAdmissionFolder, onApplications, canAdd, onStudyProject }) {
   const project = <StudyProjectCell prospect={p} onSave={onStudyProject} />;
   if (candidateView === 'followup') {
     return [
@@ -436,37 +451,51 @@ function candidateCells(p, { candidateView, colors, onContact, onPreparation, on
     ];
   }
   const payment = candidatePayment(p);
-  const folderColor = {
-    Complete: 'bg-emerald-500',
-    'Missing documents': 'bg-amber-500',
-    'No folder': 'bg-red-500',
-  }[p.admissionFolder];
+  const showPayments = candidateView !== 'admission';
+  const folderColor = FOLDER_STATUS_COLORS[p.admissionFolder];
+  const folder = (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap text-sm">
+      <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${folderColor}`} />
+      {p.admissionFolder}
+    </span>
+  );
   return [
+    ...(candidateView === 'admission' ? [p.counsellorId ? <span className="text-sm font-medium text-text-strong">{p.counsellor || 'Conseiller'}</span> : <span className="text-sm text-text-muted">Non assigné</span>] : []),
     project,
-    <LastContactCell p={p} onClick={onContact} />,
-    p.nbrApplications || 0,
+    ...(candidateView === 'admission' ? [] : [<LastContactCell p={p} onClick={onContact} />]),
+    candidateView === 'admission' ? (
+      <button type="button" onClick={() => onApplications(p)}
+        title={canAdd ? 'Voir ou ajouter une candidature' : 'Voir les candidatures'} aria-label={`Candidatures de ${p.fullName} : ${p.nbrApplications || 0}`}
+        className="inline-flex min-h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border px-2.5 text-sm font-medium text-navy transition hover:bg-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy">
+        {p.nbrApplications || 0}{canAdd && <PlusIcon size={14} />}
+      </button>
+    ) : p.nbrApplications || 0,
     <AdmissionTags values={candidateAdmission(p.admissionStatus)} colorMap={candidateAdmissionColors} />,
-    payment ? (
-      <span className="inline-flex items-center gap-2 whitespace-nowrap text-sm">
-        <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${payment[1]}`} />
-        {payment[0]}
-      </span>
-    ) : <Muted />,
-    <PaymentCell eur={p.pay.eurPaid} tnd={p.pay.tndPaid} />,
-    <PaymentCell eur={p.pay.eurDue} tnd={p.pay.tndDue} />,
-    folderColor ? (
-      <span className="inline-flex items-center gap-2 whitespace-nowrap text-sm">
-        <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${folderColor}`} />
-        {p.admissionFolder}
-      </span>
-    ) : <Muted />,
+    ...(showPayments ? [
+      payment ? (
+        <span className="inline-flex items-center gap-2 whitespace-nowrap text-sm">
+          <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${payment[1]}`} />
+          {payment[0]}
+        </span>
+      ) : <Muted />,
+      <PaymentCell eur={p.pay.eurPaid} tnd={p.pay.tndPaid} />,
+      <PaymentCell eur={p.pay.eurDue} tnd={p.pay.tndDue} />,
+    ] : []),
+    candidateView === 'admission' ? (
+      <a href={studentFolderUrl(p.id, { folder: 'Academic', from: 'admission' })}
+        onClick={(event) => { if (event.ctrlKey || event.metaKey || event.shiftKey) return; event.preventDefault(); onAdmissionFolder(p); }}
+        title="Ouvrir le dossier Admission" aria-label={`Ouvrir le dossier Admission de ${p.fullName}${folderColor ? ` · ${p.admissionFolder}` : ''}`}
+        className="inline-flex min-h-9 items-center rounded text-navy underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy">
+        {folderColor ? folder : <span className="whitespace-nowrap text-sm">Ouvrir</span>}
+      </a>
+    ) : folderColor ? folder : <Muted />,
     p.preparationPercent == null ? <Muted /> : (
       <button type="button" onClick={() => onPreparation(p)} className="whitespace-nowrap text-navy underline"
-        aria-label={`Préparation de ${p.fullName} · ${p.preparationPercent}%`}>
-        {p.preparationPercent}%
+        aria-label={`Préparation de ${p.fullName} · ${candidateView === 'admission' ? `${p.preparationDone} étapes faites sur ${p.preparationTotal}` : `${p.preparationPercent}%`}`}>
+        {candidateView === 'admission' ? <PreparationSteps done={p.preparationDone} total={p.preparationTotal} /> : `${p.preparationPercent}%`}
       </button>
     ),
-    p.favoriteCount == null ? <Muted /> : (
+    ...(candidateView === 'admission' ? [] : [p.favoriteCount == null ? <Muted /> : (
       <span className="inline-flex items-center gap-1 tabular-nums">
         {p.favoriteCount}
         {p.favoriteCount > 0 && (
@@ -477,7 +506,7 @@ function candidateCells(p, { candidateView, colors, onContact, onPreparation, on
           </button>
         )}
       </span>
-    ),
+    )]),
   ];
 }
 
@@ -568,8 +597,8 @@ function ProspectCard({ p, colors, showSituation, showLostDetails, actions, onIn
               ))}
             </>
           )}
-          {candidateView ? candidateCells(p, { candidateView, colors, onContact, onPreparation, onFavorites, onStudyProject: readOnly ? undefined : onStudyProject }).map((cell, index) => {
-            const label = (candidateView === 'followup' ? CANDIDATURE_TWO_COLUMNS : CANDIDATE_COLUMNS)[index + 1];
+          {candidateView ? candidateCells(p, { candidateView, colors, onContact, onPreparation, onFavorites, onAdmissionFolder: actions.onAdmissionFolder, onApplications: actions.onApplications, canAdd: !readOnly, onStudyProject: readOnly ? undefined : onStudyProject }).map((cell, index) => {
+            const label = (candidateView === 'followup' ? CANDIDATURE_TWO_COLUMNS : candidateView === 'admission' ? ADMISSION_COLUMNS : CANDIDATE_COLUMNS)[index + 1];
             return <Field key={label} label={label}>{cell}</Field>;
           }) : <>
             <div className="col-span-2">
@@ -675,7 +704,7 @@ function ProspectRow({ p, colors, showSituation, showLostDetails, actions, onInt
           </td>
         </>
       ) : candidateView ? (
-        candidateCells(p, { candidateView, colors, onContact, onPreparation, onFavorites, onStudyProject: readOnly ? undefined : onStudyProject }).map((cell, index) => (
+        candidateCells(p, { candidateView, colors, onContact, onPreparation, onFavorites, onAdmissionFolder: actions.onAdmissionFolder, onApplications: actions.onApplications, canAdd: !readOnly, onStudyProject: readOnly ? undefined : onStudyProject }).map((cell, index) => (
           <td key={index} className="px-4 py-3">{cell}</td>
         ))
       ) : showSituation ? (
@@ -770,6 +799,7 @@ export default function ProspectsTable({
   proposalMode = false,
   showSource = false,
   crmSources,
+  emptyText,
 }) {
   const palette = {
     situation: colors?.situation || EMPTY,
@@ -781,6 +811,7 @@ export default function ProspectsTable({
 
   const baseColumns = candidateView === 'followup' ? CANDIDATURE_TWO_COLUMNS
     : candidateView === 'overview' ? CANDIDATE_COLUMNS
+    : candidateView === 'admission' ? ADMISSION_COLUMNS
     : proposalMode ? PROPOSAL_COLUMNS : showSituation ? ALL_TAB_COLUMNS : BASE_COLUMNS;
   const columns = showLostDetails ? [baseColumns[0], 'Motif et note Lost', ...baseColumns.slice(1)]
     : showSource ? ['Source et date d’ajout', ...baseColumns] : baseColumns;
@@ -817,7 +848,7 @@ export default function ProspectsTable({
             ) : rows.length === 0 ? (
               <tr>
                 <td colSpan={columns.length}>
-                  <EmptyState />
+                  <EmptyState message={emptyText} />
                 </td>
               </tr>
             ) : (
@@ -850,7 +881,7 @@ export default function ProspectsTable({
         {loading ? (
           <SkeletonCards count={6} />
         ) : rows.length === 0 ? (
-          <EmptyState />
+          <EmptyState message={emptyText} />
         ) : (
           visible.map((p) => (
             <ProspectCard

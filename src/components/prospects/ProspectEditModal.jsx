@@ -55,7 +55,8 @@ function ChipPicker({ choices, value, onToggle }) {
 }
 
 export default function ProspectEditModal({ prospect, choices, onClose, onSubmit }) {
-  const { readOnly } = useAuth();
+  const { readOnly, user } = useAuth();
+  const limited = !!user?.isCommercial; // the situation and its dates are changed by the team
   const wasLost = prospect.situations?.includes('Lost');
   const [form, setForm] = useState(() => ({
     name: prospect.firstName || '',
@@ -143,7 +144,7 @@ export default function ProspectEditModal({ prospect, choices, onClose, onSubmit
         ...([...form.intakes].sort().join('|') !== initialIntakes
           ? { intendedIntake: form.intakes.map((y) => intakeOptions.get(y) || y) }
           : {}),
-        ...Object.fromEntries(STAGE_DATES.map((d) => [d.key, form[d.key] || null])),
+        ...(limited ? {} : Object.fromEntries(STAGE_DATES.map((d) => [d.key, form[d.key] || null]))),
       });
       onClose();
     } catch (err) {
@@ -198,13 +199,13 @@ export default function ProspectEditModal({ prospect, choices, onClose, onSubmit
           </Field>
         </div>
 
-        <Field label="Situation">
+        {!limited && <Field label="Situation">
           <ChipPicker
             choices={situationChoices}
             value={form.situations}
             onToggle={toggleIn('situations')}
           />
-        </Field>
+        </Field>}
 
         {isLost && (
           <div className="space-y-3">
@@ -305,7 +306,7 @@ export default function ProspectEditModal({ prospect, choices, onClose, onSubmit
           <ChipPicker choices={intakeYears} value={form.intakes} onToggle={toggleIn('intakes')} />
         </Field>
 
-        <div>
+        {!limited && <div>
           <p className="text-sm font-medium text-text-strong">Dates d’étape</p>
           <p className="mb-2 text-xs text-text-muted">
             1ʳᵉ fois que la personne a atteint chaque étape — utilisées pour les objectifs.
@@ -318,7 +319,7 @@ export default function ProspectEditModal({ prospect, choices, onClose, onSubmit
               </label>
             ))}
           </div>
-        </div>
+        </div>}
 
         {error && (
           <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">

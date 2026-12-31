@@ -53,6 +53,10 @@ export const PF = {
   scholarshipDDL: 'fldrXRWcTK3Dve4mu',
   regionAuthority: 'fld7692flEhPFJzz8',
   paiementsLink: 'fldStoAPufN0Ux4JF',
+  // Counsellor of the admission file: a Users record ID and the name, filled in by the server.
+  // Created by scripts/setup-admission-counsellor.mjs.
+  counsellorId: 'fldX5Z5IDPaqp1tNu',
+  counsellor: 'fldULjQLyirV25siI',
   email: 'fldWBOtlmuPIXdsep',
   // First time the person reached the stage — written once, never overwritten
   dateLead: 'fldr3x29CNkzEXKBa', // date — "📅 Date Lead"

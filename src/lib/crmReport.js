@@ -104,8 +104,8 @@ export function compareLabel({ day, isToday, previousDay }) {
   return isToday ? `${name} à la même heure` : name;
 }
 /** Plain text for WhatsApp: numbers and the team only, no student name. */
-export function reportText(report) {
+export function reportText(report, person = '') {
   const { agents } = report;
-  return [`*Rapport CRM – ${dayName(report.day)}*`, '', ...daySentences(report),
+  return [`*Rapport CRM – ${dayName(report.day)}*`, ...(person ? [`Seulement les ${person}`] : []), '', ...daySentences(report),
     ...(agents.length ? ['', '*Équipe*', ...agents.map(agent => `• ${agent.name} : ${plural(agent.calls, 'appel')}, ${plural(agent.reached, 'joint')}, ${plural(agent.interested, 'intéressé')}`)] : [])].join('\n');
 }

@@ -140,7 +140,7 @@ export default function ActionsMenu({ label: menuLabel, groups, text = 'Actions'
           style={position || { top: 0, left: 0, visibility: 'hidden' }}
           className="fixed z-50 w-60 divide-y divide-border overflow-y-auto rounded-xl border border-border bg-surface shadow-xl scroll-thin"
         >
-          {groups.map((group) => (
+          {groups.filter((group) => group.length).map((group) => (
             <div key={group[0].key} role="group" className="p-1.5">{group.map(renderItem)}</div>
           ))}
         </div>,

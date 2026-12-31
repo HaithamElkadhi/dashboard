@@ -1,6 +1,7 @@
 import { BASE_ID, PF, TABLES } from '../../src/lib/config.js';
 import { courseEmail, courseRecordId, maxEmailCourses, readCourse } from '../../src/lib/courses.js';
 import { isMailEmail } from '../../src/lib/mailing.js';
+import { checkAdmissionAccess } from './commercial.js';
 import { authError, checkOrigin, requireUser, sendAuthError } from './auth.js';
 import { sendProposalEmail } from './sendEmail.js';
 
@@ -86,17 +87,20 @@ export default async function handler(req, res, env = process.env) {
   res.setHeader('Cache-Control', 'no-store');
   if (!['GET', 'POST'].includes(req.method)) return res.status(405).json({ error: 'Méthode non autorisée.' });
   try {
-    const { user } = await requireUser(req, env);
+    const { user } = await requireUser(req, env, { allowCommercial: true });
     if (req.method === 'GET') {
       const params = new URL(req.url, 'http://internal').searchParams;
+      if (params.has('favoritesFor') && courseRecordId.test(params.get('favoritesFor'))) await checkAdmissionAccess(user, env, params.get('favoritesFor'));
       if (params.has('favoritesFor')) return res.json({ favorites: await loadFavorites(params.get('favoritesFor'), env) });
       if (params.get('favoriteCounts') === '1') {
+        if (user.isCommercial) throw authError(403, 'Votre accès ne permet pas cette action.');
         const grouped = await loadSavedCourseIds(env);
         return res.json({ counts: Object.fromEntries([...grouped].map(([id, ids]) => [id, ids.size])) });
       }
       return res.json({ courses: (await loadCatalog()).rows });
     }
     checkOrigin(req, env);
+    if (user.isCommercial) throw authError(403, 'Votre accès ne permet pas cette action.');
 
     const { courseIds, studentId, email, requestId } = req.body ?? {};
     if (!Array.isArray(courseIds) || !courseIds.length || courseIds.length > maxEmailCourses

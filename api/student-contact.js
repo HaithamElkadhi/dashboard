@@ -1,4 +1,5 @@
 import { requireUser, checkOrigin, authError, sendAuthError } from './_lib/auth.js';
+import { checkAdmissionAccess } from './_lib/commercial.js';
 import { BASE_ID, TABLES, PF } from '../src/lib/config.js';
 
 const pending = new Map();
@@ -7,7 +8,7 @@ export default async function handler(req, res, env = process.env) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed.' });
   try {
     checkOrigin(req, env);
-    await requireUser(req, env, { allowViewContactAppend: true });
+    const { user } = await requireUser(req, env, { allowViewContactAppend: true, allowCommercial: true });
     const body = req.body || {};
     if (Object.keys(body).some(key => !['recordId', 'date', 'reason', 'expectedHistory'].includes(key))) throw authError(400, 'Only a new contact may be submitted.');
     const { recordId, date, reason, expectedHistory } = body;
@@ -15,6 +16,7 @@ export default async function handler(req, res, env = process.env) {
     if (!/^rec[A-Za-z0-9]+$/.test(recordId || '') || !/^\d{4}-\d{2}-\d{2}$/.test(date || '') || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date || date > today) throw authError(400, 'Invalid student or contact date.');
     if (typeof reason !== 'string' || !reason.trim() || reason.length > 5000 || typeof expectedHistory !== 'string' || expectedHistory.length > 100000) throw authError(400, 'A contact reason and current history are required.');
     if (!env.AIRTABLE_API_KEY) throw authError(503, 'Airtable is not configured.');
+    await checkAdmissionAccess(user, env, recordId);
     const request = async (method, payload) => {
       const response = await fetch(`https://api.airtable.com/v0/${BASE_ID}/${TABLES.prospects}/${recordId}?returnFieldsByFieldId=true`, {
         method, headers: { Authorization: `Bearer ${env.AIRTABLE_API_KEY}`, 'Content-Type': 'application/json' },

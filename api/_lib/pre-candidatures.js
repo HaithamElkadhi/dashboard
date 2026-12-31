@@ -1,4 +1,5 @@
 import { authError, checkOrigin, requireUser, sendAuthError } from './auth.js';
+import { checkAdmissionAccess } from './commercial.js';
 import { BASE_ID, TABLES } from '../../src/lib/config.js';
 import { PRE_CANDIDATURE_COLUMNS, PRE_CANDIDATURE_TABLE } from '../../src/lib/preCandidatures.js';
 
@@ -12,12 +13,13 @@ export default async function handler(req, res, env = process.env) {
   if (!['GET', 'PATCH'].includes(req.method)) return res.status(405).json({ error: 'Méthode non autorisée.' });
 
   try {
-    await requireUser(req, env);
+    const { user } = await requireUser(req, env, { allowCommercial: true });
     const confirming = req.method === 'PATCH';
     if (confirming) checkOrigin(req, env);
     const studentId = confirming ? req.body?.studentId : new URL(req.url, 'http://internal').searchParams.get('studentId');
     if (!isRecordId(studentId)) throw authError(400, 'Étudiant invalide.');
     if (!env.AIRTABLE_API_KEY) throw authError(503, 'Airtable indisponible.');
+    await checkAdmissionAccess(user, env, studentId);
 
     const request = async (path, init = {}) => {
       const response = await fetch(`https://api.airtable.com/v0/${BASE_ID}/${path}`, {

@@ -7,7 +7,6 @@ import { REQUESTED_DOCUMENTS_FIELD } from '../src/lib/admissionDocuments.js';
 import { ADMISSION_REQUIREMENTS_FIELD as F, ADMISSION_LEVELS, ADMISSION_SECTIONS, readSavedSelection, selectLevel, validateSelection } from '../src/lib/admissionRequirements.js';
 import { buildAdmissionDocumentsPdf } from '../src/lib/admissionDocumentsPdf.js';
 import { availableRequiredDocuments } from '../src/lib/documentSuggestions.js';
-import { preparationStats } from '../src/lib/preparationCohort.js';
 
 const originalFetch = globalThis.fetch;
 test.afterEach(() => { globalThis.fetch = originalFetch; });
@@ -60,7 +59,6 @@ test('ticks are saved per student without touching any other Airtable field, the
   assert.equal(saved.body.updatedBy, 'Expert (operator)'); assert.equal(saved.body.student.fullName, 'Ada Test');
   assert.deepEqual(Object.keys(state.writes[0]), [F]);
   assert.deepEqual((await call()).body, saved.body);
-  assert.equal(preparationStats([state.record], new Map())[2].done, 1);
 });
 
 test('lists from the former questionnaire open ticked, and its answers stay archived after saving', async () => {

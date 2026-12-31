@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState, useRef } from 'react';
 import { fetchDashboardData, updateProspect, deleteProspect } from '../lib/airtable.js';
 import { fetchContactActivity, mergeContactActivity } from '../lib/contactActivity.js';
 
-export function useDashboardData() {
+/** `admission`: the Admission page. `ownFilesOnly`: a Commercial, who has no team-wide activity to load. */
+export function useDashboardData({ admission = false, ownFilesOnly = false } = {}) {
   // Protected data lives only in this mounted authenticated view.
   const cached = null;
 
@@ -23,13 +24,14 @@ export function useDashboardData() {
     setActivityLoading(true);
     setError(null);
     try {
-      const { prospects, schema } = await fetchDashboardData();
+      const { prospects, schema } = await fetchDashboardData({ admission });
       if (current !== generation.current) return;
       const now = new Date();
       setProspects(prospects);
       setSchema(schema);
       setLastUpdated(now);
       setStatus('ready');
+      if (ownFilesOnly) { setActivityLoading(false); return; }
       try {
         const activity = await fetchContactActivity();
         if (current !== generation.current) return;
@@ -43,7 +45,7 @@ export function useDashboardData() {
       setStatus('error');
       setActivityLoading(false);
     }
-  }, []);
+  }, [admission, ownFilesOnly]);
 
   useEffect(() => { load(); return () => { generation.current++; }; }, [load]);
   useEffect(() => {
@@ -78,6 +80,8 @@ export function useDashboardData() {
                 scholarshipPayment: patch.scholarshipPayment,
                 scholarshipDDL: patch.scholarshipDDL,
                 regionAuthority: patch.regionAuthority,
+                counsellorId: patch.counsellorId,
+                counsellor: patch.counsellor,
                 intakeRaw: patch.intakeRaw,
                 intakes: patch.intakes,
                 studyLevels: patch.studyLevels,

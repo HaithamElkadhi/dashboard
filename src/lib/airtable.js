@@ -59,8 +59,10 @@ async function parseError(res) {
   );
 }
 
-async function fetchAll(tableId, fieldIds, offset = null, acc = []) {
+// `scope: 'admission'`: read by the server for a Commercial only, who then gets the candidates given to them.
+async function fetchAll(tableId, fieldIds, offset = null, acc = [], scope = '') {
   const params = new URLSearchParams();
+  if (scope) params.set('scope', scope);
   fieldIds.forEach((f) => params.append('fields[]', f));
   params.set('pageSize', '100');
   params.set('returnFieldsByFieldId', 'true');
@@ -72,7 +74,7 @@ async function fetchAll(tableId, fieldIds, offset = null, acc = []) {
 
   const data = await res.json();
   const all = [...acc, ...(data.records || [])];
-  return data.offset ? fetchAll(tableId, fieldIds, data.offset, all) : all;
+  return data.offset ? fetchAll(tableId, fieldIds, data.offset, all, scope) : all;
 }
 
 // Field-name variant (Tasks / picker tables use names from the Airtable UI).
@@ -105,17 +107,22 @@ async function airtableWrite(method, path, body, { contentHost = false } = {}) {
   return res.json();
 }
 
-export async function fetchCandidatureEmail(studentId) {
+/** Accounts of one student, without their passwords, and the valid application e-mail among them. */
+export async function fetchStudentAccounts(studentId) {
   const response = await fetch(`${PROXY_BASE}/${BASE_ID}/${TABLES.prospects}/${encodeURIComponent(studentId)}?returnFieldsByFieldId=true`);
   if (!response.ok) await parseError(response);
   const student = await response.json();
   const accounts = new Map();
   for (const query of accountQueries([student])) {
-    const page = await fetch(`${PROXY_BASE}/${BASE_ID}/${TABLES.accounts}?${query}`);
+    const page = await fetch(`${PROXY_BASE}/${BASE_ID}/${TABLES.accounts}?${query}&student=${encodeURIComponent(studentId)}`);
     if (!page.ok) await parseError(page);
     for (const account of (await page.json()).records || []) accounts.set(account.id, account);
   }
-  return candidatureEmail(student, accounts);
+  const own = [...accounts.values()].filter((account) => asArray(account.fields?.[ACC.prospectLink]).includes(studentId));
+  return {
+    email: candidatureEmail(student, accounts),
+    accounts: own.map(({ id, fields }) => ({ id, mailUser: fields[ACC.mailUser] || '', labels: asArray(fields[ACC.label]) })),
+  };
 }
 
 function toNumber(v) {
@@ -230,6 +237,8 @@ function normalizeProspect(record, payMap) {
     scholarshipPayment: f[PF.scholarshipPayment] || '',
     scholarshipDDL: f[PF.scholarshipDDL] || null,
     regionAuthority: f[PF.regionAuthority] || '',
+    counsellorId: f[PF.counsellorId] || '',
+    counsellor: f[PF.counsellor] || '',
     photoUrl: photoUrl(f[PF.photo]),
     whatsappLink: f[PF.whatsappLink] || '',
     phone: f[PF.phone] || '',
@@ -336,6 +345,7 @@ function toProspectFields(input) {
   if (input.regionAuthority !== undefined) {
     fields[PF.regionAuthority] = input.regionAuthority || null;
   }
+  if (input.counsellorId !== undefined) fields[PF.counsellorId] = input.counsellorId || ''; // the server adds the name
   if (input.studyLevels !== undefined) fields[PF.entryLevel] = writeStudyChoices('studyLevels', input.studyLevels);
   if (input.studyLanguages !== undefined) fields[PF.programLanguages] = writeStudyChoices('studyLanguages', input.studyLanguages);
   if (input.studyFields !== undefined) fields[PF.studyFieldCategory] = input.studyFields[0] || null;
@@ -380,6 +390,8 @@ export async function updateProspect(recordId, input) {
     scholarshipPayment: f[PF.scholarshipPayment] || '',
     scholarshipDDL: f[PF.scholarshipDDL] || null,
     regionAuthority: f[PF.regionAuthority] || '',
+    counsellorId: f[PF.counsellorId] || '',
+    counsellor: f[PF.counsellor] || '',
     intakeRaw: asArray(f[PF.intendedIntake]),
     ...readStudyProject(f[PF.entryLevel], f[PF.programLanguages], f[PF.studyFieldCategory]),
     intakes: [...new Set(asArray(f[PF.intendedIntake]).map(normalizeIntake).filter(Boolean))],
@@ -392,7 +404,7 @@ export async function deleteProspect(recordId) {
   return recordId;
 }
 
-export async function fetchDashboardData() {
+export async function fetchDashboardData({ admission = false } = {}) {
   const prospectFields = [
     PF.email,
     PF.fullName,
@@ -428,6 +440,8 @@ export async function fetchDashboardData() {
     ...STAGE_DATE_KEYS.map((k) => PF[k]),
     PF.studyFieldCategory,
     ...STUDENT_FILE_FIELDS.map((k) => PF[k]),
+    PF.counsellorId,
+    PF.counsellor,
   ];
   const paymentFields = [
     FIN.reference,
@@ -439,7 +453,7 @@ export async function fetchDashboardData() {
   ];
 
   const [prospectRecords, paymentRecords, schemaResult] = await Promise.all([
-    fetchAll(TABLES.prospects, prospectFields),
+    fetchAll(TABLES.prospects, prospectFields, null, [], admission ? 'admission' : ''),
     fetchAll(TABLES.paiements, paymentFields),
     fetchSchema().catch(() => null), // schema is best-effort
   ]);
@@ -586,8 +600,8 @@ export async function fetchPeopleForPicker() {
 
 // Prospects only (with contact fields) — used by the Operations tools'
 // "Search Airtable" pickers to auto-fill a student's name/email/phone.
-export async function fetchProspectsForSearch() {
-  const records = await fetchAll(TABLES.prospects, [PF.fullName, PF.email, PF.phone]);
+export async function fetchProspectsForSearch({ admission = false } = {}) {
+  const records = await fetchAll(TABLES.prospects, [PF.fullName, PF.email, PF.phone], null, [], admission ? 'admission' : '');
   return records
     .map((r) => {
       const f = r.fields || {};

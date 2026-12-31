@@ -56,7 +56,7 @@ const EVENTS = {
 };
 
 /** What happened in the CRM on one day, in numbers. `todo`: [{ key, label, count, onSelect }] left to do now. */
-export default function DayReport({ leads, bookings, invoices, loading, todo, onOpenLead, onClose }) {
+export default function DayReport({ leads, person = '', bookings, invoices, loading, todo, onOpenLead, onClose }) {
   const now = tunisNow(), today = now.slice(0, 10);
   const [day, setDay] = useState(today), [copied, setCopied] = useState('');
   const events = useMemo(() => crmEvents({ leads, bookings, invoices: invoices || [] }), [leads, bookings, invoices]);
@@ -68,11 +68,11 @@ export default function DayReport({ leads, bookings, invoices, loading, todo, on
   const go = next => { setDay(next); setCopied(''); };
   const weekMax = Math.max(1, ...report.week.map(item => item.calls)), topCalls = report.agents[0]?.calls || 1;
   async function copy() {
-    try { await navigator.clipboard.writeText(reportText(report)); setCopied('Copié'); } catch { setCopied('Copie impossible'); }
+    try { await navigator.clipboard.writeText(reportText(report, person)); setCopied('Copié'); } catch { setCopied('Copie impossible'); }
   }
   const arrow = 'grid h-9 w-9 place-items-center rounded-lg bg-white/10 transition hover:bg-white/20 disabled:opacity-30';
 
-  return <Modal title="Rapport" subtitle={loading ? 'Mise à jour…' : 'Ce qui s’est passé dans le CRM, jour par jour'} size="xl" onClose={onClose}>
+  return <Modal title="Rapport" subtitle={loading ? 'Mise à jour…' : person ? `Seulement les ${person}, jour par jour` : 'Ce qui s’est passé dans le CRM, jour par jour'} size="xl" onClose={onClose}>
     <div className="space-y-4">
       <section className="grid grid-cols-1 gap-5 rounded-2xl bg-[#06284A] p-5 text-white md:grid-cols-[1fr_auto]">
         <div className="min-w-0">
