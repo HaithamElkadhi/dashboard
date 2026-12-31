@@ -29,6 +29,7 @@
     { "source": "/api/standup", "destination": "/api/operations?__route=standup" },
     { "source": "/api/facebook-ads", "destination": "/api/operations?__route=facebook-ads" },
     { "source": "/api/smart-prospection", "destination": "/api/operations?__route=smart-prospection" },
+    { "source": "/api/information", "destination": "/api/operations?__route=information" },
     {
       "source": "/api/at-content/:path*",
       "destination": "/api/proxy?__p=:path*&__host=content"

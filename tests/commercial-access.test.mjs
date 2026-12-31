@@ -95,7 +95,8 @@ test('Commercial writes in the CRM but is never an admin', () => {
 
 test('every other route is closed to a Commercial, reading included', async () => {
   const writes = mock();
-  const open = ['facebook-ads', 'smart-prospection', 'mailing'];
+  // Information: read only for them, see information.test.mjs.
+  const open = ['facebook-ads', 'smart-prospection', 'mailing', 'information'];
   const closed = [...Object.entries(operationHandlers).filter(([name]) => !open.includes(name)).map(([name, handler]) => [handler, `/api/${name}`]),
     [users, '/api/admin/users'], [ticketing, '/api/ticketing'], [studentDocuments, `/api/student-documents?studentId=${id('SMine')}`], [studentContact, '/api/student-contact'], [contactActivity, '/api/contact-activity']];
   assert.ok(closed.length > 20);

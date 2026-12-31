@@ -7,6 +7,7 @@ import {
   FolderIcon,
   GraduationCapIcon,
   HomeIcon,
+  InfoIcon,
 
   KeyIcon,
   ListChecksIcon,
@@ -28,6 +29,7 @@ export const NAV_ITEMS = [
 
   { path: '/ticketing', label: 'Ticketing', icon: FolderIcon },
   { path: '/notes', label: 'Notes', icon: ListChecksIcon },
+  { path: '/information', label: 'Information', icon: InfoIcon },
   { path: '/education', label: 'Education', icon: UsersIcon, adminOnly: true },
   { path: '/operations/crm', label: 'CRM', icon: PhoneIcon },
   { path: '/prospects', label: 'Students', icon: UsersIcon },
@@ -56,6 +58,7 @@ export const PAGE_TITLES = {
   '/education': 'Education',
   '/ticketing': 'Ticketing',
   '/notes': 'Notes',
+  '/information': 'Information',
   '/admin/users': 'Users',
   '/': 'Overview',
   '/todo': 'To do',

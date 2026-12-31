@@ -35,6 +35,7 @@ import ApplicationPage from './pages/operations/ApplicationPage.jsx';
 import AdmissionDocumentsPage from './pages/operations/AdmissionDocumentsPage.jsx';
 import IntegrationPage from './pages/operations/IntegrationPage.jsx';
 import NotesPage from './pages/NotesPage.jsx';
+import InformationPage from './pages/InformationPage.jsx';
 import AdminUsersPage from './pages/AdminUsersPage.jsx';
 import EducationPage from './pages/EducationPage.jsx';
 import UniversitiesPage from './pages/UniversitiesPage.jsx';
@@ -88,6 +89,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
           <Route path="/operations/application" element={<ApplicationPage />} />
           <Route path="/operations/admission-documents" element={<AdmissionDocumentsPage />} />
           <Route path="/operations/integration" element={<IntegrationPage />} />
+          <Route path="/information" element={<InformationPage />} />
           <Route path="/notes" element={<NotesPage />} />
           <Route path="/operations/proposal-italy" element={<ProposalItalyPage />} />
           <Route path="/operations/orientation-italy" element={<OrientationItalyPage />} />

@@ -9,7 +9,7 @@ import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, SettingsIcon, Users
 import './AppSidebar.css';
 
 const SECTIONS = [
-  ['Workspace', ['Overview', 'To do', 'Ticketing', 'Notes']],
+  ['Workspace', ['Overview', 'To do', 'Ticketing', 'Notes', 'Information']],
   ['Students', ['CRM', 'Students', 'Universities', 'Courses', 'Bookings', 'Client Accounts', 'Visa']],
   ['Finance', ['Payments', 'Expenses', 'Performance']],
   ['Operations', ['Operations', 'JEEXPERT Access']],

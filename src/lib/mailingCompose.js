@@ -9,6 +9,9 @@ const hidden = model => HIDDEN_IDS.includes(model.id) || HIDDEN_NAMES.includes(S
 /** The file models (welcome, invoice, admission) read a client's file: nobody else can receive them. */
 export const modelsFor = (templates, type) => templates.filter(model => !hidden(model) && (type === 'client' || !model.system));
 
+/** An email that starts from a document of the Information page. */
+export const composeWithDocument = ({ id, name, filename, size }) => ({ subject: name, body: `Bonjour {{firstName}},\n\nVous trouverez en pièce jointe : ${name}.\n\nCordialement,\nL’équipe JEEXPERT`, attachments: [{ infoDocument: id, filename, size }] });
+
 /** What is still missing before sending, in the order of the page; '' when the email is ready. */
 export function composeProblem({ type, client, recipient, subject, body, cc, fromKey, system = false }) {
   if (type === 'client' && !client) return 'Choisissez un client.';

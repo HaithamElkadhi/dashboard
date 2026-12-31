@@ -23,6 +23,7 @@ import jeexpertAccess from './jeexpert-access.js';
 import standup from './standup.js';
 import facebookAds from './facebook-ads.js';
 import smartProspection from './smart-prospection.js';
+import information from './information.js';
 import login from '../auth/login.js';
 import me from '../auth/me.js';
 import logout from '../auth/logout.js';
@@ -60,6 +61,7 @@ export function devApi(env) {
         if (url.pathname === '/api/standup') handler = standup;
         if (url.pathname === '/api/facebook-ads') handler = facebookAds;
         if (url.pathname === '/api/smart-prospection') handler = smartProspection;
+        if (url.pathname === '/api/information') handler = information;
         if (!handler) return next();
         res.status = (status) => { res.statusCode = status; return res; };
         res.json = (body) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(body)); };

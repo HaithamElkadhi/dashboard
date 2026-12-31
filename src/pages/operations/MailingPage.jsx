@@ -1,9 +1,10 @@
 import { invoiceSelectionVariables, formatInvoiceTotals } from '../../lib/mailingInvoiceTotals.js';
 import { useEffect, useId, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { fetchProspectsForSearch } from '../../lib/airtable.js';
-import { composeProblem, modelsFor } from '../../lib/mailingCompose.js';
+import { composeProblem, composeWithDocument, modelsFor } from '../../lib/mailingCompose.js';
+import { informationApi } from '../../lib/information.js';
 import { renderMailText, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_COUNT } from '../../lib/mailing.js';
 import { MAX_SYSTEM_ATTACHMENT_BYTES } from '../../lib/mailingAttachments.js';
 import { getOnboardingDefaults, getInvoiceMailingVariables, renderOnboarding, validateOnboardingVariables, findSystemTemplate } from '../../lib/mailingSystemTemplates.js';
@@ -29,6 +30,7 @@ const automaticDocument = (template, context) => (!template?.system ? null : tem
 
 export default function MailingPage() {
   const { canWrite, user } = useAuth();
+  const [params, setParams] = useSearchParams(), documentId = params.get('document'); // from the Information page
   const commercial = !!user?.isCommercial; // their own leads only; the shared templates are changed by the team
   const [students, setStudents] = useState([]), [clientId, setClientId] = useState('');
   const [type, setType] = useState('client'), [recipient, setRecipient] = useState({ email: '', firstName: '' });
@@ -75,9 +77,12 @@ export default function MailingPage() {
   const load = async () => {
     setLoading(true); setError('');
     try {
-      const [data, people] = await Promise.all([api(), fetchProspectsForSearch()]);
+      const [data, people, shared] = await Promise.all([api(), fetchProspectsForSearch(), documentId ? informationApi().catch(() => null) : null]);
       setSenders(data.senders); setTemplates(data.templates); setStudents(people); setWarning(data.warning || '');
-      setDraft(old => ({ ...old, fromKey: old.fromKey || data.senders[0]?.key || '' }));
+      const document = shared?.documents.find(item => item.id === documentId);
+      if (documentId && !document) setWarning([data.warning, 'Le document choisi n’a pas pu être joint. Retournez dans Information et réessayez.'].filter(Boolean).join(' '));
+      if (document) setStart('blank');
+      setDraft(old => ({ ...old, ...(document ? composeWithDocument(document) : {}), fromKey: old.fromKey || data.senders[0]?.key || '' }));
     } catch (err) { setError(err.message); } finally { setLoading(false); }
   };
   useEffect(() => { load(); }, []);
@@ -103,10 +108,10 @@ export default function MailingPage() {
   }, [systemTemplate, studentId, context?.student?.id, context?.proposalAttachment, context?.admissionAttachment, context?.orientationAttachment]);
   const canReplace = () => !edited || window.confirm('Remplacer le message que vous avez modifié ?');
   const goTo = place => requestAnimationFrame(() => place.current?.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
-  const chooseTemplate = id => {
+  const chooseTemplate = (id, keep = draft.attachments.filter(file => file.infoDocument)) => {
     const model = templates.find(item => item.id === id);
     const automatic = context?.student?.id === studentId ? automaticDocument(model, context) : null;
-    setTemplateId(id); setDraft(model ? { ...model, fromKey: senders.some(sender => sender.key === model.fromKey) ? model.fromKey : senders[0]?.key || '', attachments: [...model.attachments, ...(automatic ? [automatic] : [])] } : { ...empty(), fromKey: senders[0]?.key || '' });
+    setTemplateId(id); setDraft(model ? { ...model, fromKey: senders.some(sender => sender.key === model.fromKey) ? model.fromKey : senders[0]?.key || '', attachments: [...model.attachments, ...(automatic ? [automatic] : []), ...keep] } : { ...empty(), fromKey: senders[0]?.key || '', attachments: keep });
     setShowCc(!!model?.cc); setEdited(false); key.current = crypto.randomUUID(); setSent(false); setNotice(''); setError('');
   };
   const chooseStart = next => {
@@ -128,7 +133,7 @@ export default function MailingPage() {
     change('body', draft.body.slice(0, from) + tag + draft.body.slice(to));
     requestAnimationFrame(() => { area?.focus(); area?.setSelectionRange(from + tag.length, from + tag.length); });
   };
-  const startAgain = () => { chooseTemplate(''); setStart(''); setRecipient({ email: '', firstName: '' }); goTo(top); };
+  const startAgain = () => { setParams({}, { replace: true }); chooseTemplate('', []); setStart(''); setRecipient({ email: '', firstName: '' }); goTo(top); };
   const toggleDocument = (document, checked) => {
     const remaining = draft.attachments.filter(file => !file.studentDocument || documentKey(file) !== documentKey(document));
     const next = checked ? [...remaining, document] : remaining;
@@ -195,6 +200,7 @@ export default function MailingPage() {
   return <div className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
     <div ref={top}><Link to="/operations" className="text-sm text-brand">← Operations</Link><h1 className="mt-3 text-2xl font-semibold text-text-strong">Nouvel email</h1><p className="mt-1 text-sm text-text-muted">Choisissez la personne, partez d’un modèle ou d’une page blanche, puis envoyez.</p></div>
     {warning && <p role="status" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">{warning}</p>}
+    {!sent && draft.attachments.some(file => file.infoDocument) && <p role="status" className="flex items-start gap-2 rounded-xl border border-border bg-surface p-4 text-sm text-text-strong"><FileTextIcon size={18} className="shrink-0 text-brand" /><span className="min-w-0 break-words">Document joint : <strong>{draft.attachments.filter(file => file.infoDocument).map(file => file.filename).join(', ')}</strong>. Choisissez à qui l’envoyer.</span></p>}
     {!canWrite && <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">Votre rôle permet la consultation uniquement.</p>}
     {loading ? <p role="status">Chargement de Mailing…</p> : !templates.length ? <div className="space-y-3"><ErrorMessage>{error || 'Mailing n’a pas pu être chargé.'}</ErrorMessage><button type="button" className={buttonClass} onClick={load}>Recharger les données</button></div> : <form noValidate className="space-y-5" onSubmit={review}>
       <Step number={1} title="À qui écrivez-vous ?">

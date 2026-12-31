@@ -22,7 +22,14 @@ export function validateMailInput(input, { template = false, system = false } = 
   let size = 0;
   const systemFiles = new Set();
   const studentDocuments = new Set();
+  const infoDocuments = new Set();
   for (const file of attachments) {
+    // A PDF of the Information page: only its id counts, the server reads the file.
+    if (file?.infoDocument) {
+      if (!/^rec[A-Za-z0-9]+$/.test(file.infoDocument) || file.content || file.id || file.systemFile || file.studentDocument || infoDocuments.has(file.infoDocument)) throw new Error('Document Information invalide.');
+      infoDocuments.add(file.infoDocument);
+      continue;
+    }
     if (file?.studentDocument) {
       if (!system || template || !['proposal','invoice','admission','orientation'].includes(file.studentDocument) || !/^rec[A-Za-z0-9]+$/.test(file.studentId || '') || typeof file.filename!=='string' || !file.filename.trim() || file.filename.length>200 || /[\r\n/\\]/.test(file.filename) || file.content || file.id || file.systemFile || file.studentDocument==='orientation' && !/^att[A-Za-z0-9]+$/.test(file.reportId || '') || file.studentDocument==='invoice' && (!/^rec[A-Za-z0-9]+$/.test(file.paymentId || '') || file.invoiceAttachmentId && !/^att[A-Za-z0-9]+$/.test(file.invoiceAttachmentId))) throw new Error('Document étudiant invalide.');
       const key=`${file.studentDocument}:${file.studentId}:${file.paymentId || ''}:${file.invoiceAttachmentId || ''}`;
@@ -44,7 +51,7 @@ export function validateMailInput(input, { template = false, system = false } = 
     size += file.content.length * 3 / 4 - (file.content.endsWith('==') ? 2 : file.content.endsWith('=') ? 1 : 0);
   }
   if (size > MAX_ATTACHMENT_BYTES) throw new Error('Les pièces jointes dépassent 3 Mo au total.');
-  return { ...(template ? { name: input.name.trim() } : {}), subject: input.subject.trim(), body: input.body, cc: parseMailCc(input.cc).join(', '), fromKey: input.fromKey, attachments: attachments.map(file => file.studentDocument ? {studentDocument:file.studentDocument,studentId:file.studentId,filename:file.filename,...(file.studentDocument==='orientation'?{reportId:file.reportId}:{}),...(file.studentDocument==='invoice'?{paymentId:file.paymentId,...(file.invoiceAttachmentId?{invoiceAttachmentId:file.invoiceAttachmentId}:{})}:{})} : file.systemFile ? { ...SYSTEM_ATTACHMENTS.find(item => item.systemFile === file.systemFile) } : file.id ? { id: file.id, filename: file.filename, templateId: file.templateId } : { filename: file.filename.trim(), content: file.content }) };
+  return { ...(template ? { name: input.name.trim() } : {}), subject: input.subject.trim(), body: input.body, cc: parseMailCc(input.cc).join(', '), fromKey: input.fromKey, attachments: attachments.map(file => file.infoDocument ? { infoDocument: file.infoDocument } : file.studentDocument ? {studentDocument:file.studentDocument,studentId:file.studentId,filename:file.filename,...(file.studentDocument==='orientation'?{reportId:file.reportId}:{}),...(file.studentDocument==='invoice'?{paymentId:file.paymentId,...(file.invoiceAttachmentId?{invoiceAttachmentId:file.invoiceAttachmentId}:{})}:{})} : file.systemFile ? { ...SYSTEM_ATTACHMENTS.find(item => item.systemFile === file.systemFile) } : file.id ? { id: file.id, filename: file.filename, templateId: file.templateId } : { filename: file.filename.trim(), content: file.content }) };
 }
 export function renderMailText(text, student) {
   const values = { fullName: student.fullName || '', firstName: student.firstName || student.fullName?.split(/\s+/)[0] || '', email: student.email || '' };
